@@ -35,6 +35,7 @@
 #include <utils/Errors.h>
 #include <utils/Trace.h>
 
+#include "talkman_arc_hal.h"
 #include "QCamera3PostProc.h"
 #include "QCamera3HWI.h"
 #include "QCamera3Channel.h"
@@ -1259,6 +1260,46 @@ int32_t QCamera3PostProcessor::encodeData(qcamera_hal3_jpeg_data_t *jpeg_job_dat
     cam_dimension_t src_dim;
     memset(&src_dim, 0, sizeof(cam_dimension_t));
     main_stream->getFrameDimension(src_dim);
+
+    /* R02: original Windows ARC still image replaces the ISP snapshot YUV for
+     * full-FOV 4:3 stills when its same-frame RAW is available; any failure
+     * keeps the native snapshot unchanged. */
+    if (talkmanArcEnabled() && main_stream->getMyType() == CAM_STREAM_TYPE_SNAPSHOT &&
+            metadata != NULL) {
+        cam_format_t fmt = CAM_FORMAT_MAX;
+        main_stream->getFormat(fmt);
+        cam_frame_len_offset_t off;
+        memset(&off, 0, sizeof(off));
+        main_stream->getFrameOffset(off);
+        int64_t exposureNs = 0, timestampNs = 0;
+        int32_t iso = 0;
+        IF_META_AVAILABLE(int64_t, e, CAM_INTF_META_SENSOR_EXPOSURE_TIME, metadata) { exposureNs = *e; }
+        IF_META_AVAILABLE(int32_t, g, CAM_INTF_META_SENSOR_SENSITIVITY, metadata) { iso = *g; }
+        IF_META_AVAILABLE(int64_t, t, CAM_INTF_META_SENSOR_TIMESTAMP, metadata) { timestampNs = *t; }
+        if ((fmt == CAM_FORMAT_YUV_420_NV21 || fmt == CAM_FORMAT_YUV_420_NV12) &&
+                off.num_planes == 2 && main_frame->buffer != NULL) {
+            TalkmanArcTarget target;
+            target.base = (uint8_t *)main_frame->buffer;
+            target.width = (uint32_t)src_dim.width;
+            target.height = (uint32_t)src_dim.height;
+            target.yStride = (uint32_t)off.mp[0].stride;
+            target.uvStride = (uint32_t)off.mp[1].stride;
+            target.yOffset = (uint32_t)off.mp[0].offset;
+            target.uvOffset = (uint32_t)(off.mp[0].len + off.mp[1].offset);
+            target.nv21 = fmt == CAM_FORMAT_YUV_420_NV21;
+            /* Match on the buffer SOF timestamp, the same clock as the RAW
+             * dump buffer; the metadata timestamp is logged for reference. */
+            const int64_t snapTs = (int64_t)main_frame->ts.tv_sec * 1000000000LL + main_frame->ts.tv_nsec;
+            ALOGI("%s: ARC snapshot frame=%u bufTs=%lld metaTs=%lld", __func__, main_frame->frame_idx,
+                    (long long)snapTs, (long long)timestampNs);
+            if (talkmanArcApply(0, main_frame->frame_idx, exposureNs, iso, snapTs,
+                    hal_obj->talkmanFullFieldOfView(metadata), target) == 0)
+                memObj->cleanInvalidateCache(main_frame->buf_idx);
+        } else {
+            ALOGW("%s: ARC_FALLBACK unsupported snapshot format %d planes %u", __func__,
+                    (int)fmt, off.num_planes);
+        }
+    }
 
     cam_dimension_t dst_dim;
     memset(&dst_dim, 0, sizeof(cam_dimension_t));

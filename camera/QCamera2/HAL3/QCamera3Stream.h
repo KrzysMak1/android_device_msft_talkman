@@ -78,6 +78,7 @@ public:
     cam_stream_type_t getMyType() const;
     int32_t getFrameOffset(cam_frame_len_offset_t &offset);
     int32_t getFrameDimension(cam_dimension_t &dim);
+    void logWineisBuffer(int32_t requestFrame, const mm_camera_buf_def_t &buffer) const;
     int32_t getFormat(cam_format_t &fmt);
     QCamera3Memory *getStreamBufs() {return mStreamBufs;};
     uint32_t getMyServerID();
@@ -94,6 +95,7 @@ private:
     uint32_t mChannelHandle;
     uint32_t mHandle; // stream handle from mm-camera-interface
     mm_camera_ops_t *mCamOps;
+    bool mWineisLog = false;
     cam_stream_info_t *mStreamInfo; // ptr to stream info buf
     mm_camera_stream_mem_vtbl_t mMemVtbl;
     mm_camera_map_unmap_ops_tbl_t *mMemOps;

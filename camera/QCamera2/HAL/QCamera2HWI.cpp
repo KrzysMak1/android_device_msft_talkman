@@ -44,6 +44,7 @@
 #include "QCameraMem.h"
 #include "QCamera2Factory.h"
 #include "QCameraTorch.h"
+#include "TalkmanWindowsSizes.h"
 
 #define MAP_TO_DRIVER_COORDINATE(val, base, scale, offset) \
   ((int32_t)val * (int32_t)scale / (int32_t)base + (int32_t)offset)
@@ -1490,6 +1491,7 @@ int QCamera2HardwareInterface::initCapabilities(uint32_t cameraId,
     }
     memcpy(gCamCaps[cameraId], DATA_PTR(capabilityHeap,0),
                                         sizeof(cam_capability_t));
+    talkmanWindowsPictureSizes(cameraId,gCamCaps[cameraId]);
 
     rc = NO_ERROR;
 
@@ -7536,7 +7538,7 @@ QCameraExif *QCamera2HardwareInterface::getExifData()
     }
 
     uint16_t isoSpeed = mParameters.getExifIsoSpeed();
-    if (getSensorType() != CAM_SENSOR_YUV) {
+    if (getSensorType() != CAM_SENSOR_YUV && isoSpeed > 0) {
         exif->addEntry(EXIFTAGID_ISO_SPEED_RATING,
                        EXIF_SHORT,
                        1,

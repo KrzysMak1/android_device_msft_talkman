@@ -39,6 +39,7 @@
 #include <media/msm_cam_sensor.h>
 #include <cutils/properties.h>
 #include <stdlib.h>
+#include <unistd.h>
 
 #define EXTRA_ENTRY 6
 
@@ -1515,7 +1516,11 @@ uint8_t get_num_of_cameras()
     struct media_device_info mdev_info;
     int num_media_devices = 0;
     int8_t num_cameras = 0;
-    char subdev_name[32];
+    char subdev_name[32] = {0};
+    int enum_retries = 50; /* Bound discovery while ueventd publishes nodes. */
+    int stable_scans = 0;
+    int previous_count = -1;
+    char previous_nodes[MM_CAMERA_MAX_NUM_SENSORS][MM_CAMERA_DEV_NAME_LEN] = {{0}};
     int32_t sd_fd = -1;
     struct sensor_init_cfg_data cfg;
     char prop[PROPERTY_VALUE_MAX];
@@ -1599,6 +1604,7 @@ uint8_t get_num_of_cameras()
     sd_fd = open(subdev_name, O_RDWR);
     if (sd_fd < 0) {
         CDBG_ERROR("Open sensor_init subdev failed");
+        pthread_mutex_unlock(&g_intf_lock);
         return FALSE;
     }
 
@@ -1618,11 +1624,14 @@ uint8_t get_num_of_cameras()
     close(sd_fd);
     dev_fd = -1;
 
-
+rescan_camera_nodes:
+    num_cameras = 0;
     num_media_devices = 0;
+    memset(g_cam_ctrl.video_dev_name, 0, sizeof(g_cam_ctrl.video_dev_name));
     while (1) {
         uint32_t num_entities = 1U;
         char dev_name[32];
+        int video_node_ready = 0;
 
         snprintf(dev_name, sizeof(dev_name), "/dev/media%d", num_media_devices);
         dev_fd = open(dev_name, O_RDWR | O_NONBLOCK);
@@ -1658,19 +1667,49 @@ uint8_t get_num_of_cameras()
                 break;
             }
             if(entity.type == MEDIA_ENT_T_DEVNODE_V4L && entity.group_id == QCAMERA_VNODE_GROUP_ID) {
-                strlcpy(g_cam_ctrl.video_dev_name[num_cameras],
-                     entity.name, sizeof(entity.name));
+                char video_path[sizeof(entity.name) + sizeof("/dev/")];
+                snprintf(video_path, sizeof(video_path), "/dev/%s", entity.name);
+                if (num_cameras < MM_CAMERA_MAX_NUM_SENSORS &&
+                        access(video_path, R_OK | W_OK) == 0) {
+                    strlcpy(g_cam_ctrl.video_dev_name[num_cameras],
+                            entity.name,
+                            sizeof(g_cam_ctrl.video_dev_name[num_cameras]));
+                    video_node_ready = 1;
+                }
                 break;
             }
         }
 
-        CDBG("%s: dev_info[id=%d,name='%s']\n",
-            __func__, (int)num_cameras, g_cam_ctrl.video_dev_name[num_cameras]);
-
-        num_cameras++;
+        if (video_node_ready) {
+            CDBG("%s: dev_info[id=%d,name='%s']\n",
+                __func__, (int)num_cameras, g_cam_ctrl.video_dev_name[num_cameras]);
+            num_cameras++;
+        }
         close(dev_fd);
         dev_fd = -1;
     }
+    /* PROBE_DONE precedes ueventd creating/chowning ALL media/video nodes.
+     * Previously the first ready rear node ended discovery, permanently hiding
+     * a correctly probed front sensor until cameraserver restarted. Wait for
+     * one second of stable actual device names, not a fabricated sensor count.
+     * A missing/failed sensor still yields the real available count at timeout.
+     */
+    if (previous_count == num_cameras &&
+            !memcmp(previous_nodes, g_cam_ctrl.video_dev_name,
+                    sizeof(previous_nodes))) {
+        stable_scans++;
+    } else {
+        stable_scans = 0;
+        previous_count = num_cameras;
+        memcpy(previous_nodes, g_cam_ctrl.video_dev_name,
+                sizeof(previous_nodes));
+    }
+    if (enum_retries-- > 0 && (num_cameras == 0 || stable_scans < 10)) {
+        usleep(100000);
+        goto rescan_camera_nodes;
+    }
+    CDBG_HIGH("%s: discovered %d real cameras, stable scans=%d, retries left=%d",
+            __func__, (int)num_cameras, stable_scans, enum_retries);
     g_cam_ctrl.num_cam = num_cameras;
 
     get_sensor_info();

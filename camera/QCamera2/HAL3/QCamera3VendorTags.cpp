@@ -31,6 +31,7 @@
 //#define LOG_NDEBUG 0
 
 #include <hardware/camera3.h>
+#include <camera_metadata_hidden.h>
 #include <utils/Log.h>
 #include <utils/Errors.h>
 #include "QCamera3HWI.h"
@@ -47,7 +48,8 @@ enum qcamera3_ext_tags qcamera3_ext3_section_bounds[QCAMERA3_SECTION_COUNT] = {
         QCAMERA3_CDS_END,
         QCAMERA3_OPAQUE_RAW_END,
         QCAMERA3_CROP_END,
-        QCAMERA3_TUNING_META_DATA_END
+        QCAMERA3_TUNING_META_DATA_END,
+        QCAMERA3_LUMIA_CAMERA_END
 } ;
 
 typedef struct vendor_tag_info {
@@ -61,7 +63,8 @@ const char *qcamera3_ext_section_names[QCAMERA3_SECTIONS_END -
     "org.codeaurora.qcamera3.CDS",
     "org.codeaurora.qcamera3.opaque_raw",
     "org.codeaurora.qcamera3.crop",
-    "org.codeaurora.qcamera3.tuning_meta_data"
+    "org.codeaurora.qcamera3.tuning_meta_data",
+    "org.lineageos.lumia.camera"
 };
 
 vendor_tag_info_t qcamera3_privatedata[QCAMERA3_PRIVATEDATA_END - QCAMERA3_PRIVATEDATA_START] = {
@@ -90,13 +93,20 @@ vendor_tag_info_t qcamera3_tuning_meta_data[QCAMERA3_TUNING_META_DATA_END -
     { "tuning_meta_data_blob", TYPE_INT32 }
 };
 
+vendor_tag_info_t qcamera3_lumia_camera[QCAMERA3_LUMIA_CAMERA_END - QCAMERA3_LUMIA_CAMERA_START] = {
+    { "kelvin", TYPE_INT32 },
+    { "kelvinRange", TYPE_INT32 },
+    { "windowsDngProfile", TYPE_BYTE }
+};
+
 vendor_tag_info_t *qcamera3_tag_info[QCAMERA3_SECTIONS_END -
         VENDOR_SECTION] = {
     qcamera3_privatedata,
     qcamera3_cds,
     qcamera3_opaque_raw,
     qcamera3_crop,
-    qcamera3_tuning_meta_data
+    qcamera3_tuning_meta_data,
+    qcamera3_lumia_camera
 };
 
 uint32_t qcamera3_all_tags[] = {
@@ -114,7 +124,10 @@ uint32_t qcamera3_all_tags[] = {
     (uint32_t)QCAMERA3_CROP_ROI_MAP_REPROCESS,
 
     // QCAMERA3_TUNING_META_DATA
-    (uint32_t)QCAMERA3_TUNING_META_DATA_BLOB
+    (uint32_t)QCAMERA3_TUNING_META_DATA_BLOB,
+    (uint32_t)QCAMERA3_LUMIA_KELVIN,
+    (uint32_t)QCAMERA3_LUMIA_KELVIN_RANGE,
+    (uint32_t)QCAMERA3_LUMIA_WINDOWS_DNG_PROFILE
 };
 
 const vendor_tag_ops_t* QCamera3VendorTags::Ops = NULL;
@@ -143,6 +156,11 @@ void QCamera3VendorTags::get_vendor_tag_ops(
     ops->get_tag_name = get_tag_name;
     ops->get_tag_type = get_tag_type;
     ops->reserved[0] = NULL;
+    // Keep the low-level metadata callback owner synchronized with Ops. Do not
+    // install a global VendorTagDescriptor: the camera provider owns its cache.
+    const int status = set_camera_metadata_vendor_ops(ops);
+    ALOGI("Talkman HAL-local typed vendor callbacks status=%d", status);
+
 
     ALOGV("%s: X", __func__);
     return;

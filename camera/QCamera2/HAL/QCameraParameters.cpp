@@ -29,12 +29,14 @@
 
 #define LOG_TAG "QCameraParameters"
 
+#include "../../windows_awb/talkman_kelvin_range.h"
 #include <cutils/properties.h>
 #include <math.h>
 #include <utils/Errors.h>
 #include <utils/Log.h>
 #include <string.h>
 #include <stdlib.h>
+#include <stdint.h>
 #include <gralloc_priv.h>
 #include <sys/sysinfo.h>
 #include "QCamera2HWI.h"
@@ -833,7 +835,7 @@ QCameraParameters::QCameraParameters()
       mOfflineRAW(false),
       m_bTruePortraitOn(false),
       mCds_mode(CAM_CDS_MODE_OFF),
-      mFocusState(CAM_AF_SCANNING)
+      mFocusState(CAM_AF_INACTIVE)
 {
     char value[PROPERTY_VALUE_MAX];
     // TODO: may move to parameter instead of sysprop
@@ -938,7 +940,7 @@ QCameraParameters::QCameraParameters(const String8 &params)
     m_bTruePortraitOn(false),
     mCds_mode(CAM_CDS_MODE_OFF),
     mParmEffect(CAM_EFFECT_MODE_OFF),
-    mFocusState(CAM_AF_SCANNING)
+    mFocusState(CAM_AF_INACTIVE)
 {
     memset(&m_LiveSnapshotSize, 0, sizeof(m_LiveSnapshotSize));
     memset(&m_default_fps_range, 0, sizeof(m_default_fps_range));
@@ -2551,8 +2553,6 @@ int32_t  QCameraParameters::setManualWhiteBalance(const QCameraParameters& param
     if ((value != NULL) && (type != NULL)) {
         if (prev_value  == NULL || (strcmp(value, prev_value) != 0) ||
                 prev_type == NULL || (strcmp(type, prev_type) != 0)) {
-            updateParamEntry(KEY_QC_MANUAL_WB_TYPE, type);
-            updateParamEntry(KEY_QC_MANUAL_WB_VALUE, value);
             int32_t wb_type = atoi(type);
             if (wb_type == CAM_MANUAL_WB_MODE_CCT) {
                 rc = setWBManualCCT(value);
@@ -2560,6 +2560,10 @@ int32_t  QCameraParameters::setManualWhiteBalance(const QCameraParameters& param
                 rc = setManualWBGains(value);
             } else {
                 rc = BAD_VALUE;
+            }
+            if (rc == NO_ERROR) {
+                updateParamEntry(KEY_QC_MANUAL_WB_TYPE, type);
+                updateParamEntry(KEY_QC_MANUAL_WB_VALUE, value);
             }
         }
     }
@@ -4969,8 +4973,8 @@ int32_t QCameraParameters::initDefaultParameters()
     setWhiteBalance(WHITE_BALANCE_AUTO);
 
     // set supported wb cct, we should get them from m_pCapability
-    m_pCapability->min_wb_cct = 2000;
-    m_pCapability->max_wb_cct = 8000;
+    m_pCapability->min_wb_cct = TALKMAN_KELVIN_MIN;
+    m_pCapability->max_wb_cct = TALKMAN_KELVIN_MAX;
     set(KEY_QC_MIN_WB_CCT, m_pCapability->min_wb_cct);
     set(KEY_QC_MAX_WB_CCT, m_pCapability->max_wb_cct);
 
@@ -4984,8 +4988,12 @@ int32_t QCameraParameters::initDefaultParameters()
     //set supported manual wb modes
     String8 manualWBModes(VALUE_OFF);
     if(m_pCapability->sensor_type.sens_type != CAM_SENSOR_YUV) {
-        manualWBModes.append(",");
-        manualWBModes.append(KEY_QC_WB_CCT_MODE);
+        // The original Windows/owner-NVM converter fills the missing Clark
+        // callback globally. Keep CCT hidden when that bridge is disabled.
+        if (property_get_int32("persist.camera.talkman.windowsawb", 0) == 1) {
+            manualWBModes.append(",");
+            manualWBModes.append(KEY_QC_WB_CCT_MODE);
+        }
         manualWBModes.append(",");
         manualWBModes.append(KEY_QC_WB_GAIN_MODE);
     }
@@ -5000,7 +5008,7 @@ int32_t QCameraParameters::initDefaultParameters()
                PARAM_MAP_SIZE(FLASH_MODES_MAP));
        set(KEY_SUPPORTED_FLASH_MODES, flashValues);
        setFlash(FLASH_MODE_OFF);
-    } else if (QCameraTorch::hasTorch()) {
+    } else if (m_pCapability->position == CAM_POSITION_BACK && QCameraTorch::hasTorch()) {
         // No flash driver in mm-camera, but the board has a GPIO torch LED.
         // Advertise off/auto/on/torch so cameraserver sees a flash unit
         // (android.flash.info.available). torch is driven from updateFlash;
@@ -6384,9 +6392,17 @@ int32_t  QCameraParameters::setContinuousISO(const QCameraParameters& params)
 int32_t  QCameraParameters::setExposureTime(const char *expTimeStr)
 {
     if (expTimeStr != NULL) {
-        double expTimeMs = atof(expTimeStr);
-        //input is in milli seconds. Convert to nano sec for backend
-        int64_t expTimeNs = ((int64_t)expTimeMs)*1000000L;
+        char *end = NULL;
+        double expTimeMs = strtod(expTimeStr, &end);
+        // Validate before converting to an integer. Preserve sub-millisecond
+        // exposure times instead of truncating milliseconds to whole numbers.
+        if (end == expTimeStr || *end != '\0' || !isfinite(expTimeMs) ||
+                expTimeMs < 0.0 ||
+                expTimeMs >= ((double)INT64_MAX / 1000000.0)) {
+            ALOGE("Invalid exposure time, value: %s", expTimeStr);
+            return BAD_VALUE;
+        }
+        int64_t expTimeNs = (int64_t)(expTimeMs * 1000000.0);
 
         // expTime == 0 means not to use manual exposure time.
         if ((0 <= expTimeNs) &&
@@ -7297,7 +7313,7 @@ int32_t QCameraParameters::setWhiteBalance(const char *wbStr)
  * DESCRIPTION: set setWBManualCCT time
  *
  * PARAMETERS :
- *   @cctStr : string of wb cct, range (2000, 8000) in K.
+ *   @cctStr : string of wb cct, Windows range (2300, 7500) in K.
  *
  * RETURN     : int32_t type of status
  *              NO_ERROR  -- success
@@ -7305,27 +7321,25 @@ int32_t QCameraParameters::setWhiteBalance(const char *wbStr)
  *==========================================================================*/
 int32_t  QCameraParameters::setWBManualCCT(const char *cctStr)
 {
-    if (cctStr != NULL) {
-        int32_t cctVal = atoi(cctStr);
-        int32_t minCct = m_pCapability->min_wb_cct; /* 2000K */
-        int32_t maxCct = m_pCapability->max_wb_cct; /* 8000K */
-
-        if (cctVal >= minCct && cctVal <= maxCct) {
-            CDBG_HIGH("%s, cct value: %d", __func__, cctVal);
-            updateParamEntry(KEY_QC_WB_MANUAL_CCT, cctStr);
-            cam_manual_wb_parm_t manual_wb;
-            manual_wb.type = CAM_MANUAL_WB_MODE_CCT;
-            manual_wb.cct = cctVal;
-            if (ADD_SET_PARAM_ENTRY_TO_BATCH(m_pParamBuf, CAM_INTF_PARM_WB_MANUAL, manual_wb)) {
-                return BAD_VALUE;
-            }
-            return NO_ERROR;
-        }
-    }
-
-    ALOGE("Invalid cct, value: %s",
-            (cctStr == NULL) ? "NULL" : cctStr);
-    return BAD_VALUE;
+    if (cctStr == NULL || property_get_int32("persist.camera.talkman.windowsawb", 0) != 1)
+        return BAD_VALUE;
+    char *end = NULL;
+    errno = 0;
+    long kelvin = strtol(cctStr, &end, 10);
+    if (errno || end == cctStr || *end != '\0' || kelvin <= 0)
+        return BAD_VALUE;
+    /* Windows range (talkman_kelvin_range.h); clamp instead of failing. */
+    if (kelvin < TALKMAN_KELVIN_MIN)
+        kelvin = TALKMAN_KELVIN_MIN;
+    if (kelvin > TALKMAN_KELVIN_MAX)
+        kelvin = TALKMAN_KELVIN_MAX;
+    cam_manual_wb_parm_t manual_wb = {};
+    manual_wb.type = CAM_MANUAL_WB_MODE_CCT;
+    manual_wb.cct = static_cast<int32_t>(kelvin);
+    if (ADD_SET_PARAM_ENTRY_TO_BATCH(m_pParamBuf, CAM_INTF_PARM_WB_MANUAL, manual_wb))
+        return BAD_VALUE;
+    updateParamEntry(KEY_QC_WB_MANUAL_CCT, cctStr);
+    return NO_ERROR;
 }
 
 /*===========================================================================
@@ -9736,10 +9750,13 @@ uint16_t QCameraParameters::getExifIsoSpeed()
     int iso_index = lookupAttr(ISO_MODES_MAP, PARAM_MAP_SIZE(ISO_MODES_MAP), iso_str);
     switch (iso_index) {
     case CAM_ISO_MODE_AUTO:
-        isoSpeed = 0;
-        break;
     case CAM_ISO_MODE_DEBLUR:
-        isoSpeed = 1;
+        // The mode's enum value is not an ISO measurement.
+        {
+            int measured = getInt(KEY_QC_CURRENT_ISO);
+            if (measured > 0 && measured <= UINT16_MAX)
+                isoSpeed = (uint16_t)measured;
+        }
         break;
     case CAM_ISO_MODE_100:
         isoSpeed = 100;

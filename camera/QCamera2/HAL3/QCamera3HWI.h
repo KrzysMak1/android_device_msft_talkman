@@ -37,6 +37,7 @@
 #include <camera/CameraMetadata.h>
 #include "QCamera3HALHeader.h"
 #include "QCamera3Channel.h"
+#include "TalkmanWineisHal.h"
 #include "QCamera3CropRegionMapper.h"
 
 #include <hardware/power.h>
@@ -182,6 +183,9 @@ public:
     bool needRotationReprocess();
     bool needReprocess(uint32_t postprocess_mask);
     bool needJpegRotation();
+    /* R02: true when the still crop (sensor output coords) maps to the whole
+     * active array, i.e. no digital zoom. */
+    bool talkmanFullFieldOfView(metadata_buffer_t *metadata);
     cam_denoise_process_type_t getWaveletDenoiseProcessPlate();
 
     void captureResultCb(mm_camera_super_buf_t *metadata,
@@ -243,6 +247,7 @@ private:
     uint32_t           mCameraId;
     mm_camera_vtbl_t  *mCameraHandle;
     bool               mCameraOpened;
+    int                mOwnerNoiseProfile;
     bool               mCameraInitialized;
     camera_metadata_t *mDefaultMetadata[CAMERA3_TEMPLATE_COUNT];
     const camera3_callback_ops_t *mCallbackOps;
@@ -270,6 +275,7 @@ private:
     bool m_bIs4KVideo;
     bool m_bEisSupportedSize;
     bool m_bEisEnable;
+    TalkmanWineisHal mWineis;
     uint8_t m_MobicatMask;
     int8_t  m_overrideAppFaceDetection;
 

@@ -34,6 +34,7 @@
 #include <utils/Errors.h>
 #include "QCamera3HWI.h"
 #include "QCamera3Stream.h"
+#include "TalkmanWineisHal.h"
 #include "QCamera3Channel.h"
 
 using namespace android;
@@ -314,6 +315,7 @@ int32_t QCamera3Stream::init(cam_stream_type_t streamType,
     stream_config.userdata = this;
     stream_config.stream_cb = dataNotifyCB;
 
+    mWineisLog = streamType == CAM_STREAM_TYPE_VIDEO && talkmanWineisEnabled();
     rc = mCamOps->config_stream(mCamHandle,
             mChannelHandle, mHandle, &stream_config);
     if (rc < 0) {
@@ -639,6 +641,13 @@ int32_t QCamera3Stream::getBufs(cam_frame_len_offset_t *offset,
     }
 
     mFrameLenOffset = *offset;
+    if (mWineisLog) {
+        ALOGI("WINEIS_CONFIG streamId=%u buffer=%dx%d format=%d stride=%d scanline=%d"
+                " frameLen=%u isType=%d stage=hal_output ispOverscan=unavailable",
+                mStreamInfo->stream_svr_id, mStreamInfo->dim.width, mStreamInfo->dim.height,
+                mStreamInfo->fmt, offset->mp[0].stride, offset->mp[0].scanline,
+                offset->frame_len, mStreamInfo->is_type);
+    }
     mMemOps = ops_tbl;
 
     mStreamBufs = mChannel->getStreamBufs(mFrameLenOffset.frame_len);
@@ -794,6 +803,15 @@ int32_t QCamera3Stream::getFrameOffset(cam_frame_len_offset_t &offset)
 {
     offset = mFrameLenOffset;
     return 0;
+}
+
+void QCamera3Stream::logWineisBuffer(int32_t requestFrame, const mm_camera_buf_def_t &buffer) const
+{
+    if (mWineisLog) {
+        ALOGI("WINEIS_BUFFER streamId=%u requestFrame=%d driverFrame=%u bufferNs=%" PRId64,
+                mStreamInfo->stream_svr_id, requestFrame, buffer.frame_idx,
+                int64_t{buffer.ts.tv_sec} * 1000000000 + buffer.ts.tv_nsec);
+    }
 }
 
 /*===========================================================================

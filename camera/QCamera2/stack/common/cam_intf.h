@@ -35,6 +35,11 @@
 #include "cam_types.h"
 
 #define CAM_PRIV_IOCTL_BASE (V4L2_CID_PRIVATE_BASE + 14)
+/* The Talkman kernel reserves G_CTRL+14 for G_SESSION_ID, while the frozen
+ * Clark MCT uses the same number for parameter GET. Its pinned GET-only
+ * compatibility patch accepts+20; SET and genuine session queries stay intact.
+ */
+#define TALKMAN_CAM_PRIV_GET_PARM (V4L2_CID_PRIVATE_BASE + 20)
 typedef enum {
     /* session based parameters */
     CAM_PRIV_PARM = CAM_PRIV_IOCTL_BASE,
@@ -418,6 +423,10 @@ typedef struct {
     /* opaque metadata required for reprocessing */
     int32_t private_data[MAX_METADATA_PRIVATE_PAYLOAD_SIZE_IN_BYTES];
     cam_rect_t crop_rect;
+    /* Clark liboemcamera.so (092c3525): PARM_STREAM_BUF copies 0x7fdc
+     * bytes. Preserve its opaque reprocess tail even when only bundling.
+     */
+    uint8_t clark_reprocess_reserved[300];
 } cam_reprocess_param;
 
 typedef struct {
@@ -483,6 +492,11 @@ typedef struct {
     /* this section is valid if offline reprocess type stream */
     cam_stream_reproc_config_t reprocess_config;
 
+    /* Clark liboemcamera.so consumes parm_buf at shared offset 0x44c;
+     * the older public header placed it at 0x344. Keep unknown config
+     * extension bytes zero rather than sending parameters to the wrong field.
+     */
+    uint8_t clark_stream_config_reserved[264];
     cam_stream_parm_buffer_t parm_buf;    /* stream based parameters */
 
     uint8_t dis_enable;
@@ -499,6 +513,14 @@ typedef struct {
     /* if frames will not be received */
     uint8_t noFrameExpected;
 } cam_stream_info_t;
+
+#if UINTPTR_MAX == UINT32_MAX
+/* Wire ABI verified against Clark liboemcamera.so SHA256 092c3525... */
+typedef char clark_parm_offset_check[
+    (__builtin_offsetof(cam_stream_info_t, parm_buf) == 0x44c) ? 1 : -1];
+typedef char clark_parm_size_check[
+    (sizeof(cam_stream_parm_buffer_t) == 0x7fdc) ? 1 : -1];
+#endif
 
 /*****************************************************************************
  *                 Code for Domain Socket Based Parameters                   *

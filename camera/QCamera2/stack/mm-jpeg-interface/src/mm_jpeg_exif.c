@@ -32,6 +32,8 @@
 #include "mm_jpeg.h"
 #include <errno.h>
 #include <math.h>
+#include <cutils/properties.h>
+#include "talkman_exif_exposure.h"
 
 
 #define LOWER(a)               ((a) & 0xFFFF)
@@ -415,45 +417,36 @@ int process_3a_data(cam_3a_params_t *p_3a_params, QOMX_EXIF_INFO *exif_info)
     p_3a_params->exp_time, p_3a_params->iso_value, p_3a_params->wb_mode);
 
   /*Exposure time*/
-  if (0.0f >= p_3a_params->exp_time) {
-      val_rat.num = 0;
-      val_rat.denom = 0;
-  } else {
-      val_rat.num = 1;
-      val_rat.denom = ROUND(1.0/p_3a_params->exp_time);
-  }
-  CDBG("%s: numer %d denom %d %zd", __func__, val_rat.num, val_rat.denom,
-      sizeof(val_rat) / (8));
-
-  rc = addExifEntry(exif_info, EXIFTAGID_EXPOSURE_TIME, EXIF_RATIONAL,
-    (sizeof(val_rat)/(8)), &val_rat);
-  if (rc) {
-    ALOGE("%s:%d]: Error adding Exif Entry Exposure time",
-      __func__, __LINE__);
+  if (talkman_exif_exposure_rational(p_3a_params->exp_time,
+          &val_rat.num, &val_rat.denom)) {
+    rc = addExifEntry(exif_info, EXIFTAGID_EXPOSURE_TIME, EXIF_RATIONAL,
+      1, &val_rat);
+    if (rc) {
+      ALOGE("%s:%d]: Error adding Exif Entry Exposure time", __func__, __LINE__);
+    }
   }
 
   /* Shutter Speed*/
-  if (p_3a_params->exp_time > 0) {
-    shutter_speed_value = log10(1/p_3a_params->exp_time)/log10(2);
+  if (isfinite(p_3a_params->exp_time) && p_3a_params->exp_time > 0) {
+    shutter_speed_value = -log((double)p_3a_params->exp_time)/log(2.0);
     val_srat.num = (int32_t)(shutter_speed_value * 1000);
     val_srat.denom = 1000;
-  } else {
-    val_srat.num = 0;
-    val_srat.denom = 0;
-  }
-  rc = addExifEntry(exif_info, EXIFTAGID_SHUTTER_SPEED, EXIF_SRATIONAL,
-    (sizeof(val_srat)/(8)), &val_srat);
-  if (rc) {
-    ALOGE("%s:%d]: Error adding Exif Entry", __func__, __LINE__);
+    rc = addExifEntry(exif_info, EXIFTAGID_SHUTTER_SPEED, EXIF_SRATIONAL,
+      1, &val_srat);
+    if (rc) {
+      ALOGE("%s:%d]: Error adding Exif Entry", __func__, __LINE__);
+    }
   }
 
   /*ISO*/
   short val_short;
-  val_short = (short)p_3a_params->iso_value;
-  rc = addExifEntry(exif_info, EXIFTAGID_ISO_SPEED_RATING, EXIF_SHORT,
-    sizeof(val_short)/2, &val_short);
-  if (rc) {
-    ALOGE("%s:%d]: Error adding Exif Entry", __func__, __LINE__);
+  if (p_3a_params->iso_value > 0 && p_3a_params->iso_value <= UINT16_MAX) {
+    val_short = (short)p_3a_params->iso_value;
+    rc = addExifEntry(exif_info, EXIFTAGID_ISO_SPEED_RATING, EXIF_SHORT,
+      1, &val_short);
+    if (rc) {
+      ALOGE("%s:%d]: Error adding Exif Entry", __func__, __LINE__);
+    }
   }
 
   /*WB mode*/
@@ -543,7 +536,7 @@ int process_meta_data(metadata_buffer_t *p_meta, QOMX_EXIF_INFO *exif_info,
     IF_META_AVAILABLE(cam_3a_params_t, l_3a_params, CAM_INTF_META_AEC_INFO,
         p_meta) {
       p_3a_params = *l_3a_params;
-    } else if (p_cam_exif_params) {
+    } else if (p_cam_exif_params && p_cam_exif_params->cam_3a_params_valid) {
       p_3a_params = p_cam_exif_params->cam_3a_params;
     } else {
       p_3a_params.exp_time = 0.0;
@@ -555,6 +548,18 @@ int process_meta_data(metadata_buffer_t *p_meta, QOMX_EXIF_INFO *exif_info,
       p_3a_params.brightness = 0.0;
     }
 
+    // Prefer the applied sensor values from this JPEG's metadata to the
+    // incomplete AEC_INFO structure and to older preview fallback data.
+    IF_META_AVAILABLE(int64_t, measured_time,
+        CAM_INTF_META_SENSOR_EXPOSURE_TIME, p_meta) {
+      if (*measured_time > 0)
+        p_3a_params.exp_time = (float)((double)*measured_time / 1000000000.0);
+    }
+    IF_META_AVAILABLE(int32_t, measured_iso,
+        CAM_INTF_META_SENSOR_SENSITIVITY, p_meta) {
+      if (*measured_iso > 0)
+        p_3a_params.iso_value = *measured_iso;
+    }
     IF_META_AVAILABLE(int32_t, wb_mode, CAM_INTF_PARM_WHITE_BALANCE, p_meta) {
       p_3a_params.wb_mode = *wb_mode;
     }
@@ -610,6 +615,24 @@ int process_meta_data(metadata_buffer_t *p_meta, QOMX_EXIF_INFO *exif_info,
       p_sensor_params.flash_state = (cam_flash_state_t) *flash_state;
     } else {
       ALOGE("%s: Cannot extract flash state value", __func__);
+    }
+  }
+  char talkman_diag[PROPERTY_VALUE_MAX];
+  property_get("persist.camera.talkman.aecdiag", talkman_diag, "0");
+  if (talkman_diag[0] == '1') {
+    char raw[sizeof(p_3a_params) * 2 + 1];
+    const unsigned char *bytes = (const unsigned char *)&p_3a_params;
+    size_t i;
+    for (i = 0; i < sizeof(p_3a_params); ++i) {
+      snprintf(raw + i * 2, 3, "%02x", bytes[i]);
+    }
+    ALOGI("TALKMAN_EXIF_DIAG hal=%d fallback_valid=%u bytes=%s", hal_version,
+        p_cam_exif_params ? p_cam_exif_params->cam_3a_params_valid : 0, raw);
+    IF_META_AVAILABLE(int64_t, measured_time, CAM_INTF_META_SENSOR_EXPOSURE_TIME, p_meta) {
+      ALOGI("TALKMAN_SENSOR_DIAG exposure_ns=%lld", (long long)*measured_time);
+    }
+    IF_META_AVAILABLE(int32_t, measured_iso, CAM_INTF_META_SENSOR_SENSITIVITY, p_meta) {
+      ALOGI("TALKMAN_SENSOR_DIAG iso=%d", *measured_iso);
     }
   }
   if ((hal_version != CAM_HAL_V1) || (p_sensor_params.sens_type != CAM_SENSOR_YUV)) {

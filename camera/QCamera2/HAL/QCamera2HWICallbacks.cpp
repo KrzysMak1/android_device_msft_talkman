@@ -1717,6 +1717,14 @@ void QCamera2HardwareInterface::metadata_stream_cb_routine(mm_camera_super_buf_t
     }
 
     IF_META_AVAILABLE(cam_awb_params_t, awb_params, CAM_INTF_META_AWB_INFO, pMetaData) {
+        char talkmanDiag[PROPERTY_VALUE_MAX];
+        property_get("persist.camera.talkman.aecdiag", talkmanDiag, "0");
+        if (talkmanDiag[0] == '1' && (frame->frame_idx % 15) == 0) {
+            ALOGI("TALKMAN_AWB_DIAG camera=%u frame=%u cct=%d gains=%f,%f,%f",
+                    pme->mCameraId, frame->frame_idx, awb_params->cct_value,
+                    awb_params->rgb_gains.r_gain, awb_params->rgb_gains.g_gain,
+                    awb_params->rgb_gains.b_gain);
+        }
         CDBG_HIGH("%s, metadata for awb params.", __func__);
         qcamera_sm_internal_evt_payload_t *payload =
                 (qcamera_sm_internal_evt_payload_t *)
@@ -1749,11 +1757,45 @@ void QCamera2HardwareInterface::metadata_stream_cb_routine(mm_camera_super_buf_t
     }
 
     IF_META_AVAILABLE(cam_3a_params_t, ae_params, CAM_INTF_META_AEC_INFO, pMetaData) {
-        pme->mExifParams.cam_3a_params = *ae_params;
+        char talkmanDiag[PROPERTY_VALUE_MAX];
+        property_get("persist.camera.talkman.aecdiag", talkmanDiag, "0");
+        if (talkmanDiag[0] == '1' && (frame->frame_idx % 15) == 0) {
+            char raw[sizeof(*ae_params) * 2 + 1];
+            const unsigned char *bytes = reinterpret_cast<const unsigned char *>(ae_params);
+            for (size_t i = 0; i < sizeof(*ae_params); ++i) {
+                snprintf(raw + i * 2, 3, "%02x", bytes[i]);
+            }
+            ALOGI("TALKMAN_AEC_DIAG camera=%u frame=%u bytes=%s", pme->mCameraId,
+                    frame->frame_idx, raw);
+            IF_META_AVAILABLE(int64_t, measured_time,
+                    CAM_INTF_META_SENSOR_EXPOSURE_TIME, pMetaData) {
+                ALOGI("TALKMAN_FRAME_EXPOSURE camera=%u frame=%u ns=%lld",
+                        pme->mCameraId, frame->frame_idx, (long long)*measured_time);
+            }
+            IF_META_AVAILABLE(int32_t, measured_iso,
+                    CAM_INTF_META_SENSOR_SENSITIVITY, pMetaData) {
+                ALOGI("TALKMAN_FRAME_ISO camera=%u frame=%u iso=%d",
+                        pme->mCameraId, frame->frame_idx, *measured_iso);
+            }
+        }
+        // Clark's AEC_INFO leaves ISO at zero. The sensor metadata contains
+        // the applied values for this very frame, in ns and ISO units.
+        cam_3a_params_t measured_ae = *ae_params;
+        IF_META_AVAILABLE(int64_t, measured_time,
+                CAM_INTF_META_SENSOR_EXPOSURE_TIME, pMetaData) {
+            if (*measured_time > 0)
+                measured_ae.exp_time = (float)((double)*measured_time / 1000000000.0);
+        }
+        IF_META_AVAILABLE(int32_t, measured_iso,
+                CAM_INTF_META_SENSOR_SENSITIVITY, pMetaData) {
+            if (*measured_iso > 0)
+                measured_ae.iso_value = *measured_iso;
+        }
+        pme->mExifParams.cam_3a_params = measured_ae;
         pme->mExifParams.cam_3a_params_valid = TRUE;
         pme->mFlashNeeded = ae_params->flash_needed;
         /* talkman: exposure/ISO/settled feed the led:flash_torch strobe */
-        pme->ledStrobeAecUpdate(frame->frame_idx, *ae_params);
+        pme->ledStrobeAecUpdate(frame->frame_idx, measured_ae);
         pme->mExifParams.cam_3a_params.brightness = (float) pme->mParameters.getBrightness();
         qcamera_sm_internal_evt_payload_t *payload =
                 (qcamera_sm_internal_evt_payload_t *)
@@ -1761,7 +1803,7 @@ void QCamera2HardwareInterface::metadata_stream_cb_routine(mm_camera_super_buf_t
         if (NULL != payload) {
             memset(payload, 0, sizeof(qcamera_sm_internal_evt_payload_t));
             payload->evt_type = QCAMERA_INTERNAL_EVT_AE_UPDATE;
-            payload->ae_data = *ae_params;
+            payload->ae_data = measured_ae;
             int32_t rc = pme->processEvt(QCAMERA_SM_EVT_EVT_INTERNAL, payload);
             if (rc != NO_ERROR) {
                 ALOGE("%s: processEvt ae_update failed", __func__);

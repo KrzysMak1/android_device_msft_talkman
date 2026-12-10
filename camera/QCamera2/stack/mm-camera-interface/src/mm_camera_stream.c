@@ -2032,12 +2032,29 @@ int32_t mm_stream_calc_offset_preview(cam_format_t fmt,
 
     switch (fmt) {
     case CAM_FORMAT_YUV_420_NV12:
-    case CAM_FORMAT_YUV_420_NV21:
-        /* 2 planes: Y + CbCr */
+    case CAM_FORMAT_YUV_420_NV21: {
+        /* talkman: the layout must be the one gralloc (hardware/qcom/display/
+         * msm8994) gave the buffer, which is also what the consumer reads:
+         *  - preview (IMPLEMENTATION_DEFINED + CAMERA_WRITE) is allocated as
+         *    YCbCr_420_SP_VENUS: NV12, stride ALIGN(w,128), Y rows ALIGN(h,32),
+         *    UV rows ALIGN(h/2,16); the HAL asks for NV12 for this stream;
+         *  - callback (YCbCr_420_888) is NV21_ZSL: NV21, stride ALIGN(w,64),
+         *    rows ALIGN(h,64), UV plane at stride*ALIGN(h,64).
+         * A different stride sheared the 1440x1080/2592x1944/3264x2448/320x240
+         * previews; the NV21 order in an NV12 buffer swapped preview chroma;
+         * the short scanline shifted callback chroma by up to 32 rows. */
+        int venus = (fmt == CAM_FORMAT_YUV_420_NV12);
+        int uv_scanline;
         buf_planes->plane_info.num_planes = 2;
-
-        stride = PAD_TO_SIZE(dim->width, CAM_PAD_TO_32);
-        scanline = PAD_TO_SIZE(dim->height, CAM_PAD_TO_2);
+        if (venus) {
+            stride = PAD_TO_SIZE(dim->width, 128);
+            scanline = PAD_TO_SIZE(dim->height, 32);
+            uv_scanline = PAD_TO_SIZE(dim->height / 2, 16);
+        } else {
+            stride = PAD_TO_SIZE(dim->width, 64);
+            scanline = PAD_TO_SIZE(dim->height, 64);
+            uv_scanline = scanline / 2;
+        }
 
         buf_planes->plane_info.mp[0].offset = 0;
         buf_planes->plane_info.mp[0].len = (uint32_t)(stride * scanline);
@@ -2048,15 +2065,13 @@ int32_t mm_stream_calc_offset_preview(cam_format_t fmt,
         buf_planes->plane_info.mp[0].width = dim->width;
         buf_planes->plane_info.mp[0].height = dim->height;
 
-        stride = PAD_TO_SIZE(dim->width, CAM_PAD_TO_32);
-        scanline = PAD_TO_SIZE(dim->height / 2, CAM_PAD_TO_2);
         buf_planes->plane_info.mp[1].offset = 0;
         buf_planes->plane_info.mp[1].len =
-            (uint32_t)(stride * scanline);
+            (uint32_t)(stride * uv_scanline);
         buf_planes->plane_info.mp[1].offset_x = 0;
         buf_planes->plane_info.mp[1].offset_y = 0;
         buf_planes->plane_info.mp[1].stride = stride;
-        buf_planes->plane_info.mp[1].scanline = scanline;
+        buf_planes->plane_info.mp[1].scanline = uv_scanline;
         buf_planes->plane_info.mp[1].width = dim->width;
         buf_planes->plane_info.mp[1].height = dim->height / 2;
 
@@ -2065,6 +2080,7 @@ int32_t mm_stream_calc_offset_preview(cam_format_t fmt,
                         buf_planes->plane_info.mp[1].len,
                         CAM_PAD_TO_4K);
         break;
+    }
     case CAM_FORMAT_YUV_420_NV21_ADRENO:
         /* 2 planes: Y + CbCr */
         buf_planes->plane_info.num_planes = 2;

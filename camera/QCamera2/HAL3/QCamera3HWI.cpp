@@ -32,6 +32,7 @@
 //#define LOG_NDEBUG 0
 
 #define __STDC_LIMIT_MACROS
+#include "../../windows_awb/talkman_kelvin_range.h"
 #include <cutils/properties.h>
 #include <hardware/camera3.h>
 #include <camera/CameraMetadata.h>
@@ -45,16 +46,42 @@
 #include <ui/Fence.h>
 #include <gralloc_priv.h>
 #include "QCamera3HWI.h"
+#include "talkman_dng_profile.h"
+#include "talkman_frame_diag.h"
+#include "talkman_noise_model.h"
+#include "talkman_arc_hal.h"
 #include "QCamera3Mem.h"
 #include "QCamera3Channel.h"
 #include "QCamera3PostProc.h"
 #include "QCamera3VendorTags.h"
 #include "QCamera2Factory.h"
+#include "TalkmanWindowsSizes.h"
+#include "TalkmanIsoSharpness.h"
 #include <cutils/properties.h>
 
 using namespace android;
 
 namespace qcamera {
+
+static bool talkmanCppTuningEnabled(const char *property)
+{
+    char value[PROPERTY_VALUE_MAX];
+    // Match the exact single-digit modes accepted by the detail2 CPP provider.
+    return property_get(property, value, "0") == 1 &&
+            (value[0] == '1' || value[0] == '2');
+}
+
+/* Talkman: offline CPP reprocess streams are rejected by the mm-camera daemon
+ * (status 0x10001), which stalled every HAL3 JPEG. Unless
+ * persist.camera.talkman.cppreproc=1, snapshots are processed online by CPP
+ * and rotated by the JPEG encoder. */
+static bool talkmanJpegRotation()
+{
+    char v[PROPERTY_VALUE_MAX];
+    property_get("persist.camera.talkman.cppreproc", v, "0");
+    return strcmp(v, "1") != 0;
+}
+
 
 #define DATA_PTR(MEM_OBJ,INDEX) MEM_OBJ->getPtr( INDEX )
 
@@ -290,6 +317,7 @@ QCamera3HardwareInterface::QCamera3HardwareInterface(uint32_t cameraId,
     : mCameraId(cameraId),
       mCameraHandle(NULL),
       mCameraOpened(false),
+      mOwnerNoiseProfile(-1),
       mCameraInitialized(false),
       mCallbackOps(NULL),
       mInputStream(NULL),
@@ -597,6 +625,16 @@ int QCamera3HardwareInterface::openCamera()
     }
 
     mCameraOpened = true;
+    // The measured NoiseProfile is optional and belongs to the unit that
+    // supplied the installed calibration. Select it once per camera open.
+    mOwnerNoiseProfile = -1;
+    const int requested = property_get_int32("persist.camera.talkman.ownernoise", 0);
+    if (requested == 1) {
+        const auto position = gCamCapability[mCameraId]->position;
+        if (position == CAM_POSITION_BACK || position == CAM_POSITION_FRONT)
+            mOwnerNoiseProfile = talkman_owner_noise_profile(position == CAM_POSITION_FRONT);
+        ALOGI("TALKMAN_NOISE_PROFILE camera=%u profile=%d", mCameraId, mOwnerNoiseProfile);
+    }
 
     rc = mCameraHandle->ops->register_event_notify(mCameraHandle->camera_handle,
             camEvtHandle, (void *)this);
@@ -968,6 +1006,8 @@ int QCamera3HardwareInterface::configureStreams(
 
     pthread_mutex_lock(&mMutex);
 
+    mWineis.configure(false, 0, 0);
+
     /* Check whether we have video stream */
     m_bIs4KVideo = false;
     m_bIsVideo = false;
@@ -975,6 +1015,8 @@ int QCamera3HardwareInterface::configureStreams(
     bool isZsl = false;
     uint32_t videoWidth = 0U;
     uint32_t videoHeight = 0U;
+    uint32_t wineisVideoWidth = 0;
+    uint32_t wineisVideoHeight = 0;
     size_t rawStreamCnt = 0;
     size_t stallStreamCnt = 0;
     size_t processedStreamCnt = 0;
@@ -1049,6 +1091,8 @@ int QCamera3HardwareInterface::configureStreams(
         if ((HAL_PIXEL_FORMAT_IMPLEMENTATION_DEFINED == newStream->format) &&
                 (newStream->usage & private_handle_t::PRIV_FLAGS_VIDEO_ENCODER)) {
             m_bIsVideo = true;
+            wineisVideoWidth = newStream->width;
+            wineisVideoHeight = newStream->height;
             if ((VIDEO_4K_WIDTH <= newStream->width) &&
                     (VIDEO_4K_HEIGHT <= newStream->height)) {
                 videoWidth = newStream->width;
@@ -1321,6 +1365,8 @@ int QCamera3HardwareInterface::configureStreams(
                     } else {
                         mStreamConfigInfo.postprocess_mask[i] = CAM_QCOM_FEATURE_NONE;
                     }
+                    if (talkmanJpegRotation())
+                        mStreamConfigInfo.postprocess_mask[i] = CAM_QCOM_FEATURE_PP_SUPERSET_HAL3;
                 }
                 if (m_bIs4KVideo) {
                     mStreamConfigInfo.stream_sizes[i].width = (int32_t)videoWidth;
@@ -1464,7 +1510,35 @@ int QCamera3HardwareInterface::configureStreams(
     }
 
     //RAW DUMP channel
-    if (mEnableRawDump && isRawStreamRequested == false){
+    /* Original Windows ARC (R02): the same-frame RAW of each still comes from
+     * the internal RAW channel (no file dump unless persist.camera.raw.dump). */
+    const bool nativeModes = talkmanNativeModesReady(mCameraId);
+    const bool nativeStill = nativeModes && jpegStream && !m_bIsVideo &&
+            streamList->operation_mode == CAMERA3_STREAM_CONFIGURATION_NORMAL_MODE &&
+            !isRawStreamRequested && !mEnableRawDump &&
+            talkmanNativeStillSize(jpegStream->width, jpegStream->height);
+    const bool talkmanArc = talkmanArcEnabled() && jpegStream != NULL &&
+            !m_bIsVideo && !nativeStill;
+    if (talkmanArc || nativeStill) talkmanArcDropAll();
+    const bool splitStreams = mCameraId == 0 && (nativeModes ||
+            property_get_bool("persist.camera.talkman.winmodes_stream", false));
+    if (nativeModes) {
+        ALOGI("NATIVEMODES_HAL jpeg=%ux%u video=%d raw_explicit=%d raw_dump=%d native_jpeg=%d",
+                jpegStream ? jpegStream->width : 0, jpegStream ? jpegStream->height : 0,
+                m_bIsVideo, isRawStreamRequested, mEnableRawDump, nativeStill);
+    } else if (talkmanNativeModes(mCameraId)) {
+        ALOGW("NATIVEMODES_HAL property set but sensor library has not published native modes;"
+                " using the legacy path");
+    }
+    // Keep diagnostic RAW out of viewfinder-only and video sessions. An
+    // explicit Camera2 RAW stream and the ARC still channel remain available.
+    const bool dumpRaw = mEnableRawDump && (!splitStreams || (jpegStream && !m_bIsVideo));
+    if (splitStreams) {
+        ALOGI("WINMODES_HAL video=%d jpeg=%d raw_explicit=%d raw_internal=%d",
+                m_bIsVideo, jpegStream != NULL, isRawStreamRequested,
+                (dumpRaw || talkmanArc) && !isRawStreamRequested);
+    }
+    if ((dumpRaw || talkmanArc) && !isRawStreamRequested) {
         cam_dimension_t rawDumpSize;
         rawDumpSize = getMaxRawSize(mCameraId);
         mRawDumpChannel = new QCamera3RawDumpChannel(mCameraHandle->camera_handle,
@@ -1528,6 +1602,27 @@ int QCamera3HardwareInterface::configureStreams(
     mPendingReprocessResultList.clear();
 
     mFirstRequest = true;
+    const bool observeEis = m_bIsVideo && mCameraId == 0 && talkmanWineisEnabled();
+    mWineis.configure(observeEis, wineisVideoWidth, wineisVideoHeight);
+    if (observeEis) {
+        const bool fullHd = wineisVideoWidth == 1920 && wineisVideoHeight == 1080;
+        const bool hd = wineisVideoWidth == 1280 && wineisVideoHeight == 720;
+        bool clarkTrial = false;
+        if (eis_prop_set && eisSupported && m_bEisSupportedSize && (fullHd || hd)) {
+            char warp[PROPERTY_VALUE_MAX];
+            char control[PROPERTY_VALUE_MAX];
+            property_get("persist.camera.talkman.wineiswarp", warp, "0");
+            property_get("persist.camera.talkman.wineisclark", control, "0");
+            clarkTrial = strcmp(warp, "1") == 0 || strcmp(control, "1") == 0;
+            m_bEisEnable = m_bEisEnable || clarkTrial;
+        }
+        ALOGI("WINEIS_CONFIG camera=%u camera3Video=%ux%u expectedOverscan=%s"
+                " clarkTrial=%d eisCap=%d margin=%f",
+                mCameraId, wineisVideoWidth, wineisVideoHeight,
+                fullHd ? "2112x1188" : hd ? "1408x792" : "unsupported",
+                clarkTrial, eisSupported, margin_index < 0 ? 0.f :
+                    gCamCapability[mCameraId]->supported_is_type_margins[margin_index]);
+    }
     //Get min frame duration for this streams configuration
     deriveMinFrameDuration();
 
@@ -1857,6 +1952,26 @@ void QCamera3HardwareInterface::handleMetadataWithLock(
         urgent_frame_number = *p_urgent_frame_number;
     }
 
+    {
+        char token[PROPERTY_VALUE_MAX];
+        if (talkmanFrameDiagToken(token)) {
+            const mm_camera_buf_def_t *buffer = metadata_buf->bufs[0];
+            ALOGI("FRAME_META token=%s camera=%u requestFrame=%u requestValid=%d driverFrame=%u captureTimestampNs=%lld driverTimestampNs=%llu urgentFrame=%u urgentValid=%d",
+                    token, mCameraId, frame_number, frame_number_valid,
+                    buffer->frame_idx, (long long)capture_time,
+                    (unsigned long long)buffer->ts.tv_sec * 1000000000ull + buffer->ts.tv_nsec,
+                    urgent_frame_number, urgent_frame_number_valid);
+        }
+    }
+
+    if (mWineis.enabled() && !mFlush && frame_number_valid) {
+        const auto* exposure = POINTER_OF_META(CAM_INTF_META_SENSOR_EXPOSURE_TIME, metadata);
+        const auto* skew = POINTER_OF_META(CAM_INTF_META_SENSOR_ROLLING_SHUTTER_SKEW, metadata);
+        const auto* buf = metadata_buf->bufs[0];
+        mWineis.observe(frame_number, buf->frame_idx, capture_time, buf->ts,
+                exposure ? *exposure : -1, skew ? *skew : -1);
+    }
+
     if (urgent_frame_number_valid) {
         CDBG("%s: valid urgent frame_number = %u, capture_time = %lld",
           __func__, urgent_frame_number, capture_time);
@@ -1885,6 +2000,21 @@ void QCamera3HardwareInterface::handleMetadataWithLock(
                 // Extract 3A metadata
                 result.result =
                     translateCbUrgentMetadataToResultMetadata(metadata);
+                if (gCamCapability[mCameraId]->position == CAM_POSITION_BACK &&
+                        property_get_bool("persist.camera.talkman.flashtrace", false)) {
+                    const uint32_t *ae = POINTER_OF_META(CAM_INTF_META_AEC_STATE, metadata);
+                    const cam_trigger_t *trigger =
+                            POINTER_OF_META(CAM_INTF_META_AEC_PRECAPTURE_TRIGGER, metadata);
+                    const int32_t *led = POINTER_OF_META(CAM_INTF_PARM_LED_MODE, metadata);
+                    const int32_t *flash = POINTER_OF_META(CAM_INTF_META_FLASH_STATE, metadata);
+                    const bool hasTrigger = metadata->is_valid[CAM_INTF_META_AEC_PRECAPTURE_TRIGGER];
+                    ALOGI("TALKMAN_FLASH_URGENT frame=%u ae=%d trigger=%d id=%d led=%d flash=%d",
+                            urgent_frame_number, metadata->is_valid[CAM_INTF_META_AEC_STATE]
+                                    ? static_cast<int>(*ae) : -1,
+                            hasTrigger ? trigger->trigger : -1, hasTrigger ? trigger->trigger_id : -1,
+                            metadata->is_valid[CAM_INTF_PARM_LED_MODE] ? *led : -1,
+                            metadata->is_valid[CAM_INTF_META_FLASH_STATE] ? *flash : -1);
+                }
                 // Populate metadata result
                 result.frame_number = urgent_frame_number;
                 result.num_output_buffers = 0;
@@ -2387,6 +2517,19 @@ int QCamera3HardwareInterface::processCaptureRequest(
             mStreamConfigInfo.is_type = IS_TYPE_NONE;
         }
 
+        if (mWineis.enabled()) {
+            ALOGI("WINEIS_CONFIG camera=%u intent=%u dis=%d isType=%d eisSize=%d",
+                    mCameraId, mCaptureIntent, vsMode, mStreamConfigInfo.is_type,
+                    m_bEisSupportedSize);
+        }
+
+        char winOis[PROPERTY_VALUE_MAX];
+        property_get("persist.camera.talkman.winois", winOis, "0");
+        if (strcmp(winOis, "1") == 0) {
+            ALOGI("WINOIS_HAL camera=%u intent=%u eis_policy=%d eis_size=%d dis=%d is_type=%d",
+                    static_cast<unsigned>(mCameraId), static_cast<unsigned>(mCaptureIntent),
+                    m_bEisEnable, m_bEisSupportedSize, vsMode, mStreamConfigInfo.is_type);
+        }
         ADD_SET_PARAM_ENTRY_TO_BATCH(mParameters,
                 CAM_INTF_META_STREAM_INFO, mStreamConfigInfo);
         int32_t tintless_value = 1;
@@ -2424,9 +2567,22 @@ int QCamera3HardwareInterface::processCaptureRequest(
             return rc;
         }
 
-        mCropRegionMapper.update(gCamCapability[mCameraId]->active_array_size.width,
-                gCamCapability[mCameraId]->active_array_size.height,
-                sensor_dim.width, sensor_dim.height);
+        /* Verified Windows readouts are physical symmetric crops, not
+         * rescaled full-array images. RAW_DIMENSION is now a real backend GET.
+         * Keep other/binned modes on the existing proportional mapper.
+         */
+        const cam_rect_t& active = gCamCapability[mCameraId]->active_array_size;
+        const bool windowsCrop = mCameraId == 0 &&
+                property_get_bool("persist.camera.talkman.windowsgeometry", false) &&
+                property_get_bool("persist.camera.talkman.fullraw", false) &&
+                active.width == 5344 && active.height == 3744 &&
+                ((sensor_dim.width == 4992 && sensor_dim.height == 3744) ||
+                 (sensor_dim.width == 5344 && sensor_dim.height == 3008));
+        const struct talkman_native_mode *nativeReadout = talkmanNativeModesReady(mCameraId) &&
+                active.width == 5344 && active.height == 3744
+                ? talkman_native_readout(sensor_dim.width, sensor_dim.height) : nullptr;
+        mCropRegionMapper.update(active.width, active.height, sensor_dim.width, sensor_dim.height,
+                windowsCrop || nativeReadout, nativeReadout ? nativeReadout->binning : 1);
 
         for (size_t i = 0; i < request->num_output_buffers; i++) {
             const camera3_stream_buffer_t& output = request->output_buffers[i];
@@ -2762,9 +2918,28 @@ int QCamera3HardwareInterface::processCaptureRequest(
 
     if(request->input_buffer == NULL) {
         /*set the parameters to backend*/
-        mCameraHandle->ops->set_parms(mCameraHandle->camera_handle, mParameters);
+        int setRc = mCameraHandle->ops->set_parms(mCameraHandle->camera_handle, mParameters);
+        if (gCamCapability[mCameraId]->position == CAM_POSITION_BACK &&
+                property_get_bool("persist.camera.talkman.flashtrace", false)) {
+            const cam_trigger_t *ae =
+                    POINTER_OF_META(CAM_INTF_META_AEC_PRECAPTURE_TRIGGER, mParameters);
+            const cam_trigger_t *af = POINTER_OF_META(CAM_INTF_META_AF_TRIGGER, mParameters);
+            const bool hasAe = mParameters->is_valid[CAM_INTF_META_AEC_PRECAPTURE_TRIGGER];
+            const bool hasAf = mParameters->is_valid[CAM_INTF_META_AF_TRIGGER];
+            if ((hasAe && ae->trigger != CAM_AEC_TRIGGER_IDLE) ||
+                    (hasAf && af->trigger != CAM_AF_TRIGGER_IDLE)) {
+                const int32_t *led = POINTER_OF_META(CAM_INTF_PARM_LED_MODE, mParameters);
+                ALOGI("TALKMAN_FLASH_SUBMIT frame=%u trigger=%d id=%d afTrigger=%d afId=%d led=%d rc=%d",
+                        frameNumber, hasAe ? ae->trigger : -1, hasAe ? ae->trigger_id : -1,
+                        hasAf ? af->trigger : -1, hasAf ? af->trigger_id : -1,
+                        mParameters->is_valid[CAM_INTF_PARM_LED_MODE] ? *led : -1, setRc);
+            }
+        }
     }
 
+    if (mWineis.enabled() && !mFlush && mCaptureIntent == CAMERA3_TEMPLATE_VIDEO_RECORD) {
+        mWineis.start();
+    }
     mFirstRequest = false;
     // Added a timed condition wait
     struct timespec ts;
@@ -2888,6 +3063,7 @@ int QCamera3HardwareInterface::flush()
     CDBG("%s: Unblocking Process Capture Request", __func__);
     pthread_mutex_lock(&mMutex);
     mFlush = true;
+    mWineis.stop();
     pthread_mutex_unlock(&mMutex);
 
     memset(&result, 0, sizeof(camera3_capture_result_t));
@@ -3493,6 +3669,18 @@ QCamera3HardwareInterface::translateFromHalMetadata(
                 (size_t) (2 * gCamCapability[mCameraId]->num_color_channels));
     }
 
+    IF_META_AVAILABLE(uint32_t, cppFrame, CAM_INTF_META_FRAME_NUMBER, metadata) {
+        if (gCamCapability[mCameraId]->position == CAM_POSITION_BACK &&
+            ((*cppFrame % 30u) == 0 || capture_intent == ANDROID_CONTROL_CAPTURE_INTENT_STILL_CAPTURE) &&
+            (talkmanCppTuningEnabled("persist.camera.talkman.winasf") ||
+             talkmanCppTuningEnabled("persist.camera.talkman.winwnr"))) {
+            IF_META_AVAILABLE(int32_t, cppIso, CAM_INTF_META_SENSOR_SENSITIVITY, metadata) {
+                ALOGI("TALKMAN_CPP_RESULT frame=%u intent=%u iso=%d sensor_ns=%" PRId64,
+                      *cppFrame, capture_intent, *cppIso, static_cast<int64_t>(timestamp));
+            }
+        }
+    }
+
     IF_META_AVAILABLE(uint32_t, shadingMode, CAM_INTF_META_SHADING_MODE, metadata) {
         uint8_t fwk_shadingMode = (uint8_t) *shadingMode;
         camMetadata.update(ANDROID_SHADING_MODE, &fwk_shadingMode, 1);
@@ -3542,13 +3730,13 @@ QCamera3HardwareInterface::translateFromHalMetadata(
     IF_META_AVAILABLE(cam_rgb_tonemap_curves, tonemap, CAM_INTF_META_TONEMAP_CURVES, metadata) {
         //Populate CAM_INTF_META_TONEMAP_CURVES
         /* ch0 = G, ch 1 = B, ch 2 = R*/
-        if (tonemap->tonemap_points_cnt > CAM_MAX_TONEMAP_CURVE_SIZE) {
-            ALOGE("%s: Fatal: tonemap_points_cnt %d exceeds max value of %d",
-                    __func__, tonemap->tonemap_points_cnt,
-                    CAM_MAX_TONEMAP_CURVE_SIZE);
-            tonemap->tonemap_points_cnt = CAM_MAX_TONEMAP_CURVE_SIZE;
-        }
-
+        /* Clark can mark this block valid before it supplies any curve.
+         * Publishing zero/one point makes public TonemapCurve/getKeys throw.
+         * Keep an unavailable curve absent; do not invent an identity curve
+         * or truncate malformed provider data into a claimed measurement.
+         */
+        if (tonemap->tonemap_points_cnt >= 2 &&
+                tonemap->tonemap_points_cnt <= CAM_MAX_TONEMAP_CURVE_SIZE) {
         camMetadata.update(ANDROID_TONEMAP_CURVE_GREEN,
                         &tonemap->curves[0].tonemap_points[0][0],
                         tonemap->tonemap_points_cnt * 2);
@@ -3560,6 +3748,7 @@ QCamera3HardwareInterface::translateFromHalMetadata(
         camMetadata.update(ANDROID_TONEMAP_CURVE_RED,
                         &tonemap->curves[2].tonemap_points[0][0],
                         tonemap->tonemap_points_cnt * 2);
+        }
     }
 
     IF_META_AVAILABLE(cam_color_correct_gains_t, colorCorrectionGains,
@@ -4566,6 +4755,7 @@ int QCamera3HardwareInterface::initCapabilities(uint32_t cameraId)
     }
     memcpy(gCamCapability[cameraId], DATA_PTR(capabilityHeap,0),
                                         sizeof(cam_capability_t));
+    talkmanWindowsPictureSizes(cameraId,gCamCapability[cameraId]);
     rc = 0;
 
 query_failed:
@@ -5229,6 +5419,13 @@ int QCamera3HardwareInterface::initStaticMetadata(uint32_t cameraId)
             size++;
         }
     }
+    if (property_get_int32("persist.camera.talkman.windowsawb", 0) == 1) {
+        bool hasOff = false;
+        for (uint32_t i = 0; i < size; ++i) if (avail_awb_modes[i] == ANDROID_CONTROL_AWB_MODE_OFF) hasOff = true;
+        if (!hasOff && size < CAM_WB_MODE_MAX) avail_awb_modes[size++] = ANDROID_CONTROL_AWB_MODE_OFF;
+        int32_t range[] = {TALKMAN_KELVIN_MIN, TALKMAN_KELVIN_MAX};
+        staticInfo.update(QCAMERA3_LUMIA_KELVIN_RANGE, range, 2);
+    }
     staticInfo.update(ANDROID_CONTROL_AWB_AVAILABLE_MODES,
                       avail_awb_modes,
                       size);
@@ -5252,6 +5449,13 @@ int QCamera3HardwareInterface::initStaticMetadata(uint32_t cameraId)
     staticInfo.update(ANDROID_FLASH_INFO_AVAILABLE,
             &flashAvailable, 1);
 
+    if (gCamCapability[cameraId]->position == CAM_POSITION_BACK &&
+            property_get_bool("persist.camera.talkman.flashtrace", false)) {
+        ALOGI("TALKMAN_FLASH_CAP camera=%u available=%u modes=%zu firingLevels=%zu",
+                static_cast<unsigned>(cameraId), static_cast<unsigned>(flashAvailable),
+                gCamCapability[cameraId]->supported_flash_modes_cnt, static_cast<size_t>(count));
+    }
+
     Vector<uint8_t> avail_ae_modes;
     count = CAM_AE_MODE_MAX;
     count = MIN(gCamCapability[cameraId]->supported_ae_modes_cnt, count);
@@ -5274,8 +5478,14 @@ int QCamera3HardwareInterface::initStaticMetadata(uint32_t cameraId)
                       sensitivity_range,
                       sizeof(sensitivity_range) / sizeof(int32_t));
 
+    /* Front Ducati: libmmcamera_ducati caps analog gain at 8x (Windows split,
+     * 18Nov); anything above is sensor digital gain, so the analog limit is
+     * ISO 8*50 = 400 even though the daemon still reports the 16x SMIA code. */
+    int32_t max_analog_sensitivity = gCamCapability[cameraId]->max_analog_sensitivity;
+    if (cameraId == 1 && max_analog_sensitivity > 400)
+        max_analog_sensitivity = 400;
     staticInfo.update(ANDROID_SENSOR_MAX_ANALOG_SENSITIVITY,
-                      &gCamCapability[cameraId]->max_analog_sensitivity,
+                      &max_analog_sensitivity,
                       1);
 
     int32_t sensor_orientation = (int32_t)gCamCapability[cameraId]->sensor_mount_angle;
@@ -5430,6 +5640,24 @@ int QCamera3HardwareInterface::initStaticMetadata(uint32_t cameraId)
             (void *)gCamCapability[cameraId]->calibration_transform2,
             CAL_TRANSFORM_COLS * CAL_TRANSFORM_ROWS);
 
+    struct talkman_dng_profile windowsDngProfile;
+    const int windowsDngRequested = property_get_int32("persist.camera.talkman.windowsdng", 0);
+    bool windowsDngProfileActive = talkman_load_owner_dng_profile(cameraId,
+            windowsDngRequested,
+            "/vendor/etc/camera/windows-rear.dcc",
+            "/data/vendor/camera/windows-owner-parsed-nvm.bin", &windowsDngProfile);
+    ALOGI("Talkman original DNG guard camera=%u requested=%d matched=%d errno=%d",
+            cameraId, windowsDngRequested, windowsDngProfileActive, errno);
+    if (windowsDngProfileActive) {
+        uint8_t wire[TALKMAN_DNG_PROFILE_WIRE_SIZE];
+        talkman_dng_encode_profile(&windowsDngProfile, wire);
+        const int profileStatus = staticInfo.update(QCAMERA3_LUMIA_WINDOWS_DNG_PROFILE, wire, sizeof(wire));
+        ALOGI("Talkman original DNG vendor metadata status=%d bytes=%zu", profileStatus, sizeof(wire));
+        windowsDngProfileActive = (profileStatus == android::OK);
+        if (windowsDngProfileActive)
+            ALOGI("Talkman original owner CM-only DNG profile active for camera %u", cameraId);
+    }
+
     int32_t request_keys_basic[] = {ANDROID_COLOR_CORRECTION_MODE,
        ANDROID_COLOR_CORRECTION_TRANSFORM, ANDROID_COLOR_CORRECTION_GAINS,
        ANDROID_COLOR_CORRECTION_ABERRATION_MODE,
@@ -5464,6 +5692,7 @@ int QCamera3HardwareInterface::initStaticMetadata(uint32_t cameraId)
             sizeof(request_keys_basic)/sizeof(request_keys_basic[0]);
     Vector<int32_t> available_request_keys;
     available_request_keys.appendArray(request_keys_basic, request_keys_cnt);
+    if (property_get_int32("persist.camera.talkman.windowsawb", 0) == 1) available_request_keys.add(QCAMERA3_LUMIA_KELVIN);
     if (gCamCapability[cameraId]->supported_focus_modes_cnt > 1) {
         available_request_keys.add(ANDROID_CONTROL_AF_REGIONS);
     }
@@ -5557,9 +5786,15 @@ int QCamera3HardwareInterface::initStaticMetadata(uint32_t cameraId)
        ANDROID_TONEMAP_AVAILABLE_TONE_MAP_MODES,
        ANDROID_STATISTICS_INFO_AVAILABLE_HOT_PIXEL_MAP_MODES,
        ANDROID_TONEMAP_MAX_CURVE_POINTS, ANDROID_INFO_SUPPORTED_HARDWARE_LEVEL };
-    staticInfo.update(ANDROID_REQUEST_AVAILABLE_CHARACTERISTICS_KEYS,
-                      available_characteristics_keys,
+    Vector<int32_t> characteristic_keys;
+    characteristic_keys.appendArray(available_characteristics_keys,
                       sizeof(available_characteristics_keys)/sizeof(int32_t));
+    if (property_get_int32("persist.camera.talkman.windowsawb", 0) == 1)
+        characteristic_keys.add(QCAMERA3_LUMIA_KELVIN_RANGE);
+    if (windowsDngProfileActive)
+        characteristic_keys.add(QCAMERA3_LUMIA_WINDOWS_DNG_PROFILE);
+    staticInfo.update(ANDROID_REQUEST_AVAILABLE_CHARACTERISTICS_KEYS,
+                      characteristic_keys.array(), characteristic_keys.size());
 
     /*available stall durations depend on the hw + sw and will be different for different devices */
     /*have to add for raw after implementation*/
@@ -5569,7 +5804,8 @@ int QCamera3HardwareInterface::initStaticMetadata(uint32_t cameraId)
     count = MIN(gCamCapability[cameraId]->picture_sizes_tbl_cnt, MAX_SIZES_CNT);
     size_t raw_count = MIN(gCamCapability[cameraId]->supported_raw_dim_cnt,
             MAX_SIZES_CNT);
-    size_t available_stall_size = count * 4;
+    // Both JPEG and RAW entries are appended below.
+    size_t available_stall_size = (count + raw_count) * 4;
     int64_t available_stall_durations[available_stall_size];
     idx = 0;
     for (uint32_t j = 0; j < stall_formats_count; j++) {
@@ -5821,6 +6057,9 @@ int32_t QCamera3HardwareInterface::getScalarFormat(int32_t format)
  *
  *==========================================================================*/
 double QCamera3HardwareInterface::computeNoiseModelEntryS(int32_t sens) {
+    double measured_s, measured_o;
+    if (!talkman_noise_model((unsigned)mOwnerNoiseProfile, sens, &measured_s, &measured_o))
+        return measured_s;
     double s = gCamCapability[mCameraId]->gradient_S * sens +
             gCamCapability[mCameraId]->offset_S;
     return ((s < 0.0) ? 0.0 : s);
@@ -5838,6 +6077,9 @@ double QCamera3HardwareInterface::computeNoiseModelEntryS(int32_t sens) {
  *
  *==========================================================================*/
 double QCamera3HardwareInterface::computeNoiseModelEntryO(int32_t sens) {
+    double measured_s, measured_o;
+    if (!talkman_noise_model((unsigned)mOwnerNoiseProfile, sens, &measured_s, &measured_o))
+        return measured_o;
     double o = gCamCapability[mCameraId]->gradient_O * sens +
             gCamCapability[mCameraId]->offset_O;
     return ((o < 0.0) ? 0.0 : o);
@@ -6081,6 +6323,8 @@ camera_metadata_t* QCamera3HardwareInterface::translateCapabilityToMetadata(int 
 
     static const uint8_t awbMode = ANDROID_CONTROL_AWB_MODE_AUTO;
     settings.update(ANDROID_CONTROL_AWB_MODE, &awbMode, 1);
+    static const int32_t normalKelvin = 0;
+    settings.update(QCAMERA3_LUMIA_KELVIN, &normalKelvin, 1);
 
     static const uint8_t controlMode = ANDROID_CONTROL_MODE_AUTO;
     settings.update(ANDROID_CONTROL_MODE, &controlMode, 1);
@@ -6669,6 +6913,25 @@ int QCamera3HardwareInterface::translateToHalMetadata
         }
     }
 
+    int32_t originalKelvin = 0;
+    if (frame_settings.exists(QCAMERA3_LUMIA_KELVIN)) {
+        auto temperature = frame_settings.find(QCAMERA3_LUMIA_KELVIN);
+        if (temperature.count != 1) return BAD_VALUE;
+        originalKelvin = temperature.data.i32[0];
+        /* Windows range; clamp like other Camera2 controls (the original
+         * driver kept the previous value on out-of-range input). */
+        if (originalKelvin != 0 && originalKelvin < TALKMAN_KELVIN_MIN)
+            originalKelvin = TALKMAN_KELVIN_MIN;
+        if (originalKelvin > TALKMAN_KELVIN_MAX)
+            originalKelvin = TALKMAN_KELVIN_MAX;
+        if (originalKelvin != 0 && (originalKelvin < TALKMAN_KELVIN_MIN ||
+            originalKelvin > TALKMAN_KELVIN_MAX ||
+            property_get_int32("persist.camera.talkman.windowsawb", 0) != 1 ||
+            !frame_settings.exists(ANDROID_CONTROL_AWB_MODE) ||
+            frame_settings.find(ANDROID_CONTROL_AWB_MODE).data.u8[0] != ANDROID_CONTROL_AWB_MODE_OFF))
+            return BAD_VALUE;
+    }
+
     if (frame_settings.exists(ANDROID_CONTROL_AWB_LOCK)) {
         uint8_t awbLock = frame_settings.find(ANDROID_CONTROL_AWB_LOCK).data.u8[0];
         if (ADD_SET_PARAM_ENTRY_TO_BATCH(mParameters, CAM_INTF_PARM_AWB_LOCK, awbLock)) {
@@ -6696,16 +6959,37 @@ int QCamera3HardwareInterface::translateToHalMetadata
         }
     }
 
-    if (frame_settings.exists(ANDROID_COLOR_CORRECTION_GAINS)) {
+    if (!originalKelvin && frame_settings.exists(ANDROID_COLOR_CORRECTION_GAINS)) {
         cam_color_correct_gains_t colorCorrectGains;
         for (size_t i = 0; i < CC_GAINS_COUNT; i++) {
             colorCorrectGains.gains[i] =
                     frame_settings.find(ANDROID_COLOR_CORRECTION_GAINS).data.f[i];
         }
-        if (ADD_SET_PARAM_ENTRY_TO_BATCH(mParameters, CAM_INTF_META_COLOR_CORRECT_GAINS,
+        const bool manualWB = frame_settings.exists(ANDROID_CONTROL_AWB_MODE) &&
+            frame_settings.find(ANDROID_CONTROL_AWB_MODE).data.u8[0] == ANDROID_CONTROL_AWB_MODE_OFF;
+        if (manualWB) {
+            // This pinned vendor's legacy COLOR_CORRECT_GAINS request takes
+            // its first three floats as RGB. Camera2 supplies R/Gr/Gb/B.
+            // Use its typed RGB control so B never comes from the Gb slot.
+            cam_manual_wb_parm_t manual = {};
+            manual.type = CAM_MANUAL_WB_MODE_GAIN;
+            manual.gains.r_gain = colorCorrectGains.gains[0];
+            manual.gains.g_gain = (colorCorrectGains.gains[1] + colorCorrectGains.gains[2]) * 0.5f;
+            manual.gains.b_gain = colorCorrectGains.gains[3];
+            if (ADD_SET_PARAM_ENTRY_TO_BATCH(mParameters, CAM_INTF_PARM_WB_MANUAL, manual))
+                rc = BAD_VALUE;
+        } else if (ADD_SET_PARAM_ENTRY_TO_BATCH(mParameters, CAM_INTF_META_COLOR_CORRECT_GAINS,
                 colorCorrectGains)) {
             rc = BAD_VALUE;
         }
+    }
+
+    if (originalKelvin) {
+        cam_manual_wb_parm_t manual = {};
+        manual.type = CAM_MANUAL_WB_MODE_CCT;
+        manual.cct = originalKelvin;
+        if (ADD_SET_PARAM_ENTRY_TO_BATCH(mParameters, CAM_INTF_PARM_WB_MANUAL, manual))
+            rc = BAD_VALUE;
     }
 
     if (frame_settings.exists(ANDROID_COLOR_CORRECTION_TRANSFORM)) {
@@ -6731,12 +7015,24 @@ int QCamera3HardwareInterface::translateToHalMetadata
     cam_trigger_t aecTrigger;
     aecTrigger.trigger = CAM_AEC_TRIGGER_IDLE;
     aecTrigger.trigger_id = -1;
-    if (frame_settings.exists(ANDROID_CONTROL_AE_PRECAPTURE_TRIGGER)&&
-        frame_settings.exists(ANDROID_CONTROL_AE_PRECAPTURE_ID)) {
+    /* talkman: camera device 3.2+ requests carry no ANDROID_CONTROL_AE_PRECAPTURE_ID
+     * (Camera2 apps cannot set it); without it the trigger never reached 3A, so
+     * precapture (pre-flash, flash AEC) timed out. A missing ID gets a new number per
+     * START (CANCEL reuses it), and only a
+     * real START/CANCEL is forwarded then: IDLE in every preview request reaching
+     * 3A broke the preview stream. */
+    if (frame_settings.exists(ANDROID_CONTROL_AE_PRECAPTURE_TRIGGER) &&
+        (frame_settings.exists(ANDROID_CONTROL_AE_PRECAPTURE_ID) ||
+         frame_settings.find(ANDROID_CONTROL_AE_PRECAPTURE_TRIGGER).data.u8[0] !=
+                ANDROID_CONTROL_AE_PRECAPTURE_TRIGGER_IDLE)) {
         aecTrigger.trigger =
             frame_settings.find(ANDROID_CONTROL_AE_PRECAPTURE_TRIGGER).data.u8[0];
-        aecTrigger.trigger_id =
-            frame_settings.find(ANDROID_CONTROL_AE_PRECAPTURE_ID).data.i32[0];
+        /* 3A ignores a trigger whose ID it already handled: number them. */
+        static int32_t talkmanPrecaptureId;
+        aecTrigger.trigger_id = frame_settings.exists(ANDROID_CONTROL_AE_PRECAPTURE_ID) ?
+            frame_settings.find(ANDROID_CONTROL_AE_PRECAPTURE_ID).data.i32[0] :
+            (aecTrigger.trigger == ANDROID_CONTROL_AE_PRECAPTURE_TRIGGER_START ?
+                    ++talkmanPrecaptureId : talkmanPrecaptureId);
         if (ADD_SET_PARAM_ENTRY_TO_BATCH(hal_metadata, CAM_INTF_META_AEC_PRECAPTURE_TRIGGER,
                 aecTrigger)) {
             rc = BAD_VALUE;
@@ -6779,6 +7075,37 @@ int QCamera3HardwareInterface::translateToHalMetadata
             } else {
                 edge_application.sharpness = gCamCapability[mCameraId]->sharpness_ctrl.def_value; //default
             }
+        }
+        if (gCamCapability[mCameraId]->position == CAM_POSITION_BACK &&
+            frame_settings.exists(ANDROID_CONTROL_CAPTURE_INTENT) &&
+            frame_settings.find(ANDROID_CONTROL_CAPTURE_INTENT).data.u8[0] ==
+                ANDROID_CONTROL_CAPTURE_INTENT_STILL_CAPTURE &&
+            edge_application.edge_mode != CAM_EDGE_MODE_OFF) {
+            char edgeMode[PROPERTY_VALUE_MAX];
+            property_get("persist.camera.talkman.detail", edgeMode, "0");
+            if (strcmp(edgeMode, "1") == 0 &&
+                    !talkmanCppTuningEnabled("persist.camera.talkman.winasf")) {
+                edge_application.edge_mode = CAM_EDGE_MODE_OFF;
+                edge_application.sharpness = 0;
+            }
+        }
+        if (gCamCapability[mCameraId]->position == CAM_POSITION_BACK &&
+            edge_application.edge_mode != CAM_EDGE_MODE_OFF &&
+            frame_settings.exists(ANDROID_CONTROL_CAPTURE_INTENT) &&
+            frame_settings.find(ANDROID_CONTROL_CAPTURE_INTENT).data.u8[0] ==
+                ANDROID_CONTROL_CAPTURE_INTENT_STILL_CAPTURE &&
+            frame_settings.exists(ANDROID_CONTROL_AE_MODE) &&
+            frame_settings.find(ANDROID_CONTROL_AE_MODE).data.u8[0] == ANDROID_CONTROL_AE_MODE_OFF &&
+            frame_settings.exists(ANDROID_SENSOR_SENSITIVITY) &&
+            !talkmanCppTuningEnabled("persist.camera.talkman.winasf") &&
+            property_get_bool("persist.camera.talkman.sharpeniso", false)) {
+            int iso = frame_settings.find(ANDROID_SENSOR_SENSITIVITY).data.i32[0];
+            const auto &range = gCamCapability[mCameraId]->sharpness_ctrl;
+            int previous = edge_application.sharpness;
+            edge_application.sharpness = talkmanIsoEdgeStrength(
+                iso, previous, range.min_value, range.max_value, range.step);
+            ALOGD("TALKMAN_ISO_ASF iso=%d edge=%d->%d", iso, previous,
+                  edge_application.sharpness);
         }
         if (ADD_SET_PARAM_ENTRY_TO_BATCH(hal_metadata, CAM_INTF_META_EDGE_MODE, edge_application)) {
             rc = BAD_VALUE;
@@ -7632,6 +7959,11 @@ int32_t QCamera3HardwareInterface::extractSceneMode(
  *==========================================================================*/
 bool QCamera3HardwareInterface::needRotationReprocess()
 {
+    /* Talkman: the mm-camera daemon rejects the offline CPP reprocess stream
+     * (config status 0x10001), so every HAL3 JPEG stalled. Rotation is done by
+     * the JPEG encoder instead (needJpegRotation), as on Windows where the
+     * still is encoded straight from the snapshot output. */
+    if (talkmanJpegRotation()) return false;
     if ((gCamCapability[mCameraId]->qcom_supported_feature_mask & CAM_QCOM_FEATURE_ROTATION) > 0) {
         // current rotation is not zero, and pp has the capability to process rotation
         CDBG_HIGH("%s: need do reprocess for rotation", __func__);
@@ -7667,6 +7999,21 @@ bool QCamera3HardwareInterface::needReprocess(uint32_t postprocess_mask)
     return needRotationReprocess();
 }
 
+bool QCamera3HardwareInterface::talkmanFullFieldOfView(metadata_buffer_t *metadata)
+{
+    if (metadata == NULL) return false;
+    IF_META_AVAILABLE(cam_crop_region_t, crop, CAM_INTF_META_SCALER_CROP_REGION, metadata) {
+        int32_t x = crop->left, y = crop->top, w = crop->width, h = crop->height;
+        mCropRegionMapper.toActiveArray(x, y, w, h);
+        const cam_rect_t &a = gCamCapability[mCameraId]->active_array_size;
+        /* No digital zoom: the crop covers the full-height 4:3 field (the
+         * default rear crop is the Windows 4:3 window 176..5168). */
+        const int32_t w43 = a.width < a.height * 4 / 3 ? a.width : a.height * 4 / 3;
+        return w * 100 >= w43 * 99 && h * 100 >= a.height * 99;
+    }
+    return false;
+}
+
 /*===========================================================================
  * FUNCTION   : needJpegRotation
  *
@@ -7680,6 +8027,7 @@ bool QCamera3HardwareInterface::needReprocess(uint32_t postprocess_mask)
 bool QCamera3HardwareInterface::needJpegRotation()
 {
    /*If the pp does not have the ability to do rotation, enable jpeg rotation*/
+    if (talkmanJpegRotation()) return true;
     if (!(gCamCapability[mCameraId]->qcom_supported_feature_mask & CAM_QCOM_FEATURE_ROTATION)) {
        CDBG("%s: Need Jpeg to do the rotation", __func__);
        return true;

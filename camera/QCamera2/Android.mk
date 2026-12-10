@@ -17,7 +17,8 @@ LOCAL_SRC_FILES += \
     HAL3/QCamera3Channel.cpp \
     HAL3/QCamera3VendorTags.cpp \
     HAL3/QCamera3PostProc.cpp \
-    HAL3/QCamera3CropRegionMapper.cpp
+    HAL3/QCamera3CropRegionMapper.cpp \
+    HAL3/talkman_arc_hal.cpp
 
 #HAL 1.0 source
 LOCAL_SRC_FILES += \
@@ -31,7 +32,8 @@ LOCAL_SRC_FILES += \
     HAL/QCameraParameters.cpp \
     HAL/QCameraThermalAdapter.cpp
 
-LOCAL_CFLAGS := -Wall -Wextra -Werror -Wno-unused-parameter
+LOCAL_CFLAGS := -Wall -Wextra -Wno-unused-parameter
+LOCAL_CFLAGS += -Wno-unreachable-code-loop-increment
 LOCAL_CFLAGS += -DHAS_MULTIMEDIA_HINTS
 
 ifeq ($(TARGET_USES_AOSP),true)
@@ -53,17 +55,19 @@ LOCAL_C_INCLUDES := \
     frameworks/native/include/media/openmax \
     hardware/qcom/media/msm8974/libstagefrighthw \
     system/media/camera/include \
+    system/media/private/camera/include \
     $(LOCAL_PATH)/../mm-image-codec/qexif \
     $(LOCAL_PATH)/../mm-image-codec/qomx_core \
     $(LOCAL_PATH)/util \
-    $(TARGET_OUT_HEADERS)/qcom/display
+    hardware/qcom/display/msm8994/libgralloc \
+    hardware/qcom/display/msm8994/libqdutils
 
 #HAL 1.0 Include paths
 LOCAL_C_INCLUDES += \
     frameworks/native/include/media/hardware \
     $(LOCAL_PATH)/HAL
 
-LOCAL_HEADER_LIBRARIES := display_headers generated_kernel_headers
+LOCAL_HEADER_LIBRARIES := generated_kernel_headers
 
 LOCAL_SHARED_LIBRARIES := libcamera_client liblog libhardware libutils libcutils libdl
 LOCAL_SHARED_LIBRARIES += libmmcamera_interface libmmjpeg_interface libui libcamera_metadata

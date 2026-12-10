@@ -38,6 +38,7 @@
 
 #include "HAL/QCamera2HWI.h"
 #include "HAL3/QCamera3HWI.h"
+#include "HAL3/QCamera3VendorTags.h"
 #include "QCamera2Factory.h"
 #include "QCameraTorch.h"
 
@@ -58,6 +59,12 @@ QCamera2Factory *gQCamera2Factory = NULL;
  *==========================================================================*/
 QCamera2Factory::QCamera2Factory()
 {
+    // Static metadata is queried before provider publication. Only initialize
+    // HAL-local typed callbacks here; provider owns the high-level descriptor.
+    if (QCamera3VendorTags::Ops == nullptr) {
+        static vendor_tag_ops_t localVendorOps = {};
+        QCamera3VendorTags::get_vendor_tag_ops(&localVendorOps);
+    }
     camera_info info;
     mHalDescriptors = NULL;
     mCallbacks = NULL;
@@ -401,7 +408,8 @@ int QCamera2Factory::setTorchMode(int camera_id, bool enabled)
         ALOGE("%s: invalid camera id %d", __func__, camera_id);
         return -EINVAL;
     }
-    if (!QCameraTorch::hasTorch()) {
+    // Talkman's GPIO torch belongs to rear camera 0 only.
+    if (camera_id != 0 || !QCameraTorch::hasTorch()) {
         ALOGE("%s: no led:flash_torch on this board", __func__);
         return -ENOSYS;
     }
@@ -452,7 +460,7 @@ void QCamera2Factory::onCameraOpened(int camera_id)
     if (QCameraTorch::hasTorch()) {
         ALOGI("%s: camera %d open (%d), torch %s -> NOT_AVAILABLE", __func__,
                 camera_id, open, wasOn ? "was on" : "off");
-        notifyTorchStatus(camera_id, TORCH_MODE_STATUS_NOT_AVAILABLE);
+        notifyTorchStatus(0, TORCH_MODE_STATUS_NOT_AVAILABLE);
     }
 }
 
@@ -479,7 +487,7 @@ void QCamera2Factory::onCameraClosed(int camera_id)
     if (torchPresent && available) {
         ALOGI("%s: camera %d closed, torch -> AVAILABLE_OFF", __func__,
                 camera_id);
-        notifyTorchStatus(camera_id, TORCH_MODE_STATUS_AVAILABLE_OFF);
+        notifyTorchStatus(0, TORCH_MODE_STATUS_AVAILABLE_OFF);
     }
 }
 

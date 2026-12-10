@@ -79,7 +79,8 @@ QCameraPostProcessor::QCameraPostProcessor(QCamera2HardwareInterface *cam_ctrl)
       mSaveFrmCnt(0),
       mUseSaveProc(false),
       mUseJpegBurst(false),
-      mJpegMemOpt(true),
+      // HAL1 callbacks must expose filled JPEG bytes, not the encoder capacity.
+      mJpegMemOpt(false),
       m_JpegOutputMemCount(0),
       mNewJpegSessionNeeded(true),
       m_bufCountPPQ(0),

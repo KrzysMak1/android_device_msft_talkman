@@ -1543,7 +1543,10 @@ int32_t QCameraStream::releaseBuffs()
         CDBG_HIGH("%s: return from buf allocation thread", __func__);
     }
 
-    if (mStreamInfo->streaming_mode == CAM_STREAMING_MODE_BATCH) {
+    // A failed add_stream leaves no stream-info buffer. Destruction must
+    // still release any buffers already owned by this stream.
+    if (mStreamInfo != NULL &&
+            mStreamInfo->streaming_mode == CAM_STREAMING_MODE_BATCH) {
         return releaseBatchBufs(NULL);
     }
 
@@ -1563,6 +1566,7 @@ int32_t QCameraStream::releaseBuffs()
     if (!mStreamBufsAcquired && mStreamBufs != NULL) {
         mStreamBufs->deallocate();
         delete mStreamBufs;
+        mStreamBufs = NULL;
     }
 
     return rc;
@@ -1603,6 +1607,7 @@ int32_t QCameraStream::releaseBatchBufs(mm_camera_map_unmap_ops_tbl_t *ops_tbl)
     if ( mStreamBufs != NULL) {
         mStreamBufs->deallocate();
         delete mStreamBufs;
+        mStreamBufs = NULL;
     }
 
     mBufDefs = NULL;

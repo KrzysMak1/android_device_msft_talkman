@@ -44,7 +44,8 @@ public:
     virtual ~QCamera3CropRegionMapper();
 
     void update(uint32_t active_array_w, uint32_t active_array_h,
-            uint32_t sensor_w, uint32_t sensor_h);
+            uint32_t sensor_w, uint32_t sensor_h, bool centeredCrop = false,
+            unsigned binning = 1);
     void toActiveArray(int32_t& crop_left, int32_t& crop_top,
             int32_t& crop_width, int32_t& crop_height);
     void toSensor(int32_t& crop_left, int32_t& crop_top,
@@ -56,6 +57,8 @@ private:
     /* sensor output size */
     int32_t mSensorW, mSensorH;
     int32_t mActiveArrayW, mActiveArrayH;
+    bool mCenteredCrop;
+    int32_t mBinning;
 
     void boundToSize(int32_t& left, int32_t& top, int32_t& width,
             int32_t& height, int32_t bound_w, int32_t bound_h);

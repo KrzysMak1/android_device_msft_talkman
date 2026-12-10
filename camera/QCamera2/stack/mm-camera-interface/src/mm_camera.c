@@ -290,7 +290,10 @@ int32_t mm_camera_open(mm_camera_obj_t *my_obj)
         errno = 0;
         my_obj->ctrl_fd = open(dev_name, O_RDWR | O_NONBLOCK);
         CDBG("%s:  ctrl_fd = %d, errno == %d", __func__, my_obj->ctrl_fd, errno);
-        if((my_obj->ctrl_fd >= 0) || (errno != EIO && errno != ETIMEDOUT) || (n_try <= 0 )) {
+        /* The node can exist before mm-qcamera-daemon opens its event queue. */
+        if((my_obj->ctrl_fd >= 0) ||
+                (errno != EIO && errno != ETIMEDOUT && errno != ENODEV) ||
+                (n_try <= 0 )) {
             CDBG_HIGH("%s:  opened, break out while loop", __func__);
             break;
         }
@@ -683,7 +686,7 @@ int32_t mm_camera_get_parms(mm_camera_obj_t *my_obj,
     int32_t rc = -1;
     int32_t value = 0;
     if (parms != NULL) {
-        rc = mm_camera_util_g_ctrl(my_obj->ctrl_fd, CAM_PRIV_PARM, &value);
+        rc = mm_camera_util_g_ctrl(my_obj->ctrl_fd, TALKMAN_CAM_PRIV_GET_PARM, &value);
     }
     pthread_mutex_unlock(&my_obj->cam_lock);
     return rc;

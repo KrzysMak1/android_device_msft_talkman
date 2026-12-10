@@ -42,8 +42,13 @@
 #include <utils/Errors.h>
 #include <utils/Trace.h>
 #include <cutils/properties.h>
+#include "talkman_arc_hal.h"
 #include "QCamera3Channel.h"
 #include "QCamera3HWI.h"
+#include "talkman_raw10.h"
+#include "talkman_dpcm.h"
+#include "talkman_frame_diag.h"
+#include <pthread.h>
 
 using namespace android;
 
@@ -57,7 +62,8 @@ static const char ExifAsciiPrefix[] =
 
 #define VIDEO_FORMAT    CAM_FORMAT_YUV_420_NV12
 #define SNAPSHOT_FORMAT CAM_FORMAT_YUV_420_NV21
-#define PREVIEW_FORMAT  CAM_FORMAT_YUV_420_NV21
+/* talkman: gralloc allocates preview buffers as YCbCr_420_SP_VENUS (NV12). */
+#define PREVIEW_FORMAT  CAM_FORMAT_YUV_420_NV12
 #define DEFAULT_FORMAT  CAM_FORMAT_YUV_420_NV21
 #define CALLBACK_FORMAT CAM_FORMAT_YUV_420_NV21
 #define RAW_FORMAT      CAM_FORMAT_BAYER_MIPI_RAW_10BPP_GBRG
@@ -833,6 +839,20 @@ void QCamera3RegularChannel::streamCbRoutine(
     ////Use below data to issue framework callback
     resultBuffer = (buffer_handle_t *)mMemory.getBufferHandle(frameIndex);
     resultFrameNumber = mMemory.getFrameNumber(frameIndex);
+    stream->logWineisBuffer(resultFrameNumber, *super_frame->bufs[0]);
+
+    if (mCamera3Stream->format == HAL_PIXEL_FORMAT_RAW16 ||
+            mCamera3Stream->format == HAL_PIXEL_FORMAT_RAW_OPAQUE) {
+        char token[PROPERTY_VALUE_MAX];
+        if (talkmanFrameDiagToken(token)) {
+            const mm_camera_buf_def_t *raw = super_frame->bufs[0];
+            ALOGI("FRAME_RAW token=%s requestFrame=%d driverFrame=%u driverTimestampNs=%llu format=%d status=%s",
+                    token, resultFrameNumber, raw->frame_idx,
+                    (unsigned long long)raw->ts.tv_sec * 1000000000ull + raw->ts.tv_nsec,
+                    mCamera3Stream->format,
+                    resultFrameNumber >= 0 ? "deliverable" : "unassigned");
+        }
+    }
 
     result.stream = mCamera3Stream;
     result.buffer = resultBuffer;
@@ -1100,6 +1120,30 @@ void QCamera3RawChannel::convertLegacyToRaw16(mm_camera_buf_def_t *frame)
 
 }
 
+/* Opt-in read-only inspection of the ACTUAL producer format/stride and
+ * packed data. No sensor calls, image writes, guessed calibration or switch. */
+static void talkmanRawPackingDiag(const mm_camera_buf_def_t *frame,uint32_t width,
+ uint32_t height,uint32_t stride,ssize_t allocation,int format)
+{
+ char token[PROPERTY_VALUE_MAX];property_get("persist.camera.raw.packdiag",token,"");
+ if(!token[0]||!strcmp(token,"0"))return;
+ static pthread_mutex_t lock=PTHREAD_MUTEX_INITIALIZER;static char previous[PROPERTY_VALUE_MAX];static unsigned reports;
+ pthread_mutex_lock(&lock);if(strcmp(previous,token)){strcpy(previous,token);reports=0;}bool report=reports++<8;pthread_mutex_unlock(&lock);if(!report)return;
+ size_t cap=frame->frame_len;if(allocation>0&&(size_t)allocation<cap)cap=(size_t)allocation;
+ const uint8_t *data=(const uint8_t *)frame->buffer;unsigned long long sum[3]={0,0,0};unsigned counts[3]={0,0,0},plainOver=0,legacyPad=0,legacyWords=0;
+ for(uint32_t y=8;y+8<height;y+=67)for(uint32_t x=8;x+8<width;x+=67){
+  size_t base=(size_t)y*stride,at=base+(size_t)(x/4)*5;
+  if(data&&at+5<=cap){uint16_t v[4];talkman_mipi10_group(data+at,v);sum[0]+=v[x%4];counts[0]++;}
+  at=base+(size_t)(x/6)*8;
+  if(data&&at+8<=cap){uint64_t v;memcpy(&v,data+at,8);sum[1]+=(v>>(10*(x%6)))&1023;counts[1]++;legacyWords++;if(!(v>>60))legacyPad++;}
+  at=base+(size_t)x*2;
+  if(data&&at+2<=cap){uint16_t v;memcpy(&v,data+at,2);sum[2]+=v;counts[2]++;if(v>1023)plainOver++;}
+ }
+ char prefix[65]={0};for(unsigned i=0;data&&i<32&&i<cap;i++)snprintf(prefix+i*2,3,"%02x",data[i]);
+ __android_log_print(ANDROID_LOG_INFO,"TalkmanRawPacking","PACKED_SOURCE token=%s frame=%u timestampNs=%llu dimensions=%ux%u streamFormat=%d packedStrideBytes=%u frameBytes=%zu allocationBytes=%zd mipiMean=%llu/%u legacyMean=%llu/%u plainMean=%llu/%u plainOver10=%u legacyPadZero=%u/%u prefix=%s",
+  token,frame->frame_idx,(unsigned long long)frame->ts.tv_sec*1000000000ull+frame->ts.tv_nsec,width,height,format,stride,frame->frame_len,allocation,sum[0],counts[0],sum[1],counts[1],sum[2],counts[2],plainOver,legacyPad,legacyWords,prefix);
+}
+
 void QCamera3RawChannel::convertMipiToRaw16(mm_camera_buf_def_t *frame)
 {
     // Convert image buffer from mipi10 raw format to RAW16 format
@@ -1117,30 +1161,36 @@ void QCamera3RawChannel::convertMipiToRaw16(mm_camera_buf_def_t *frame)
         memset(&offset, 0, sizeof(cam_frame_len_offset_t));
         stream->getFrameOffset(offset);
 
+        cam_format_t actual_format=CAM_FORMAT_MAX;stream->getFormat(actual_format);
+        talkmanRawPackingDiag(frame,dim.width,dim.height,offset.mp[0].stride_in_bytes,
+                mMemory.getSize(frame->buf_idx),(int)actual_format);
         uint32_t raw16_stride = ((uint32_t)dim.width + 15U) & ~15U;
-        uint16_t* raw16_buffer = (uint16_t *)frame->buffer;
-
-        // In-place format conversion.
-        // Raw16 format always occupy more memory than opaque raw10.
-        // Convert to Raw16 by iterating through all pixels from bottom-right
-        // to top-left of the image.
-        // One special notes:
-        // 1. Cross-platform raw16's stride is 16 pixels.
-        // 2. mipi raw10's stride is 4 pixels, and aligned to 16 bytes.
-        for (int32_t ys = dim.height - 1; ys >= 0; ys--) {
-            uint32_t y = (uint32_t)ys;
-            uint8_t* row_start = (uint8_t *)frame->buffer +
-                    y * (uint32_t)offset.mp[0].stride_in_bytes;
-            for (int32_t xs = dim.width - 1; xs >= 0; xs--) {
-                uint32_t x = (uint32_t)xs;
-                uint8_t upper_8bit = row_start[5*(x/4)+x%4];
-                uint8_t lower_2bit = ((row_start[5*(x/4)+4] >> (x%4)) & 0x3);
-                uint16_t raw16_pixel =
-                        (uint16_t)(((uint16_t)upper_8bit)<<2 | 
-                        (uint16_t)lower_2bit);
-                raw16_buffer[y*raw16_stride+x] = raw16_pixel;
-            }
+        /* Front Ducati DPCM10-8 modes deliver undecoded 8-bit codes, not
+         * MIPI10; decode them only on the exact producer signature. */
+        size_t capacity = frame->frame_len;
+        const ssize_t allocation = mMemory.getSize(frame->buf_idx);
+        if (allocation > 0 && (size_t)allocation < capacity) capacity = (size_t)allocation;
+        struct talkman_dpcm8_report dpcm;
+        memset(&dpcm, 0, sizeof(dpcm));
+        const bool dpcmFrame = talkman_dpcm8_producer_stride(dim.width, dim.height) &&
+                capacity >= (size_t)raw16_stride * dim.height * 2u &&
+                talkman_dpcm8_detect((const uint8_t *)frame->buffer, capacity,
+                        dim.width, dim.height, &dpcm) == TALKMAN_DPCM8_PRESENT;
+        if (talkman_dpcm8_producer_stride(dim.width, dim.height)) {
+            static unsigned reports;
+            if (__atomic_fetch_add(&reports, 1u, __ATOMIC_RELAXED) < 8u)
+                __android_log_print(ANDROID_LOG_INFO, "TalkmanRawDpcm",
+                        "%s frame=%u dimensions=%dx%d packedStride=%d capacity=%zu reason=%u line=%u clamps=%u maxExcursion=%u",
+                        dpcmFrame ? "DPCM10_8_DECODED" : "MIPI10_RETAINED", frame->frame_idx,
+                        dim.width, dim.height, offset.mp[0].stride_in_bytes, capacity,
+                        dpcmFrame ? 0u : dpcm.reason, dpcm.line, dpcm.clamps, dpcm.max_excursion);
         }
+        if (dpcmFrame)
+            talkman_dpcm8_rows((uint8_t *)frame->buffer, dim.width, dim.height,
+                    dpcm.stride, raw16_stride);
+        else
+            talkman_mipi10_rows((uint8_t *)frame->buffer,dim.width,dim.height,
+                    offset.mp[0].stride_in_bytes,raw16_stride);
     } else {
         ALOGE("%s: Could not find stream", __func__);
     }
@@ -1279,6 +1329,25 @@ void QCamera3RawDumpChannel::streamCbRoutine(mm_camera_super_buf_t *super_frame,
 
     if (mRawDump)
         dumpRawSnapshot(super_frame->bufs[0]);
+
+    QCamera3Stream *rawStream = getStreamByIndex(0);
+    if (talkmanArcEnabled() && rawStream != NULL && mMemory != NULL) {
+        mm_camera_buf_def_t *frame = super_frame->bufs[0];
+        cam_dimension_t dim;
+        memset(&dim, 0, sizeof(dim));
+        rawStream->getFrameDimension(dim);
+        cam_frame_len_offset_t offset;
+        memset(&offset, 0, sizeof(offset));
+        rawStream->getFrameOffset(offset);
+        mMemory->invalidateCache(frame->buf_idx);
+        size_t capacity = frame->frame_len;
+        const ssize_t allocation = mMemory->getSize(frame->buf_idx);
+        if (allocation > 0 && (size_t)allocation < capacity) capacity = (size_t)allocation;
+        const int64_t rawTs = (int64_t)frame->ts.tv_sec * 1000000000LL + frame->ts.tv_nsec;
+        talkmanArcStoreRaw(0, frame->frame_idx, rawTs, (const uint8_t *)frame->buffer, capacity,
+                (uint32_t)dim.width, (uint32_t)dim.height,
+                (uint32_t)offset.mp[0].stride_in_bytes);
+    }
 
     bufDone(super_frame);
     free(super_frame);
