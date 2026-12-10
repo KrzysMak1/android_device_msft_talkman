@@ -1,0 +1,9 @@
+# Only the existing global BootFlow bit consumed by native Mobile Startup.
+# No Android charger animation, battery simulation, current or thermal changes.
+on post-fs-data
+    exec - root root -- /vendor/bin/talkman-offmode --boot
+
+# Android 11 queues and completes this action before shutdown_done/DoReboot.
+# The helper reads sys.powerctl: arm on shutdown, disarm on ordinary reboot.
+on shutdown
+    exec - root root -- /vendor/bin/talkman-offmode --shutdown

@@ -1,0 +1,20 @@
+# Talkman: original Windows off-mode charging bitmaps (boot.battery.pluggedin.*.bmpx), 315x219,
+# drawn unscaled and centred like the UEFI charger app. Disjoint level ranges: one static frame.
+# 1-5 % uses the red frame (Windows OsStandardBootSocThreshold = 5).
+# animation: num_cycles first_frame_repeats animation_file
+animation: 5 1 charger/battery_scale
+
+# frame: disp_time min_level max_level
+frame: 2000 0 0
+frame: 2000 1 5
+frame: 2000 6 13
+frame: 2000 14 22
+frame: 2000 23 31
+frame: 2000 32 40
+frame: 2000 41 49
+frame: 2000 50 59
+frame: 2000 60 68
+frame: 2000 69 77
+frame: 2000 78 86
+frame: 2000 87 95
+frame: 2000 96 100

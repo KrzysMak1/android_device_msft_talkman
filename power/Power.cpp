@@ -66,6 +66,9 @@ static const char kGpuMinPwr[] = "/sys/class/kgsl/kgsl-3d0/min_pwrlevel";
 static const char kGpuDefPwr[] = "/sys/class/kgsl/kgsl-3d0/default_pwrlevel";
 static const char kRpmStats[] = "/sys/kernel/debug/rpm_stats";
 
+static constexpr const char* kTapToWake =
+        "/sys/devices/soc.0/f9923000.i2c/i2c-1/1-004b/wake_gesture";
+
 static int writeBigMax(int khz) {
     int fused = 0;
     if (readIntNode(kBigCpuinfoMax, &fused) == 0 && fused > 0) {
@@ -328,7 +331,10 @@ Return<void> Power::powerHint(PowerHint hint, int32_t data) {
 
 Return<void> Power::setFeature(Feature feature, bool activate) {
     if (feature == Feature::POWER_FEATURE_DOUBLE_TAP_TO_WAKE) {
-        ALOGI("DOUBLE_TAP_TO_WAKE activate=%d: no talkman sysfs node", activate);
+        // Synaptics RMI4 (1-004b): takes effect at the next suspend; -ENODEV if the touch
+        // firmware lacks the F12 gesture registers. Gesture wake sends KEY_WAKEUP.
+        int rc = writeIntNode(kTapToWake, activate ? 1 : 0);
+        ALOGI("DOUBLE_TAP_TO_WAKE activate=%d rc=%d", activate, rc);
     }
     return Void();
 }

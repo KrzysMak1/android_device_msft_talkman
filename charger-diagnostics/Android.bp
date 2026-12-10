@@ -1,0 +1,9 @@
+// Explicit diagnostic target only; not added to PRODUCT_PACKAGES or init.
+cc_binary {
+    name: "talkman-charger-display-probe",
+    srcs: ["display_probe.cpp"],
+    static_libs: ["libminui"],
+    shared_libs: ["libbase", "libpng", "libz"],
+    compile_multilib: "64",
+    cflags: ["-Wall", "-Wextra", "-Werror"],
+}
