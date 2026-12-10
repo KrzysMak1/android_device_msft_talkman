@@ -1,0 +1,9 @@
+android_app {
+    name: "TalkmanImsBridge",
+    srcs: ["src/**/*.java"],
+    platform_apis: true,
+    certificate: "platform",
+    privileged: true,
+    system_ext_specific: true,
+    libs: ["ims-common"],
+}

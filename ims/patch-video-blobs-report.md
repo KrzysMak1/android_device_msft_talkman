@@ -1,0 +1,24 @@
+# Patched IMS video blobs (Surface -> 8192 bytes, GraphicBuffer -> 12L size)
+
+- `lib/lib-imsvt.so` in  sha256 `ea8418714875731c741886d94375390650a98359124e7f28ff890ae4af85aa7a`
+- `lib/libimsmedia_jni.so` in  sha256 `e5eaca960aaf68f98523158f4e0b0bd5963135edd9b54fc30b073029606a8134`
+- `lib64/lib-imsvt.so` in  sha256 `1332a6cbcdb71eaf5291a006d0b4bb3938e985a974bbc4caa3876c80ccd1ac8b`
+- `lib64/libimsmedia_jni.so` in  sha256 `bef849ade21ba184fc1f10013b094d05eea740e37b83e263f7f968c41c713b71`
+- `lib64/lib-imsvt.so` @0x44e7c: 00b381d2 -> 000084d2 (operator new 3480 -> 8192)
+- `lib64/lib-imsvt.so` @0x44f34: 00b381d2 -> 000084d2 (operator new 3480 -> 8192)
+- `lib64/libimsmedia_jni.so` @0x23e4: 00c781d2 -> 000084d2 (operator new 3640 -> 8192)
+- `lib/lib-imsvt.so` @0x31aca: 4ff4de60 -> 4ff40050 (operator new 1776 -> 8192)
+- `lib/lib-imsvt.so` @0x31be8: 4ff4de60 -> 4ff40050 (operator new 1776 -> 8192)
+- `lib/libimsmedia_jni.so` @0x1e16: 4ff4eb60 -> 4ff40050 (operator new 1880 -> 8192)
+- `lib64/lib-imsvt.so` @0x28f90: 001d80d2 -> 002080d2 (operator new 232 -> 256)
+- `lib64/lib-imsvt.so` @0x29a94: 001d80d2 -> 002080d2 (operator new 232 -> 256)
+- `lib/lib-imsvt.so` @0x1c94c: 8820 -> a020 (operator new 136 -> 160)
+- `lib/lib-imsvt.so` @0x1d0dc: 8820 -> a020 (operator new 136 -> 160)
+- `lib64/lib-imsvt.so` @0x28fe4: 000d80d2 -> 001080d2 (operator new 104 -> 128)
+- `lib64/lib-imsvt.so` @0x29ad0: 000d80d2 -> 001080d2 (operator new 104 -> 128)
+- `lib/lib-imsvt.so` @0x1c97a: 3420 -> 4020 (operator new 52 -> 64)
+- `lib/lib-imsvt.so` @0x1d106: 3420 -> 4020 (operator new 52 -> 64)
+- `lib/lib-imsvt.so` out sha256 `43262a73b963bd4ff76ed07f27da273762ecc5dc91ffa3f09b74ea539039e081`
+- `lib/libimsmedia_jni.so` out sha256 `bff92afb515e461729508f7cd4df4655995d3cb762a24cb02b6c0802b2228ea8`
+- `lib64/lib-imsvt.so` out sha256 `23d0d593d2c88adf802d5890d54f7d30ddea1c0a550cb701e78e61e0692d4af4`
+- `lib64/libimsmedia_jni.so` out sha256 `754dff41013dd8e46f87a97fb4b6778755840c2390e2f83b374860c7937c8787`

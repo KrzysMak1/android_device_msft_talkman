@@ -1,0 +1,596 @@
+# Bullhead IMS APK port report
+
+459 OK, 82 fixed, 0 gaps (0 missing, 0 signature changed), 9 generated overrides.
+
+- Input SHA-256 `528f9d913aa5ca70cf8c64265ead893990d43fc41b8b386ffb6e6fbc4670936f`
+- Unsigned output SHA-256 `87968223dc505f8fc73395947a5c1699fbfd22d5b630aa516a94185dadf55673`
+- Descriptor substitutions in 37 files (687 occurrences, including debug metadata).
+- Counts use distinct opcode/type and target combinations. The audit covers descriptor types, including superclasses, interfaces, casts and const-class, plus method and field linkage. It checks static and access modifiers and resolves inherited members.
+- Framework reference jars: `framework-minus-apex_intermediates/classes.jar`, `framework_intermediates/classes-header.jar`, `framework-graphics_intermediates/classes.jar`, `ext_intermediates/classes.jar`, `telephony-common_intermediates/classes.jar`, `voip-common_intermediates/classes.jar`, `ims-common_intermediates/classes.jar`, `core-oj.com.android.art_intermediates/classes.jar`, `core-libart.com.android.art_intermediates/classes.jar`, `bouncycastle.com.android.art_intermediates/classes.jar`, `core-icu4j.com.android.i18n_intermediates/classes.jar`, `framework-appsearch.com.android.appsearch_intermediates/classes.jar`, `conscrypt.com.android.conscrypt_intermediates/classes.jar`, `android.net.ipsec.ike.com.android.ipsec_intermediates/classes.jar`, `updatable-media.com.android.media_intermediates/classes.jar`, `framework-mediaprovider.com.android.mediaprovider_intermediates/classes.jar`, `framework-statsd.com.android.os.statsd_intermediates/classes.jar`, `framework-permission.com.android.permission_intermediates/classes.jar`, `framework-permission-s.com.android.permission_intermediates/classes.jar`, `framework-scheduling.com.android.scheduling_intermediates/classes.jar`, `framework-sdkextensions.com.android.sdkext_intermediates/classes.jar`, `framework-connectivity.com.android.tethering_intermediates/classes.jar`, `framework-tethering.com.android.tethering_intermediates/classes.jar`, `framework-wifi.com.android.wifi_intermediates/classes.jar`
+- Device behavior, reflection, native calls and callback semantics require separate checks.
+
+## Port changes
+
+- `Lcom/android/ims/ImsCallProfile` → `Landroid/telephony/ims/ImsCallProfile`
+- `Lcom/android/ims/ImsReasonInfo` → `Landroid/telephony/ims/ImsReasonInfo`
+- `Lcom/android/ims/ImsStreamMediaProfile` → `Landroid/telephony/ims/ImsStreamMediaProfile`
+- `Lcom/android/ims/ImsSsInfo` → `Landroid/telephony/ims/ImsSsInfo`
+- `Lcom/android/ims/ImsCallForwardInfo` → `Landroid/telephony/ims/ImsCallForwardInfo`
+- `Lcom/android/ims/ImsSuppServiceNotification` → `Landroid/telephony/ims/ImsSuppServiceNotification`
+- `Lcom/android/ims/ImsConferenceState` → `Landroid/telephony/ims/ImsConferenceState`
+- `Lcom/android/ims/internal/ImsVideoCallProvider` → `Landroid/telephony/ims/ImsVideoCallProvider`
+- Reparent the call-session, config, UT and ECBM implementations to the 12L legacy AIDL Stubs. The APK returns the implementations directly as Binder interfaces.
+- Replace removed listener helper bases with Object. The vendor proxies already implement their local callback dispatch.
+- Adapt 12L's installed call-session listener to the vendor callback queue. Start success and failure map to initiated and initiatedFailed. Callbacks retaining a session argument keep it. Legacy listeners supplied to createCallSession still work.
+- Track the open listener by service ID on both open paths and release it on close. The vendor close previously only enforced permission, so detached bridges could leak listeners.
+- Read the device VT flag by its 12L resource symbol. The Oreo APK inlined an obsolete framework resource ID in the config constructor.
+- Guard video JNI initialization, subscription changes and per-call video providers using the device VT flag. Oreo libimsmedia_jni depends on the two-argument Surface constructor, which the 12L libgui does not export.
+- Construct the immutable supplementary-service notification using its 12L constructor, retaining the original history parsing and default type.
+
+## Generated overrides
+
+- `Lorg/codeaurora/ims/ImsCallSessionImpl;->consultativeTransfer(Lcom/android/ims/internal/IImsCallSession;)V`
+- `Lorg/codeaurora/ims/ImsCallSessionImpl;->sendRtpHeaderExtensions(Ljava/util/List;)V`
+- `Lorg/codeaurora/ims/ImsCallSessionImpl;->sendRttMessage(Ljava/lang/String;)V`
+- `Lorg/codeaurora/ims/ImsCallSessionImpl;->sendRttModifyRequest(Landroid/telephony/ims/ImsCallProfile;)V`
+- `Lorg/codeaurora/ims/ImsCallSessionImpl;->sendRttModifyResponse(Z)V`
+- `Lorg/codeaurora/ims/ImsCallSessionImpl;->transfer(Ljava/lang/String;Z)V`
+- `Lorg/codeaurora/ims/ImsUtImpl;->queryCallBarringForServiceClass(II)I`
+- `Lorg/codeaurora/ims/ImsUtImpl;->updateCallBarringForServiceClass(II[Ljava/lang/String;I)I`
+- `Lorg/codeaurora/ims/ImsUtImpl;->updateCallBarringWithPassword(II[Ljava/lang/String;ILjava/lang/String;)I`
+
+## Known runtime gaps
+
+None.
+
+## Resolved pre-port mismatches
+
+- missing `iget Lcom/android/ims/ImsCallProfile;->mCallType:I` — `org/codeaurora/ims/ImsCallSessionImpl.smali`
+- missing `iget Lcom/android/ims/ImsReasonInfo;->mCode:I` — `org/codeaurora/ims/DriverCallIms.smali`
+- missing `iget Lcom/android/ims/ImsReasonInfo;->mExtraCode:I` — `org/codeaurora/ims/DriverCallIms.smali`
+- missing `iget Lcom/android/ims/ImsSsInfo;->mStatus:I` — `org/codeaurora/ims/ImsUtImpl$ImsUtImplHandler.smali`
+- missing `iget Lcom/android/ims/ImsStreamMediaProfile;->mAudioDirection:I` — `org/codeaurora/ims/ImsCallSessionImpl.smali`
+- missing `iget Lcom/android/ims/ImsSuppServiceNotification;->code:I` — `org/codeaurora/ims/ImsCallSessionImpl.smali`
+- missing `iget-object Lcom/android/ims/ImsCallProfile;->mCallExtras:Landroid/os/Bundle;` — `org/codeaurora/ims/ImsCallSessionImpl.smali`
+- missing `iget-object Lcom/android/ims/ImsCallProfile;->mMediaProfile:Lcom/android/ims/ImsStreamMediaProfile;` — `org/codeaurora/ims/ImsCallSessionImpl.smali`
+- missing `iget-object Lcom/android/ims/ImsReasonInfo;->mExtraMessage:Ljava/lang/String;` — `org/codeaurora/ims/DriverCallIms.smali`
+- missing `iget-object Lcom/android/ims/ImsSuppServiceNotification;->history:[Ljava/lang/String;` — `org/codeaurora/ims/ImsServiceClassTracker.smali`
+- missing `invoke-direct Landroid/telephony/ims/stub/ImsCallSessionListenerImplBase;-><init>()V` — `org/codeaurora/ims/ImsCallSessionListenerProxy.smali`
+- missing `invoke-direct Landroid/telephony/ims/stub/ImsUtListenerImplBase;-><init>()V` — `org/codeaurora/ims/ImsUtListenerProxy.smali`
+- missing `invoke-direct Lcom/android/ims/ImsCallForwardInfo;-><init>()V` — `org/codeaurora/ims/ImsUtImpl$ImsUtImplHandler.smali`
+- missing `invoke-direct Lcom/android/ims/ImsCallProfile;-><init>()V` — `org/codeaurora/ims/ImsCallSessionImpl.smali`
+- missing `invoke-direct Lcom/android/ims/ImsCallProfile;-><init>(II)V` — `org/codeaurora/ims/ImsCallSessionImpl.smali`, `org/codeaurora/ims/ImsServiceSub.smali`
+- missing `invoke-direct Lcom/android/ims/ImsReasonInfo;-><init>(II)V` — `org/codeaurora/ims/ImsCallSessionImpl.smali`, `org/codeaurora/ims/ImsSenderRxr.smali`, `org/codeaurora/ims/ImsUtImpl$ImsUtImplHandler.smali`, `org/codeaurora/ims/ImsUtImpl.smali`
+- missing `invoke-direct Lcom/android/ims/ImsReasonInfo;-><init>(IILjava/lang/String;)V` — `org/codeaurora/ims/DriverCallIms.smali`, `org/codeaurora/ims/ImsCallSessionImpl$ImsCallSessionImplHandler.smali`, `org/codeaurora/ims/ImsCallSessionImpl.smali`, `org/codeaurora/ims/ImsServiceClassTracker.smali`, `org/codeaurora/ims/ImsServiceSub$ImsServiceSubHandler.smali`
+- missing `invoke-direct Lcom/android/ims/ImsSsInfo;-><init>()V` — `org/codeaurora/ims/ImsUtImpl$ImsUtImplHandler.smali`
+- missing `invoke-direct Lcom/android/ims/ImsStreamMediaProfile;-><init>()V` — `org/codeaurora/ims/ImsCallSessionImpl$ImsCallSessionImplHandler.smali`, `org/codeaurora/ims/ImsCallSessionImpl.smali`
+- missing `invoke-direct Lcom/android/ims/ImsSuppServiceNotification;-><init>()V` — `org/codeaurora/ims/ImsServiceClassTracker.smali`
+- missing `invoke-direct Lcom/android/ims/internal/ImsVideoCallProvider;-><init>()V` — `com/qualcomm/ims/vt/ImsVideoCallProviderImpl.smali`
+- missing `invoke-direct/range Lcom/android/ims/ImsReasonInfo;-><init>(II)V` — `org/codeaurora/ims/ImsUtImpl$ImsUtImplHandler.smali`
+- missing `invoke-direct/range Lcom/android/ims/ImsSsInfo;-><init>()V` — `org/codeaurora/ims/ImsUtImpl$ImsUtImplHandler.smali`
+- signature changed `invoke-interface Lcom/android/ims/internal/IImsCallSessionListener;->callSessionConferenceStateUpdated(Lcom/android/ims/internal/IImsCallSession;Lcom/android/ims/ImsConferenceState;)V` (callSessionConferenceStateUpdated(Lcom/android/ims/internal/IImsCallSession;Landroid/telephony/ims/ImsConferenceState;)V) — `org/codeaurora/ims/ImsCallSessionListenerProxy$19.smali`
+- signature changed `invoke-interface Lcom/android/ims/internal/IImsCallSessionListener;->callSessionHandover(Lcom/android/ims/internal/IImsCallSession;IILcom/android/ims/ImsReasonInfo;)V` (callSessionHandover(Lcom/android/ims/internal/IImsCallSession;IILandroid/telephony/ims/ImsReasonInfo;)V) — `org/codeaurora/ims/ImsCallSessionListenerProxy$6.smali`
+- signature changed `invoke-interface Lcom/android/ims/internal/IImsCallSessionListener;->callSessionHandoverFailed(Lcom/android/ims/internal/IImsCallSession;IILcom/android/ims/ImsReasonInfo;)V` (callSessionHandoverFailed(Lcom/android/ims/internal/IImsCallSession;IILandroid/telephony/ims/ImsReasonInfo;)V) — `org/codeaurora/ims/ImsCallSessionListenerProxy$7.smali`
+- signature changed `invoke-interface Lcom/android/ims/internal/IImsCallSessionListener;->callSessionHeld(Lcom/android/ims/internal/IImsCallSession;Lcom/android/ims/ImsCallProfile;)V` (callSessionHeld(Lcom/android/ims/internal/IImsCallSession;Landroid/telephony/ims/ImsCallProfile;)V) — `org/codeaurora/ims/ImsCallSessionListenerProxy$9.smali`
+- signature changed `invoke-interface Lcom/android/ims/internal/IImsCallSessionListener;->callSessionHoldFailed(Lcom/android/ims/internal/IImsCallSession;Lcom/android/ims/ImsReasonInfo;)V` (callSessionHoldFailed(Lcom/android/ims/internal/IImsCallSession;Landroid/telephony/ims/ImsReasonInfo;)V) — `org/codeaurora/ims/ImsCallSessionListenerProxy$10.smali`
+- signature changed `invoke-interface Lcom/android/ims/internal/IImsCallSessionListener;->callSessionHoldReceived(Lcom/android/ims/internal/IImsCallSession;Lcom/android/ims/ImsCallProfile;)V` (callSessionHoldReceived(Lcom/android/ims/internal/IImsCallSession;Landroid/telephony/ims/ImsCallProfile;)V) — `org/codeaurora/ims/ImsCallSessionListenerProxy$11.smali`
+- signature changed `invoke-interface Lcom/android/ims/internal/IImsCallSessionListener;->callSessionMergeFailed(Lcom/android/ims/internal/IImsCallSession;Lcom/android/ims/ImsReasonInfo;)V` (callSessionMergeFailed(Lcom/android/ims/internal/IImsCallSession;Landroid/telephony/ims/ImsReasonInfo;)V) — `org/codeaurora/ims/ImsCallSessionListenerProxy$17.smali`
+- signature changed `invoke-interface Lcom/android/ims/internal/IImsCallSessionListener;->callSessionMergeStarted(Lcom/android/ims/internal/IImsCallSession;Lcom/android/ims/internal/IImsCallSession;Lcom/android/ims/ImsCallProfile;)V` (callSessionMergeStarted(Lcom/android/ims/internal/IImsCallSession;Lcom/android/ims/internal/IImsCallSession;Landroid/telephony/ims/ImsCallProfile;)V) — `org/codeaurora/ims/ImsCallSessionListenerProxy$15.smali`
+- signature changed `invoke-interface Lcom/android/ims/internal/IImsCallSessionListener;->callSessionProgressing(Lcom/android/ims/internal/IImsCallSession;Lcom/android/ims/ImsStreamMediaProfile;)V` (callSessionProgressing(Lcom/android/ims/internal/IImsCallSession;Landroid/telephony/ims/ImsStreamMediaProfile;)V) — `org/codeaurora/ims/ImsCallSessionListenerProxy$2.smali`
+- signature changed `invoke-interface Lcom/android/ims/internal/IImsCallSessionListener;->callSessionResumeFailed(Lcom/android/ims/internal/IImsCallSession;Lcom/android/ims/ImsReasonInfo;)V` (callSessionResumeFailed(Lcom/android/ims/internal/IImsCallSession;Landroid/telephony/ims/ImsReasonInfo;)V) — `org/codeaurora/ims/ImsCallSessionListenerProxy$13.smali`
+- signature changed `invoke-interface Lcom/android/ims/internal/IImsCallSessionListener;->callSessionResumeReceived(Lcom/android/ims/internal/IImsCallSession;Lcom/android/ims/ImsCallProfile;)V` (callSessionResumeReceived(Lcom/android/ims/internal/IImsCallSession;Landroid/telephony/ims/ImsCallProfile;)V) — `org/codeaurora/ims/ImsCallSessionListenerProxy$14.smali`
+- signature changed `invoke-interface Lcom/android/ims/internal/IImsCallSessionListener;->callSessionResumed(Lcom/android/ims/internal/IImsCallSession;Lcom/android/ims/ImsCallProfile;)V` (callSessionResumed(Lcom/android/ims/internal/IImsCallSession;Landroid/telephony/ims/ImsCallProfile;)V) — `org/codeaurora/ims/ImsCallSessionListenerProxy$12.smali`
+- signature changed `invoke-interface Lcom/android/ims/internal/IImsCallSessionListener;->callSessionStartFailed(Lcom/android/ims/internal/IImsCallSession;Lcom/android/ims/ImsReasonInfo;)V` (callSessionStartFailed(Lcom/android/ims/internal/IImsCallSession;Landroid/telephony/ims/ImsReasonInfo;)V) — `org/codeaurora/ims/ImsCallSessionListenerProxy$1.smali`
+- signature changed `invoke-interface Lcom/android/ims/internal/IImsCallSessionListener;->callSessionStarted(Lcom/android/ims/internal/IImsCallSession;Lcom/android/ims/ImsCallProfile;)V` (callSessionStarted(Lcom/android/ims/internal/IImsCallSession;Landroid/telephony/ims/ImsCallProfile;)V) — `org/codeaurora/ims/ImsCallSessionListenerProxy$3.smali`
+- signature changed `invoke-interface Lcom/android/ims/internal/IImsCallSessionListener;->callSessionSuppServiceReceived(Lcom/android/ims/internal/IImsCallSession;Lcom/android/ims/ImsSuppServiceNotification;)V` (callSessionSuppServiceReceived(Lcom/android/ims/internal/IImsCallSession;Landroid/telephony/ims/ImsSuppServiceNotification;)V) — `org/codeaurora/ims/ImsCallSessionListenerProxy$5.smali`
+- signature changed `invoke-interface Lcom/android/ims/internal/IImsCallSessionListener;->callSessionTerminated(Lcom/android/ims/internal/IImsCallSession;Lcom/android/ims/ImsReasonInfo;)V` (callSessionTerminated(Lcom/android/ims/internal/IImsCallSession;Landroid/telephony/ims/ImsReasonInfo;)V) — `org/codeaurora/ims/ImsCallSessionListenerProxy$4.smali`
+- signature changed `invoke-interface Lcom/android/ims/internal/IImsCallSessionListener;->callSessionUpdated(Lcom/android/ims/internal/IImsCallSession;Lcom/android/ims/ImsCallProfile;)V` (callSessionUpdated(Lcom/android/ims/internal/IImsCallSession;Landroid/telephony/ims/ImsCallProfile;)V) — `org/codeaurora/ims/ImsCallSessionListenerProxy$18.smali`
+- signature changed `invoke-interface Lcom/android/ims/internal/IImsRegistrationListener;->registrationDisconnected(Lcom/android/ims/ImsReasonInfo;)V` (registrationDisconnected(Landroid/telephony/ims/ImsReasonInfo;)V) — `org/codeaurora/ims/ImsServiceSub$ImsServiceSubHandler$1.smali`
+- signature changed `invoke-interface Lcom/android/ims/internal/IImsUtListener;->utConfigurationCallBarringQueried(Lcom/android/ims/internal/IImsUt;I[Lcom/android/ims/ImsSsInfo;)V` (utConfigurationCallBarringQueried(Lcom/android/ims/internal/IImsUt;I[Landroid/telephony/ims/ImsSsInfo;)V) — `org/codeaurora/ims/ImsUtListenerProxy$5.smali`
+- signature changed `invoke-interface Lcom/android/ims/internal/IImsUtListener;->utConfigurationCallForwardQueried(Lcom/android/ims/internal/IImsUt;I[Lcom/android/ims/ImsCallForwardInfo;)V` (utConfigurationCallForwardQueried(Lcom/android/ims/internal/IImsUt;I[Landroid/telephony/ims/ImsCallForwardInfo;)V) — `org/codeaurora/ims/ImsUtListenerProxy$6.smali`
+- signature changed `invoke-interface Lcom/android/ims/internal/IImsUtListener;->utConfigurationCallWaitingQueried(Lcom/android/ims/internal/IImsUt;I[Lcom/android/ims/ImsSsInfo;)V` (utConfigurationCallWaitingQueried(Lcom/android/ims/internal/IImsUt;I[Landroid/telephony/ims/ImsSsInfo;)V) — `org/codeaurora/ims/ImsUtListenerProxy$7.smali`
+- signature changed `invoke-interface Lcom/android/ims/internal/IImsUtListener;->utConfigurationQueryFailed(Lcom/android/ims/internal/IImsUt;ILcom/android/ims/ImsReasonInfo;)V` (utConfigurationQueryFailed(Lcom/android/ims/internal/IImsUt;ILandroid/telephony/ims/ImsReasonInfo;)V) — `org/codeaurora/ims/ImsUtListenerProxy$4.smali`
+- signature changed `invoke-interface Lcom/android/ims/internal/IImsUtListener;->utConfigurationUpdateFailed(Lcom/android/ims/internal/IImsUt;ILcom/android/ims/ImsReasonInfo;)V` (utConfigurationUpdateFailed(Lcom/android/ims/internal/IImsUt;ILandroid/telephony/ims/ImsReasonInfo;)V) — `org/codeaurora/ims/ImsUtListenerProxy$2.smali`
+- missing `invoke-static Lcom/android/ims/ImsCallProfile;->presentationToOIR(I)I` — `org/codeaurora/ims/ImsCallSessionImpl.smali`
+- missing `invoke-virtual Lcom/android/ims/ImsCallProfile;->getCallExtra(Ljava/lang/String;)Ljava/lang/String;` — `org/codeaurora/ims/ImsCallSessionImpl.smali`
+- missing `invoke-virtual Lcom/android/ims/ImsCallProfile;->getCallExtraInt(Ljava/lang/String;)I` — `org/codeaurora/ims/ImsCallSessionImpl.smali`
+- missing `invoke-virtual Lcom/android/ims/ImsCallProfile;->setCallExtra(Ljava/lang/String;Ljava/lang/String;)V` — `org/codeaurora/ims/ImsCallSessionImpl.smali`
+- missing `invoke-virtual Lcom/android/ims/ImsCallProfile;->setCallExtraInt(Ljava/lang/String;I)V` — `org/codeaurora/ims/ImsCallSessionImpl.smali`
+- missing `iput Lcom/android/ims/ImsCallForwardInfo;->mCondition:I` — `org/codeaurora/ims/ImsUtImpl$ImsUtImplHandler.smali`
+- missing `iput Lcom/android/ims/ImsCallForwardInfo;->mStatus:I` — `org/codeaurora/ims/ImsUtImpl$ImsUtImplHandler.smali`
+- missing `iput Lcom/android/ims/ImsCallForwardInfo;->mTimeSeconds:I` — `org/codeaurora/ims/ImsUtImpl$ImsUtImplHandler.smali`
+- missing `iput Lcom/android/ims/ImsCallForwardInfo;->mToA:I` — `org/codeaurora/ims/ImsUtImpl$ImsUtImplHandler.smali`
+- missing `iput Lcom/android/ims/ImsCallProfile;->mCallType:I` — `org/codeaurora/ims/ImsCallSessionImpl.smali`
+- missing `iput Lcom/android/ims/ImsCallProfile;->mRestrictCause:I` — `org/codeaurora/ims/ImsCallSessionImpl.smali`
+- missing `iput Lcom/android/ims/ImsReasonInfo;->mCode:I` — `org/codeaurora/ims/DriverCallIms.smali`, `org/codeaurora/ims/ImsSenderRxr.smali`
+- missing `iput Lcom/android/ims/ImsReasonInfo;->mExtraCode:I` — `org/codeaurora/ims/DriverCallIms.smali`
+- missing `iput Lcom/android/ims/ImsSsInfo;->mStatus:I` — `org/codeaurora/ims/ImsUtImpl$ImsUtImplHandler.smali`
+- missing `iput Lcom/android/ims/ImsStreamMediaProfile;->mAudioDirection:I` — `org/codeaurora/ims/ImsCallSessionImpl$ImsCallSessionImplHandler.smali`, `org/codeaurora/ims/ImsCallSessionImpl.smali`
+- missing `iput Lcom/android/ims/ImsStreamMediaProfile;->mAudioQuality:I` — `org/codeaurora/ims/ImsCallSessionImpl.smali`
+- missing `iput Lcom/android/ims/ImsStreamMediaProfile;->mVideoDirection:I` — `org/codeaurora/ims/ImsCallSessionImpl.smali`
+- missing `iput Lcom/android/ims/ImsSuppServiceNotification;->code:I` — `org/codeaurora/ims/ImsServiceClassTracker.smali`
+- missing `iput Lcom/android/ims/ImsSuppServiceNotification;->index:I` — `org/codeaurora/ims/ImsServiceClassTracker.smali`
+- missing `iput Lcom/android/ims/ImsSuppServiceNotification;->notificationType:I` — `org/codeaurora/ims/ImsServiceClassTracker.smali`
+- missing `iput-object Lcom/android/ims/ImsCallForwardInfo;->mNumber:Ljava/lang/String;` — `org/codeaurora/ims/ImsUtImpl$ImsUtImplHandler.smali`
+- missing `iput-object Lcom/android/ims/ImsCallProfile;->mMediaProfile:Lcom/android/ims/ImsStreamMediaProfile;` — `org/codeaurora/ims/ImsCallSessionImpl.smali`
+- missing `iput-object Lcom/android/ims/ImsReasonInfo;->mExtraMessage:Ljava/lang/String;` — `org/codeaurora/ims/DriverCallIms.smali`, `org/codeaurora/ims/ImsSenderRxr.smali`, `org/codeaurora/ims/ImsUtImpl$ImsUtImplHandler.smali`
+- missing `iput-object Lcom/android/ims/ImsSuppServiceNotification;->history:[Ljava/lang/String;` — `org/codeaurora/ims/ImsServiceClassTracker.smali`
+- missing `iput-object Lcom/android/ims/ImsSuppServiceNotification;->number:Ljava/lang/String;` — `org/codeaurora/ims/ImsServiceClassTracker.smali`
+- missing `sget-object Lcom/android/ims/ImsConferenceState;->CREATOR:Landroid/os/Parcelable$Creator;` — `org/codeaurora/ims/conference/ConfInfo.smali`
+- missing `type Landroid/telephony/ims/stub/ImsCallSessionListenerImplBase;` — `org/codeaurora/ims/ImsCallSessionListenerProxy.smali`
+- missing `type Landroid/telephony/ims/stub/ImsUtListenerImplBase;` — `org/codeaurora/ims/ImsUtListenerProxy.smali`
+- missing `type Lcom/android/ims/ImsCallForwardInfo;` — `org/codeaurora/ims/ImsUtImpl$ImsUtImplHandler.smali`, `org/codeaurora/ims/ImsUtListenerProxy$6.smali`, `org/codeaurora/ims/ImsUtListenerProxy.smali`
+- missing `type Lcom/android/ims/ImsCallProfile;` — `org/codeaurora/ims/ImsCallSessionImpl.smali`, `org/codeaurora/ims/ImsCallSessionListenerProxy$11.smali`, `org/codeaurora/ims/ImsCallSessionListenerProxy$12.smali`, `org/codeaurora/ims/ImsCallSessionListenerProxy$14.smali`, `org/codeaurora/ims/ImsCallSessionListenerProxy$15.smali`, `org/codeaurora/ims/ImsCallSessionListenerProxy$18.smali`, `org/codeaurora/ims/ImsCallSessionListenerProxy$3.smali`, `org/codeaurora/ims/ImsCallSessionListenerProxy$9.smali`, `org/codeaurora/ims/ImsCallSessionListenerProxy.smali`, `org/codeaurora/ims/ImsService$1.smali`, `org/codeaurora/ims/ImsServiceClassTracker.smali`, `org/codeaurora/ims/ImsServiceSub.smali`
+- missing `type Lcom/android/ims/ImsConferenceState;` — `org/codeaurora/ims/ImsCallSessionImpl.smali`, `org/codeaurora/ims/ImsCallSessionListenerProxy$19.smali`, `org/codeaurora/ims/ImsCallSessionListenerProxy.smali`, `org/codeaurora/ims/conference/ConfInfo.smali`
+- missing `type Lcom/android/ims/ImsReasonInfo;` — `org/codeaurora/ims/DriverCallIms.smali`, `org/codeaurora/ims/ImsCallSessionImpl$ImsCallSessionImplHandler.smali`, `org/codeaurora/ims/ImsCallSessionImpl.smali`, `org/codeaurora/ims/ImsCallSessionListenerProxy$1.smali`, `org/codeaurora/ims/ImsCallSessionListenerProxy$10.smali`, `org/codeaurora/ims/ImsCallSessionListenerProxy$13.smali`, `org/codeaurora/ims/ImsCallSessionListenerProxy$17.smali`, `org/codeaurora/ims/ImsCallSessionListenerProxy$4.smali`, `org/codeaurora/ims/ImsCallSessionListenerProxy$6.smali`, `org/codeaurora/ims/ImsCallSessionListenerProxy$7.smali`, `org/codeaurora/ims/ImsCallSessionListenerProxy.smali`, `org/codeaurora/ims/ImsSenderRxr.smali`, `org/codeaurora/ims/ImsServiceClassTracker.smali`, `org/codeaurora/ims/ImsServiceSub$ImsServiceSubHandler$1.smali`, `org/codeaurora/ims/ImsServiceSub$ImsServiceSubHandler.smali`, `org/codeaurora/ims/ImsUtImpl$ImsUtImplHandler.smali`, `org/codeaurora/ims/ImsUtImpl.smali`, `org/codeaurora/ims/ImsUtListenerProxy$2.smali`, `org/codeaurora/ims/ImsUtListenerProxy$4.smali`, `org/codeaurora/ims/ImsUtListenerProxy.smali`
+- missing `type Lcom/android/ims/ImsSsInfo;` — `org/codeaurora/ims/ImsUtImpl$ImsUtImplHandler.smali`, `org/codeaurora/ims/ImsUtListenerProxy$5.smali`, `org/codeaurora/ims/ImsUtListenerProxy$7.smali`, `org/codeaurora/ims/ImsUtListenerProxy.smali`
+- missing `type Lcom/android/ims/ImsStreamMediaProfile;` — `org/codeaurora/ims/ImsCallSessionImpl$ImsCallSessionImplHandler.smali`, `org/codeaurora/ims/ImsCallSessionImpl.smali`, `org/codeaurora/ims/ImsCallSessionListenerProxy$2.smali`, `org/codeaurora/ims/ImsCallSessionListenerProxy.smali`
+- missing `type Lcom/android/ims/ImsSuppServiceNotification;` — `org/codeaurora/ims/ImsCallSessionImpl.smali`, `org/codeaurora/ims/ImsCallSessionListenerProxy$5.smali`, `org/codeaurora/ims/ImsCallSessionListenerProxy.smali`, `org/codeaurora/ims/ImsServiceClassTracker.smali`
+- missing `type Lcom/android/ims/internal/ImsVideoCallProvider;` — `com/qualcomm/ims/vt/ImsVideoCallProviderImpl.smali`
+
+## OK references
+
+- OK `iget Landroid/hardware/Camera$CameraInfo;->facing:I`
+- OK `iget Landroid/hardware/Camera$CameraInfo;->orientation:I`
+- OK `iget Landroid/os/Message;->arg1:I`
+- OK `iget Landroid/os/Message;->what:I`
+- OK `iget Landroid/telephony/ims/ImsCallProfile;->mCallType:I`
+- OK `iget Landroid/telephony/ims/ImsReasonInfo;->mCode:I`
+- OK `iget Landroid/telephony/ims/ImsReasonInfo;->mExtraCode:I`
+- OK `iget Landroid/telephony/ims/ImsSsInfo;->mStatus:I`
+- OK `iget Landroid/telephony/ims/ImsStreamMediaProfile;->mAudioDirection:I`
+- OK `iget Landroid/telephony/ims/ImsSuppServiceNotification;->code:I`
+- OK `iget Lcom/android/internal/telephony/CallForwardInfo;->reason:I`
+- OK `iget Lcom/android/internal/telephony/CallForwardInfo;->status:I`
+- OK `iget Lcom/android/internal/telephony/CallForwardInfo;->timeSeconds:I`
+- OK `iget Lcom/android/internal/telephony/CallForwardInfo;->toa:I`
+- OK `iget Lorg/codeaurora/ims/DriverCallIms;->TOA:I`
+- OK `iget Lorg/codeaurora/ims/DriverCallIms;->als:I`
+- OK `iget Lorg/codeaurora/ims/DriverCallIms;->index:I`
+- OK `iget Lorg/codeaurora/ims/DriverCallIms;->namePresentation:I`
+- OK `iget Lorg/codeaurora/ims/DriverCallIms;->numberPresentation:I`
+- OK `iget-boolean Lorg/codeaurora/ims/DriverCallIms;->isMT:Z`
+- OK `iget-boolean Lorg/codeaurora/ims/DriverCallIms;->isMpty:Z`
+- OK `iget-boolean Lorg/codeaurora/ims/DriverCallIms;->isVoice:Z`
+- OK `iget-boolean Lorg/codeaurora/ims/DriverCallIms;->isVoicePrivacy:Z`
+- OK `iget-object Landroid/app/ActivityManager$RunningServiceInfo;->service:Landroid/content/ComponentName;`
+- OK `iget-object Landroid/os/AsyncResult;->exception:Ljava/lang/Throwable;`
+- OK `iget-object Landroid/os/AsyncResult;->result:Ljava/lang/Object;`
+- OK `iget-object Landroid/os/AsyncResult;->userObj:Ljava/lang/Object;`
+- OK `iget-object Landroid/os/Message;->obj:Ljava/lang/Object;`
+- OK `iget-object Landroid/telephony/ims/ImsCallProfile;->mCallExtras:Landroid/os/Bundle;`
+- OK `iget-object Landroid/telephony/ims/ImsCallProfile;->mMediaProfile:Landroid/telephony/ims/ImsStreamMediaProfile;`
+- OK `iget-object Landroid/telephony/ims/ImsReasonInfo;->mExtraMessage:Ljava/lang/String;`
+- OK `iget-object Lcom/android/internal/os/SomeArgs;->arg1:Ljava/lang/Object;`
+- OK `iget-object Lcom/android/internal/os/SomeArgs;->arg2:Ljava/lang/Object;`
+- OK `iget-object Lcom/android/internal/os/SomeArgs;->arg3:Ljava/lang/Object;`
+- OK `iget-object Lcom/android/internal/telephony/CallForwardInfo;->number:Ljava/lang/String;`
+- OK `iget-object Lcom/android/internal/telephony/Phone;->mCi:Lcom/android/internal/telephony/CommandsInterface;`
+- OK `iget-object Lorg/codeaurora/ims/DriverCallIms;->name:Ljava/lang/String;`
+- OK `iget-object Lorg/codeaurora/ims/DriverCallIms;->number:Ljava/lang/String;`
+- OK `invoke-direct Landroid/app/Service;-><init>()V`
+- OK `invoke-direct Landroid/content/BroadcastReceiver;-><init>()V`
+- OK `invoke-direct Landroid/content/ComponentName;-><init>(Ljava/lang/String;Ljava/lang/String;)V`
+- OK `invoke-direct Landroid/content/Intent;-><init>()V`
+- OK `invoke-direct Landroid/content/Intent;-><init>(Ljava/lang/String;)V`
+- OK `invoke-direct Landroid/content/IntentFilter;-><init>()V`
+- OK `invoke-direct Landroid/hardware/Camera$CameraInfo;-><init>()V`
+- OK `invoke-direct Landroid/hardware/camera2/CameraAccessException;-><init>(I)V`
+- OK `invoke-direct Landroid/hardware/camera2/CameraAccessException;-><init>(ILjava/lang/String;)V`
+- OK `invoke-direct Landroid/hardware/camera2/CameraCaptureSession$StateCallback;-><init>()V`
+- OK `invoke-direct Landroid/hardware/camera2/CameraDevice$StateCallback;-><init>()V`
+- OK `invoke-direct Landroid/hardware/camera2/CaptureRequest$Key;-><init>(Ljava/lang/String;Ljava/lang/Class;)V`
+- OK `invoke-direct Landroid/hardware/camera2/params/OutputConfiguration;-><init>(Landroid/view/Surface;)V`
+- OK `invoke-direct Landroid/hardware/camera2/params/OutputConfiguration;-><init>(Landroid/view/Surface;I)V`
+- OK `invoke-direct Landroid/net/LocalSocket;-><init>()V`
+- OK `invoke-direct Landroid/net/LocalSocketAddress;-><init>(Ljava/lang/String;)V`
+- OK `invoke-direct Landroid/net/LocalSocketAddress;-><init>(Ljava/lang/String;Landroid/net/LocalSocketAddress$Namespace;)V`
+- OK `invoke-direct Landroid/os/AsyncResult;-><init>(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Throwable;)V`
+- OK `invoke-direct Landroid/os/Bundle;-><init>()V`
+- OK `invoke-direct Landroid/os/Handler;-><init>()V`
+- OK `invoke-direct Landroid/os/Handler;-><init>(Landroid/os/Looper;)V`
+- OK `invoke-direct Landroid/os/HandlerThread;-><init>(Ljava/lang/String;)V`
+- OK `invoke-direct Landroid/os/Registrant;-><init>(Landroid/os/Handler;ILjava/lang/Object;)V`
+- OK `invoke-direct Landroid/os/RegistrantList;-><init>()V`
+- OK `invoke-direct Landroid/telecom/VideoProfile$CameraCapabilities;-><init>(IIZF)V`
+- OK `invoke-direct Landroid/telecom/VideoProfile;-><init>(II)V`
+- OK `invoke-direct Landroid/telephony/ims/ImsCallForwardInfo;-><init>()V`
+- OK `invoke-direct Landroid/telephony/ims/ImsCallProfile;-><init>()V`
+- OK `invoke-direct Landroid/telephony/ims/ImsCallProfile;-><init>(II)V`
+- OK `invoke-direct Landroid/telephony/ims/ImsCallSessionListener;-><init>(Landroid/telephony/ims/aidl/IImsCallSessionListener;)V`
+- OK `invoke-direct Landroid/telephony/ims/ImsReasonInfo;-><init>(II)V`
+- OK `invoke-direct Landroid/telephony/ims/ImsReasonInfo;-><init>(IILjava/lang/String;)V`
+- OK `invoke-direct Landroid/telephony/ims/ImsSsInfo;-><init>()V`
+- OK `invoke-direct Landroid/telephony/ims/ImsStreamMediaProfile;-><init>()V`
+- OK `invoke-direct Landroid/telephony/ims/ImsVideoCallProvider;-><init>()V`
+- OK `invoke-direct Landroid/util/Size;-><init>(II)V`
+- OK `invoke-direct Lcom/android/ims/internal/IImsCallSession$Stub;-><init>()V`
+- OK `invoke-direct Lcom/android/ims/internal/IImsCallSessionListener$Stub;-><init>()V`
+- OK `invoke-direct Lcom/android/ims/internal/IImsConfig$Stub;-><init>()V`
+- OK `invoke-direct Lcom/android/ims/internal/IImsEcbm$Stub;-><init>()V`
+- OK `invoke-direct Lcom/android/ims/internal/IImsService$Stub;-><init>()V`
+- OK `invoke-direct Lcom/android/ims/internal/IImsUt$Stub;-><init>()V`
+- OK `invoke-direct Lcom/android/internal/telephony/ATParseEx;-><init>(Ljava/lang/String;)V`
+- OK `invoke-direct Lcom/android/internal/telephony/CallForwardInfo;-><init>()V`
+- OK `invoke-direct Lcom/android/internal/telephony/DriverCall;-><init>()V`
+- OK `invoke-direct/range Landroid/telephony/ims/ImsReasonInfo;-><init>(II)V`
+- OK `invoke-direct/range Landroid/telephony/ims/ImsSsInfo;-><init>()V`
+- OK `invoke-direct/range Landroid/telephony/ims/ImsSuppServiceNotification;-><init>(IIIILjava/lang/String;[Ljava/lang/String;)V`
+- OK `invoke-interface Landroid/os/Parcelable$Creator;->createFromParcel(Landroid/os/Parcel;)Ljava/lang/Object;`
+- OK `invoke-interface Lcom/android/ims/ImsConfigListener;->onGetFeatureResponse(IIII)V`
+- OK `invoke-interface Lcom/android/ims/ImsConfigListener;->onGetVideoQuality(II)V`
+- OK `invoke-interface Lcom/android/ims/ImsConfigListener;->onSetFeatureResponse(IIII)V`
+- OK `invoke-interface Lcom/android/ims/ImsConfigListener;->onSetVideoQuality(I)V`
+- OK `invoke-interface Lcom/android/ims/internal/IImsCallSessionListener;->callSessionConferenceStateUpdated(Lcom/android/ims/internal/IImsCallSession;Landroid/telephony/ims/ImsConferenceState;)V`
+- OK `invoke-interface Lcom/android/ims/internal/IImsCallSessionListener;->callSessionHandover(Lcom/android/ims/internal/IImsCallSession;IILandroid/telephony/ims/ImsReasonInfo;)V`
+- OK `invoke-interface Lcom/android/ims/internal/IImsCallSessionListener;->callSessionHandoverFailed(Lcom/android/ims/internal/IImsCallSession;IILandroid/telephony/ims/ImsReasonInfo;)V`
+- OK `invoke-interface Lcom/android/ims/internal/IImsCallSessionListener;->callSessionHeld(Lcom/android/ims/internal/IImsCallSession;Landroid/telephony/ims/ImsCallProfile;)V`
+- OK `invoke-interface Lcom/android/ims/internal/IImsCallSessionListener;->callSessionHoldFailed(Lcom/android/ims/internal/IImsCallSession;Landroid/telephony/ims/ImsReasonInfo;)V`
+- OK `invoke-interface Lcom/android/ims/internal/IImsCallSessionListener;->callSessionHoldReceived(Lcom/android/ims/internal/IImsCallSession;Landroid/telephony/ims/ImsCallProfile;)V`
+- OK `invoke-interface Lcom/android/ims/internal/IImsCallSessionListener;->callSessionMergeComplete(Lcom/android/ims/internal/IImsCallSession;)V`
+- OK `invoke-interface Lcom/android/ims/internal/IImsCallSessionListener;->callSessionMergeFailed(Lcom/android/ims/internal/IImsCallSession;Landroid/telephony/ims/ImsReasonInfo;)V`
+- OK `invoke-interface Lcom/android/ims/internal/IImsCallSessionListener;->callSessionMergeStarted(Lcom/android/ims/internal/IImsCallSession;Lcom/android/ims/internal/IImsCallSession;Landroid/telephony/ims/ImsCallProfile;)V`
+- OK `invoke-interface Lcom/android/ims/internal/IImsCallSessionListener;->callSessionMultipartyStateChanged(Lcom/android/ims/internal/IImsCallSession;Z)V`
+- OK `invoke-interface Lcom/android/ims/internal/IImsCallSessionListener;->callSessionProgressing(Lcom/android/ims/internal/IImsCallSession;Landroid/telephony/ims/ImsStreamMediaProfile;)V`
+- OK `invoke-interface Lcom/android/ims/internal/IImsCallSessionListener;->callSessionResumeFailed(Lcom/android/ims/internal/IImsCallSession;Landroid/telephony/ims/ImsReasonInfo;)V`
+- OK `invoke-interface Lcom/android/ims/internal/IImsCallSessionListener;->callSessionResumeReceived(Lcom/android/ims/internal/IImsCallSession;Landroid/telephony/ims/ImsCallProfile;)V`
+- OK `invoke-interface Lcom/android/ims/internal/IImsCallSessionListener;->callSessionResumed(Lcom/android/ims/internal/IImsCallSession;Landroid/telephony/ims/ImsCallProfile;)V`
+- OK `invoke-interface Lcom/android/ims/internal/IImsCallSessionListener;->callSessionStartFailed(Lcom/android/ims/internal/IImsCallSession;Landroid/telephony/ims/ImsReasonInfo;)V`
+- OK `invoke-interface Lcom/android/ims/internal/IImsCallSessionListener;->callSessionStarted(Lcom/android/ims/internal/IImsCallSession;Landroid/telephony/ims/ImsCallProfile;)V`
+- OK `invoke-interface Lcom/android/ims/internal/IImsCallSessionListener;->callSessionSuppServiceReceived(Lcom/android/ims/internal/IImsCallSession;Landroid/telephony/ims/ImsSuppServiceNotification;)V`
+- OK `invoke-interface Lcom/android/ims/internal/IImsCallSessionListener;->callSessionTerminated(Lcom/android/ims/internal/IImsCallSession;Landroid/telephony/ims/ImsReasonInfo;)V`
+- OK `invoke-interface Lcom/android/ims/internal/IImsCallSessionListener;->callSessionTtyModeReceived(Lcom/android/ims/internal/IImsCallSession;I)V`
+- OK `invoke-interface Lcom/android/ims/internal/IImsCallSessionListener;->callSessionUpdated(Lcom/android/ims/internal/IImsCallSession;Landroid/telephony/ims/ImsCallProfile;)V`
+- OK `invoke-interface Lcom/android/ims/internal/IImsEcbmListener;->enteredECBM()V`
+- OK `invoke-interface Lcom/android/ims/internal/IImsEcbmListener;->exitedECBM()V`
+- OK `invoke-interface Lcom/android/ims/internal/IImsRegistrationListener;->registrationConnectedWithRadioTech(I)V`
+- OK `invoke-interface Lcom/android/ims/internal/IImsRegistrationListener;->registrationDisconnected(Landroid/telephony/ims/ImsReasonInfo;)V`
+- OK `invoke-interface Lcom/android/ims/internal/IImsRegistrationListener;->registrationFeatureCapabilityChanged(I[I[I)V`
+- OK `invoke-interface Lcom/android/ims/internal/IImsRegistrationListener;->registrationProgressingWithRadioTech(I)V`
+- OK `invoke-interface Lcom/android/ims/internal/IImsRegistrationListener;->voiceMessageCountUpdate(I)V`
+- OK `invoke-interface Lcom/android/ims/internal/IImsUtListener;->utConfigurationCallBarringQueried(Lcom/android/ims/internal/IImsUt;I[Landroid/telephony/ims/ImsSsInfo;)V`
+- OK `invoke-interface Lcom/android/ims/internal/IImsUtListener;->utConfigurationCallForwardQueried(Lcom/android/ims/internal/IImsUt;I[Landroid/telephony/ims/ImsCallForwardInfo;)V`
+- OK `invoke-interface Lcom/android/ims/internal/IImsUtListener;->utConfigurationCallWaitingQueried(Lcom/android/ims/internal/IImsUt;I[Landroid/telephony/ims/ImsSsInfo;)V`
+- OK `invoke-interface Lcom/android/ims/internal/IImsUtListener;->utConfigurationQueried(Lcom/android/ims/internal/IImsUt;ILandroid/os/Bundle;)V`
+- OK `invoke-interface Lcom/android/ims/internal/IImsUtListener;->utConfigurationQueryFailed(Lcom/android/ims/internal/IImsUt;ILandroid/telephony/ims/ImsReasonInfo;)V`
+- OK `invoke-interface Lcom/android/ims/internal/IImsUtListener;->utConfigurationUpdateFailed(Lcom/android/ims/internal/IImsUt;ILandroid/telephony/ims/ImsReasonInfo;)V`
+- OK `invoke-interface Lcom/android/ims/internal/IImsUtListener;->utConfigurationUpdated(Lcom/android/ims/internal/IImsUt;I)V`
+- OK `invoke-interface Lcom/android/internal/telephony/CommandsInterface;->registerForSrvccStateChanged(Landroid/os/Handler;ILjava/lang/Object;)V`
+- OK `invoke-interface Lcom/android/internal/telephony/CommandsInterface;->unregisterForSrvccStateChanged(Landroid/os/Handler;)V`
+- OK `invoke-static Landroid/hardware/Camera;->getCameraInfo(ILandroid/hardware/Camera$CameraInfo;)V`
+- OK `invoke-static Landroid/os/AsyncResult;->forMessage(Landroid/os/Message;Ljava/lang/Object;Ljava/lang/Throwable;)Landroid/os/AsyncResult;`
+- OK `invoke-static Landroid/os/Message;->obtain(Landroid/os/Handler;I)Landroid/os/Message;`
+- OK `invoke-static Landroid/os/Parcel;->obtain()Landroid/os/Parcel;`
+- OK `invoke-static Landroid/os/ServiceManager;->addService(Ljava/lang/String;Landroid/os/IBinder;)V`
+- OK `invoke-static Landroid/os/SystemProperties;->getBoolean(Ljava/lang/String;Z)Z`
+- OK `invoke-static Landroid/os/SystemProperties;->getInt(Ljava/lang/String;I)I`
+- OK `invoke-static Landroid/provider/Settings$Global;->getInt(Landroid/content/ContentResolver;Ljava/lang/String;I)I`
+- OK `invoke-static Landroid/telecom/VideoProfile;->isPaused(I)Z`
+- OK `invoke-static Landroid/telephony/PhoneNumberUtils;->stringFromStringAndTOA(Ljava/lang/String;I)Ljava/lang/String;`
+- OK `invoke-static Landroid/telephony/PhoneNumberUtils;->toaFromString(Ljava/lang/String;)I`
+- OK `invoke-static Landroid/telephony/TelephonyManager;->getDefault()Landroid/telephony/TelephonyManager;`
+- OK `invoke-static Landroid/telephony/ims/ImsCallProfile;->presentationToOIR(I)I`
+- OK `invoke-static Landroid/util/Log;->d(Ljava/lang/String;Ljava/lang/String;)I`
+- OK `invoke-static Landroid/util/Log;->e(Ljava/lang/String;Ljava/lang/String;)I`
+- OK `invoke-static Landroid/util/Log;->e(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Throwable;)I`
+- OK `invoke-static Landroid/util/Log;->i(Ljava/lang/String;Ljava/lang/String;)I`
+- OK `invoke-static Landroid/util/Log;->i(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Throwable;)I`
+- OK `invoke-static Landroid/util/Log;->v(Ljava/lang/String;Ljava/lang/String;)I`
+- OK `invoke-static Landroid/util/Log;->w(Ljava/lang/String;Ljava/lang/String;)I`
+- OK `invoke-static Landroid/util/Log;->w(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Throwable;)I`
+- OK `invoke-static Lcom/android/internal/os/SomeArgs;->obtain()Lcom/android/internal/os/SomeArgs;`
+- OK `invoke-static Lcom/android/internal/telephony/PhoneFactory;->getPhone(I)Lcom/android/internal/telephony/Phone;`
+- OK `invoke-static Lcom/android/internal/util/Preconditions;->checkState(Z)V`
+- OK `invoke-static Lorg/codeaurora/ims/DriverCallIms;->presentationFromCLIP(I)I`
+- OK `invoke-static/range Landroid/telephony/PhoneNumberUtils;->toaFromString(Ljava/lang/String;)I`
+- OK `invoke-static/range Landroid/util/Log;->d(Ljava/lang/String;Ljava/lang/String;)I`
+- OK `invoke-static/range Landroid/util/Log;->e(Ljava/lang/String;Ljava/lang/String;)I`
+- OK `invoke-super Landroid/app/Service;->onCreate()V`
+- OK `invoke-super Landroid/app/Service;->onDestroy()V`
+- OK `invoke-super Lcom/android/ims/internal/IImsCallSession$Stub;->toString()Ljava/lang/String;`
+- OK `invoke-virtual Landroid/app/ActivityManager;->getRunningServices(I)Ljava/util/List;`
+- OK `invoke-virtual Landroid/app/PendingIntent;->send(Landroid/content/Context;ILandroid/content/Intent;)V`
+- OK `invoke-virtual Landroid/app/admin/DevicePolicyManager;->getCameraDisabled(Landroid/content/ComponentName;)Z`
+- OK `invoke-virtual Landroid/content/ComponentName;->getClassName()Ljava/lang/String;`
+- OK `invoke-virtual Landroid/content/ComponentName;->toString()Ljava/lang/String;`
+- OK `invoke-virtual Landroid/content/Context;->checkCallingOrSelfPermission(Ljava/lang/String;)I`
+- OK `invoke-virtual Landroid/content/Context;->enforceCallingOrSelfPermission(Ljava/lang/String;Ljava/lang/String;)V`
+- OK `invoke-virtual Landroid/content/Context;->getContentResolver()Landroid/content/ContentResolver;`
+- OK `invoke-virtual Landroid/content/Context;->getPackageName()Ljava/lang/String;`
+- OK `invoke-virtual Landroid/content/Context;->getResources()Landroid/content/res/Resources;`
+- OK `invoke-virtual Landroid/content/Context;->getSystemService(Ljava/lang/String;)Ljava/lang/Object;`
+- OK `invoke-virtual Landroid/content/Context;->sendBroadcast(Landroid/content/Intent;)V`
+- OK `invoke-virtual Landroid/content/Context;->startService(Landroid/content/Intent;)Landroid/content/ComponentName;`
+- OK `invoke-virtual Landroid/content/Intent;->addFlags(I)Landroid/content/Intent;`
+- OK `invoke-virtual Landroid/content/Intent;->getAction()Ljava/lang/String;`
+- OK `invoke-virtual Landroid/content/Intent;->putExtra(Ljava/lang/String;I)Landroid/content/Intent;`
+- OK `invoke-virtual Landroid/content/Intent;->putExtra(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;`
+- OK `invoke-virtual Landroid/content/Intent;->putExtra(Ljava/lang/String;Z)Landroid/content/Intent;`
+- OK `invoke-virtual Landroid/content/Intent;->setComponent(Landroid/content/ComponentName;)Landroid/content/Intent;`
+- OK `invoke-virtual Landroid/content/Intent;->toString()Ljava/lang/String;`
+- OK `invoke-virtual Landroid/content/IntentFilter;->addAction(Ljava/lang/String;)V`
+- OK `invoke-virtual Landroid/content/res/Resources;->getBoolean(I)Z`
+- OK `invoke-virtual Landroid/graphics/Rect;->height()I`
+- OK `invoke-virtual Landroid/graphics/Rect;->inset(II)V`
+- OK `invoke-virtual Landroid/graphics/Rect;->width()I`
+- OK `invoke-virtual Landroid/hardware/camera2/CameraAccessException;->getReason()I`
+- OK `invoke-virtual Landroid/hardware/camera2/CameraCaptureSession;->abortCaptures()V`
+- OK `invoke-virtual Landroid/hardware/camera2/CameraCaptureSession;->close()V`
+- OK `invoke-virtual Landroid/hardware/camera2/CameraCaptureSession;->setRepeatingRequest(Landroid/hardware/camera2/CaptureRequest;Landroid/hardware/camera2/CameraCaptureSession$CaptureCallback;Landroid/os/Handler;)I`
+- OK `invoke-virtual Landroid/hardware/camera2/CameraCaptureSession;->stopRepeating()V`
+- OK `invoke-virtual Landroid/hardware/camera2/CameraCharacteristics;->get(Landroid/hardware/camera2/CameraCharacteristics$Key;)Ljava/lang/Object;`
+- OK `invoke-virtual Landroid/hardware/camera2/CameraDevice;->close()V`
+- OK `invoke-virtual Landroid/hardware/camera2/CameraDevice;->createCaptureRequest(I)Landroid/hardware/camera2/CaptureRequest$Builder;`
+- OK `invoke-virtual Landroid/hardware/camera2/CameraDevice;->createCaptureSessionByOutputConfigurations(Ljava/util/List;Landroid/hardware/camera2/CameraCaptureSession$StateCallback;Landroid/os/Handler;)V`
+- OK `invoke-virtual Landroid/hardware/camera2/CameraManager;->getCameraCharacteristics(Ljava/lang/String;)Landroid/hardware/camera2/CameraCharacteristics;`
+- OK `invoke-virtual Landroid/hardware/camera2/CameraManager;->getCameraIdList()[Ljava/lang/String;`
+- OK `invoke-virtual Landroid/hardware/camera2/CameraManager;->openCamera(Ljava/lang/String;Landroid/hardware/camera2/CameraDevice$StateCallback;Landroid/os/Handler;)V`
+- OK `invoke-virtual Landroid/hardware/camera2/CaptureRequest$Builder;->addTarget(Landroid/view/Surface;)V`
+- OK `invoke-virtual Landroid/hardware/camera2/CaptureRequest$Builder;->build()Landroid/hardware/camera2/CaptureRequest;`
+- OK `invoke-virtual Landroid/hardware/camera2/CaptureRequest$Builder;->set(Landroid/hardware/camera2/CaptureRequest$Key;Ljava/lang/Object;)V`
+- OK `invoke-virtual Landroid/hardware/camera2/params/StreamConfigurationMap;->getOutputSizes(Ljava/lang/Class;)[Landroid/util/Size;`
+- OK `invoke-virtual Landroid/net/LocalSocket;->close()V`
+- OK `invoke-virtual Landroid/net/LocalSocket;->connect(Landroid/net/LocalSocketAddress;)V`
+- OK `invoke-virtual Landroid/net/LocalSocket;->getInputStream()Ljava/io/InputStream;`
+- OK `invoke-virtual Landroid/net/LocalSocket;->getOutputStream()Ljava/io/OutputStream;`
+- OK `invoke-virtual Landroid/net/LocalSocket;->shutdownInput()V`
+- OK `invoke-virtual Landroid/os/Bundle;->get(Ljava/lang/String;)Ljava/lang/Object;`
+- OK `invoke-virtual Landroid/os/Bundle;->getBundle(Ljava/lang/String;)Landroid/os/Bundle;`
+- OK `invoke-virtual Landroid/os/Bundle;->keySet()Ljava/util/Set;`
+- OK `invoke-virtual Landroid/os/Bundle;->putIntArray(Ljava/lang/String;[I)V`
+- OK `invoke-virtual Landroid/os/Bundle;->putParcelable(Ljava/lang/String;Landroid/os/Parcelable;)V`
+- OK `invoke-virtual Landroid/os/Bundle;->putString(Ljava/lang/String;Ljava/lang/String;)V`
+- OK `invoke-virtual Landroid/os/Bundle;->size()I`
+- OK `invoke-virtual Landroid/os/Handler;->obtainMessage(I)Landroid/os/Message;`
+- OK `invoke-virtual Landroid/os/Handler;->obtainMessage(IIILjava/lang/Object;)Landroid/os/Message;`
+- OK `invoke-virtual Landroid/os/Handler;->obtainMessage(ILjava/lang/Object;)Landroid/os/Message;`
+- OK `invoke-virtual Landroid/os/Handler;->post(Ljava/lang/Runnable;)Z`
+- OK `invoke-virtual Landroid/os/Handler;->removeMessages(I)V`
+- OK `invoke-virtual Landroid/os/Handler;->sendMessageDelayed(Landroid/os/Message;J)Z`
+- OK `invoke-virtual Landroid/os/HandlerThread;->getLooper()Landroid/os/Looper;`
+- OK `invoke-virtual Landroid/os/HandlerThread;->quitSafely()Z`
+- OK `invoke-virtual Landroid/os/HandlerThread;->start()V`
+- OK `invoke-virtual Landroid/os/Message;->getTarget()Landroid/os/Handler;`
+- OK `invoke-virtual Landroid/os/Message;->sendToTarget()V`
+- OK `invoke-virtual Landroid/os/Parcel;->setDataPosition(I)V`
+- OK `invoke-virtual Landroid/os/Parcel;->writeInt(I)V`
+- OK `invoke-virtual Landroid/os/Parcel;->writeParcelable(Landroid/os/Parcelable;I)V`
+- OK `invoke-virtual Landroid/os/Parcel;->writeString(Ljava/lang/String;)V`
+- OK `invoke-virtual Landroid/os/PersistableBundle;->getBoolean(Ljava/lang/String;)Z`
+- OK `invoke-virtual Landroid/os/PowerManager$WakeLock;->acquire()V`
+- OK `invoke-virtual Landroid/os/PowerManager$WakeLock;->isHeld()Z`
+- OK `invoke-virtual Landroid/os/PowerManager$WakeLock;->release()V`
+- OK `invoke-virtual Landroid/os/PowerManager$WakeLock;->setReferenceCounted(Z)V`
+- OK `invoke-virtual Landroid/os/PowerManager;->newWakeLock(ILjava/lang/String;)Landroid/os/PowerManager$WakeLock;`
+- OK `invoke-virtual Landroid/os/Registrant;->clear()V`
+- OK `invoke-virtual Landroid/os/Registrant;->notifyRegistrant()V`
+- OK `invoke-virtual Landroid/os/Registrant;->notifyRegistrant(Landroid/os/AsyncResult;)V`
+- OK `invoke-virtual Landroid/os/RegistrantList;->add(Landroid/os/Registrant;)V`
+- OK `invoke-virtual Landroid/os/RegistrantList;->notifyRegistrants()V`
+- OK `invoke-virtual Landroid/os/RegistrantList;->notifyRegistrants(Landroid/os/AsyncResult;)V`
+- OK `invoke-virtual Landroid/os/RegistrantList;->remove(Landroid/os/Handler;)V`
+- OK `invoke-virtual Landroid/telecom/VideoProfile;->getQuality()I`
+- OK `invoke-virtual Landroid/telecom/VideoProfile;->getVideoState()I`
+- OK `invoke-virtual Landroid/telephony/CarrierConfigManager;->getConfigForSubId(I)Landroid/os/PersistableBundle;`
+- OK `invoke-virtual Landroid/telephony/TelephonyManager;->isMultiSimEnabled()Z`
+- OK `invoke-virtual Landroid/telephony/ims/ImsCallProfile;->getCallExtra(Ljava/lang/String;)Ljava/lang/String;`
+- OK `invoke-virtual Landroid/telephony/ims/ImsCallProfile;->getCallExtraInt(Ljava/lang/String;)I`
+- OK `invoke-virtual Landroid/telephony/ims/ImsCallProfile;->setCallExtra(Ljava/lang/String;Ljava/lang/String;)V`
+- OK `invoke-virtual Landroid/telephony/ims/ImsCallProfile;->setCallExtraInt(Ljava/lang/String;I)V`
+- OK `invoke-virtual Landroid/telephony/ims/ImsCallSessionListener;->callQualityChanged(Landroid/telephony/CallQuality;)V`
+- OK `invoke-virtual Landroid/telephony/ims/ImsCallSessionListener;->callSessionConferenceExtendFailed(Landroid/telephony/ims/ImsReasonInfo;)V`
+- OK `invoke-virtual Landroid/telephony/ims/ImsCallSessionListener;->callSessionConferenceExtendReceived(Lcom/android/ims/internal/IImsCallSession;Landroid/telephony/ims/ImsCallProfile;)V`
+- OK `invoke-virtual Landroid/telephony/ims/ImsCallSessionListener;->callSessionConferenceExtended(Lcom/android/ims/internal/IImsCallSession;Landroid/telephony/ims/ImsCallProfile;)V`
+- OK `invoke-virtual Landroid/telephony/ims/ImsCallSessionListener;->callSessionConferenceStateUpdated(Landroid/telephony/ims/ImsConferenceState;)V`
+- OK `invoke-virtual Landroid/telephony/ims/ImsCallSessionListener;->callSessionHandover(IILandroid/telephony/ims/ImsReasonInfo;)V`
+- OK `invoke-virtual Landroid/telephony/ims/ImsCallSessionListener;->callSessionHandoverFailed(IILandroid/telephony/ims/ImsReasonInfo;)V`
+- OK `invoke-virtual Landroid/telephony/ims/ImsCallSessionListener;->callSessionHeld(Landroid/telephony/ims/ImsCallProfile;)V`
+- OK `invoke-virtual Landroid/telephony/ims/ImsCallSessionListener;->callSessionHoldFailed(Landroid/telephony/ims/ImsReasonInfo;)V`
+- OK `invoke-virtual Landroid/telephony/ims/ImsCallSessionListener;->callSessionHoldReceived(Landroid/telephony/ims/ImsCallProfile;)V`
+- OK `invoke-virtual Landroid/telephony/ims/ImsCallSessionListener;->callSessionInitiated(Landroid/telephony/ims/ImsCallProfile;)V`
+- OK `invoke-virtual Landroid/telephony/ims/ImsCallSessionListener;->callSessionInitiatedFailed(Landroid/telephony/ims/ImsReasonInfo;)V`
+- OK `invoke-virtual Landroid/telephony/ims/ImsCallSessionListener;->callSessionInviteParticipantsRequestDelivered()V`
+- OK `invoke-virtual Landroid/telephony/ims/ImsCallSessionListener;->callSessionInviteParticipantsRequestFailed(Landroid/telephony/ims/ImsReasonInfo;)V`
+- OK `invoke-virtual Landroid/telephony/ims/ImsCallSessionListener;->callSessionMayHandover(II)V`
+- OK `invoke-virtual Landroid/telephony/ims/ImsCallSessionListener;->callSessionMergeComplete(Lcom/android/ims/internal/IImsCallSession;)V`
+- OK `invoke-virtual Landroid/telephony/ims/ImsCallSessionListener;->callSessionMergeFailed(Landroid/telephony/ims/ImsReasonInfo;)V`
+- OK `invoke-virtual Landroid/telephony/ims/ImsCallSessionListener;->callSessionMergeStarted(Lcom/android/ims/internal/IImsCallSession;Landroid/telephony/ims/ImsCallProfile;)V`
+- OK `invoke-virtual Landroid/telephony/ims/ImsCallSessionListener;->callSessionMultipartyStateChanged(Z)V`
+- OK `invoke-virtual Landroid/telephony/ims/ImsCallSessionListener;->callSessionProgressing(Landroid/telephony/ims/ImsStreamMediaProfile;)V`
+- OK `invoke-virtual Landroid/telephony/ims/ImsCallSessionListener;->callSessionRemoveParticipantsRequestDelivered()V`
+- OK `invoke-virtual Landroid/telephony/ims/ImsCallSessionListener;->callSessionRemoveParticipantsRequestFailed(Landroid/telephony/ims/ImsReasonInfo;)V`
+- OK `invoke-virtual Landroid/telephony/ims/ImsCallSessionListener;->callSessionResumeFailed(Landroid/telephony/ims/ImsReasonInfo;)V`
+- OK `invoke-virtual Landroid/telephony/ims/ImsCallSessionListener;->callSessionResumeReceived(Landroid/telephony/ims/ImsCallProfile;)V`
+- OK `invoke-virtual Landroid/telephony/ims/ImsCallSessionListener;->callSessionResumed(Landroid/telephony/ims/ImsCallProfile;)V`
+- OK `invoke-virtual Landroid/telephony/ims/ImsCallSessionListener;->callSessionRttAudioIndicatorChanged(Landroid/telephony/ims/ImsStreamMediaProfile;)V`
+- OK `invoke-virtual Landroid/telephony/ims/ImsCallSessionListener;->callSessionRttMessageReceived(Ljava/lang/String;)V`
+- OK `invoke-virtual Landroid/telephony/ims/ImsCallSessionListener;->callSessionRttModifyRequestReceived(Landroid/telephony/ims/ImsCallProfile;)V`
+- OK `invoke-virtual Landroid/telephony/ims/ImsCallSessionListener;->callSessionRttModifyResponseReceived(I)V`
+- OK `invoke-virtual Landroid/telephony/ims/ImsCallSessionListener;->callSessionSuppServiceReceived(Landroid/telephony/ims/ImsSuppServiceNotification;)V`
+- OK `invoke-virtual Landroid/telephony/ims/ImsCallSessionListener;->callSessionTerminated(Landroid/telephony/ims/ImsReasonInfo;)V`
+- OK `invoke-virtual Landroid/telephony/ims/ImsCallSessionListener;->callSessionTransferFailed(Landroid/telephony/ims/ImsReasonInfo;)V`
+- OK `invoke-virtual Landroid/telephony/ims/ImsCallSessionListener;->callSessionTransferred()V`
+- OK `invoke-virtual Landroid/telephony/ims/ImsCallSessionListener;->callSessionTtyModeReceived(I)V`
+- OK `invoke-virtual Landroid/telephony/ims/ImsCallSessionListener;->callSessionUpdateFailed(Landroid/telephony/ims/ImsReasonInfo;)V`
+- OK `invoke-virtual Landroid/telephony/ims/ImsCallSessionListener;->callSessionUpdateReceived(Landroid/telephony/ims/ImsCallProfile;)V`
+- OK `invoke-virtual Landroid/telephony/ims/ImsCallSessionListener;->callSessionUpdated(Landroid/telephony/ims/ImsCallProfile;)V`
+- OK `invoke-virtual Landroid/telephony/ims/ImsCallSessionListener;->callSessionUssdMessageReceived(ILjava/lang/String;)V`
+- OK `invoke-virtual Landroid/util/Range;->getUpper()Ljava/lang/Comparable;`
+- OK `invoke-virtual Landroid/util/Size;->getHeight()I`
+- OK `invoke-virtual Landroid/util/Size;->getWidth()I`
+- OK `invoke-virtual Landroid/view/Surface;->equals(Ljava/lang/Object;)Z`
+- OK `invoke-virtual Landroid/view/Surface;->getGenerationId()I`
+- OK `invoke-virtual Lcom/android/internal/os/SomeArgs;->notifyAll()V`
+- OK `invoke-virtual Lcom/android/internal/os/SomeArgs;->recycle()V`
+- OK `invoke-virtual Lcom/android/internal/os/SomeArgs;->wait()V`
+- OK `invoke-virtual Lorg/codeaurora/ims/DriverCallIms$State;->ordinal()I`
+- OK `invoke-virtual Lorg/codeaurora/ims/ImsSenderRxr$IFMsg_Sender;->obtainMessage(I)Landroid/os/Message;`
+- OK `invoke-virtual Lorg/codeaurora/ims/ImsSenderRxr$IFMsg_Sender;->obtainMessage(ILjava/lang/Object;)Landroid/os/Message;`
+- OK `invoke-virtual Lorg/codeaurora/ims/ImsSenderRxr$IFMsg_Sender;->removeMessages(I)V`
+- OK `invoke-virtual Lorg/codeaurora/ims/ImsSenderRxr$IFMsg_Sender;->sendMessageDelayed(Landroid/os/Message;J)Z`
+- OK `invoke-virtual Lorg/codeaurora/ims/ImsService;->checkCallingOrSelfPermission(Ljava/lang/String;)I`
+- OK `invoke-virtual Lorg/codeaurora/ims/ImsService;->enforceCallingOrSelfPermission(Ljava/lang/String;Ljava/lang/String;)V`
+- OK `invoke-virtual Lorg/codeaurora/ims/ImsService;->sendStickyBroadcast(Landroid/content/Intent;)V`
+- OK `invoke-virtual Lorg/codeaurora/ims/ImsServiceSub$ImsServiceSubHandler;->obtainMessage(I)Landroid/os/Message;`
+- OK `iput Landroid/telephony/ims/ImsCallForwardInfo;->mCondition:I`
+- OK `iput Landroid/telephony/ims/ImsCallForwardInfo;->mStatus:I`
+- OK `iput Landroid/telephony/ims/ImsCallForwardInfo;->mTimeSeconds:I`
+- OK `iput Landroid/telephony/ims/ImsCallForwardInfo;->mToA:I`
+- OK `iput Landroid/telephony/ims/ImsCallProfile;->mCallType:I`
+- OK `iput Landroid/telephony/ims/ImsCallProfile;->mRestrictCause:I`
+- OK `iput Landroid/telephony/ims/ImsReasonInfo;->mCode:I`
+- OK `iput Landroid/telephony/ims/ImsReasonInfo;->mExtraCode:I`
+- OK `iput Landroid/telephony/ims/ImsSsInfo;->mStatus:I`
+- OK `iput Landroid/telephony/ims/ImsStreamMediaProfile;->mAudioDirection:I`
+- OK `iput Landroid/telephony/ims/ImsStreamMediaProfile;->mAudioQuality:I`
+- OK `iput Landroid/telephony/ims/ImsStreamMediaProfile;->mVideoDirection:I`
+- OK `iput Lcom/android/internal/telephony/CallForwardInfo;->reason:I`
+- OK `iput Lcom/android/internal/telephony/CallForwardInfo;->serviceClass:I`
+- OK `iput Lcom/android/internal/telephony/CallForwardInfo;->status:I`
+- OK `iput Lcom/android/internal/telephony/CallForwardInfo;->timeSeconds:I`
+- OK `iput Lcom/android/internal/telephony/CallForwardInfo;->toa:I`
+- OK `iput Lorg/codeaurora/ims/DriverCallIms;->TOA:I`
+- OK `iput Lorg/codeaurora/ims/DriverCallIms;->als:I`
+- OK `iput Lorg/codeaurora/ims/DriverCallIms;->index:I`
+- OK `iput Lorg/codeaurora/ims/DriverCallIms;->namePresentation:I`
+- OK `iput Lorg/codeaurora/ims/DriverCallIms;->numberPresentation:I`
+- OK `iput-boolean Lorg/codeaurora/ims/DriverCallIms;->isMT:Z`
+- OK `iput-boolean Lorg/codeaurora/ims/DriverCallIms;->isMpty:Z`
+- OK `iput-boolean Lorg/codeaurora/ims/DriverCallIms;->isVoice:Z`
+- OK `iput-boolean Lorg/codeaurora/ims/DriverCallIms;->isVoicePrivacy:Z`
+- OK `iput-object Landroid/os/Message;->obj:Ljava/lang/Object;`
+- OK `iput-object Landroid/telephony/ims/ImsCallForwardInfo;->mNumber:Ljava/lang/String;`
+- OK `iput-object Landroid/telephony/ims/ImsCallProfile;->mMediaProfile:Landroid/telephony/ims/ImsStreamMediaProfile;`
+- OK `iput-object Landroid/telephony/ims/ImsReasonInfo;->mExtraMessage:Ljava/lang/String;`
+- OK `iput-object Lcom/android/internal/os/SomeArgs;->arg1:Ljava/lang/Object;`
+- OK `iput-object Lcom/android/internal/os/SomeArgs;->arg2:Ljava/lang/Object;`
+- OK `iput-object Lcom/android/internal/os/SomeArgs;->arg3:Ljava/lang/Object;`
+- OK `iput-object Lcom/android/internal/telephony/CallForwardInfo;->number:Ljava/lang/String;`
+- OK `iput-object Lorg/codeaurora/ims/DriverCallIms;->name:Ljava/lang/String;`
+- OK `iput-object Lorg/codeaurora/ims/DriverCallIms;->number:Ljava/lang/String;`
+- OK `sget Lcom/android/internal/R$bool;->config_device_vt_available:I`
+- OK `sget-boolean Landroid/os/Build;->IS_DEBUGGABLE:Z`
+- OK `sget-object Landroid/hardware/camera2/CameraCharacteristics;->CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES:Landroid/hardware/camera2/CameraCharacteristics$Key;`
+- OK `sget-object Landroid/hardware/camera2/CameraCharacteristics;->LENS_FACING:Landroid/hardware/camera2/CameraCharacteristics$Key;`
+- OK `sget-object Landroid/hardware/camera2/CameraCharacteristics;->SCALER_AVAILABLE_MAX_DIGITAL_ZOOM:Landroid/hardware/camera2/CameraCharacteristics$Key;`
+- OK `sget-object Landroid/hardware/camera2/CameraCharacteristics;->SCALER_STREAM_CONFIGURATION_MAP:Landroid/hardware/camera2/CameraCharacteristics$Key;`
+- OK `sget-object Landroid/hardware/camera2/CameraCharacteristics;->SENSOR_INFO_ACTIVE_ARRAY_SIZE:Landroid/hardware/camera2/CameraCharacteristics$Key;`
+- OK `sget-object Landroid/hardware/camera2/CameraCharacteristics;->SENSOR_ORIENTATION:Landroid/hardware/camera2/CameraCharacteristics$Key;`
+- OK `sget-object Landroid/hardware/camera2/CaptureRequest;->CONTROL_AE_TARGET_FPS_RANGE:Landroid/hardware/camera2/CaptureRequest$Key;`
+- OK `sget-object Landroid/hardware/camera2/CaptureRequest;->CONTROL_MODE:Landroid/hardware/camera2/CaptureRequest$Key;`
+- OK `sget-object Landroid/hardware/camera2/CaptureRequest;->SCALER_CROP_REGION:Landroid/hardware/camera2/CaptureRequest$Key;`
+- OK `sget-object Landroid/net/LocalSocketAddress$Namespace;->RESERVED:Landroid/net/LocalSocketAddress$Namespace;`
+- OK `sget-object Landroid/telephony/ims/ImsConferenceState;->CREATOR:Landroid/os/Parcelable$Creator;`
+- OK `sget-object Lcom/android/internal/telephony/Call$SrvccState;->CANCELED:Lcom/android/internal/telephony/Call$SrvccState;`
+- OK `sget-object Lcom/android/internal/telephony/Call$SrvccState;->COMPLETED:Lcom/android/internal/telephony/Call$SrvccState;`
+- OK `sget-object Lcom/android/internal/telephony/Call$SrvccState;->FAILED:Lcom/android/internal/telephony/Call$SrvccState;`
+- OK `sget-object Lcom/android/internal/telephony/Call$SrvccState;->NONE:Lcom/android/internal/telephony/Call$SrvccState;`
+- OK `sget-object Lcom/android/internal/telephony/Call$SrvccState;->STARTED:Lcom/android/internal/telephony/Call$SrvccState;`
+- OK `type Landroid/app/ActivityManager$RunningServiceInfo;`
+- OK `type Landroid/app/ActivityManager;`
+- OK `type Landroid/app/PendingIntent$CanceledException;`
+- OK `type Landroid/app/PendingIntent;`
+- OK `type Landroid/app/Service;`
+- OK `type Landroid/app/admin/DevicePolicyManager;`
+- OK `type Landroid/content/BroadcastReceiver;`
+- OK `type Landroid/content/ComponentName;`
+- OK `type Landroid/content/ContentResolver;`
+- OK `type Landroid/content/Context;`
+- OK `type Landroid/content/Intent;`
+- OK `type Landroid/content/IntentFilter;`
+- OK `type Landroid/content/res/Resources;`
+- OK `type Landroid/graphics/Rect;`
+- OK `type Landroid/graphics/SurfaceTexture;`
+- OK `type Landroid/hardware/Camera$CameraInfo;`
+- OK `type Landroid/hardware/Camera;`
+- OK `type Landroid/hardware/camera2/CameraAccessException;`
+- OK `type Landroid/hardware/camera2/CameraCaptureSession$CaptureCallback;`
+- OK `type Landroid/hardware/camera2/CameraCaptureSession$StateCallback;`
+- OK `type Landroid/hardware/camera2/CameraCaptureSession;`
+- OK `type Landroid/hardware/camera2/CameraCharacteristics$Key;`
+- OK `type Landroid/hardware/camera2/CameraCharacteristics;`
+- OK `type Landroid/hardware/camera2/CameraDevice$StateCallback;`
+- OK `type Landroid/hardware/camera2/CameraDevice;`
+- OK `type Landroid/hardware/camera2/CameraManager;`
+- OK `type Landroid/hardware/camera2/CaptureRequest$Builder;`
+- OK `type Landroid/hardware/camera2/CaptureRequest$Key;`
+- OK `type Landroid/hardware/camera2/CaptureRequest;`
+- OK `type Landroid/hardware/camera2/params/OutputConfiguration;`
+- OK `type Landroid/hardware/camera2/params/StreamConfigurationMap;`
+- OK `type Landroid/net/LocalSocket;`
+- OK `type Landroid/net/LocalSocketAddress$Namespace;`
+- OK `type Landroid/net/LocalSocketAddress;`
+- OK `type Landroid/net/Uri;`
+- OK `type Landroid/os/AsyncResult;`
+- OK `type Landroid/os/Build;`
+- OK `type Landroid/os/Bundle;`
+- OK `type Landroid/os/Handler;`
+- OK `type Landroid/os/HandlerThread;`
+- OK `type Landroid/os/IBinder;`
+- OK `type Landroid/os/Looper;`
+- OK `type Landroid/os/Message;`
+- OK `type Landroid/os/Parcel;`
+- OK `type Landroid/os/Parcelable$Creator;`
+- OK `type Landroid/os/Parcelable;`
+- OK `type Landroid/os/PersistableBundle;`
+- OK `type Landroid/os/PowerManager$WakeLock;`
+- OK `type Landroid/os/PowerManager;`
+- OK `type Landroid/os/Registrant;`
+- OK `type Landroid/os/RegistrantList;`
+- OK `type Landroid/os/RemoteException;`
+- OK `type Landroid/os/ServiceManager;`
+- OK `type Landroid/os/SystemProperties;`
+- OK `type Landroid/provider/Settings$Global;`
+- OK `type Landroid/telecom/VideoProfile$CameraCapabilities;`
+- OK `type Landroid/telecom/VideoProfile;`
+- OK `type Landroid/telephony/CallQuality;`
+- OK `type Landroid/telephony/CarrierConfigManager;`
+- OK `type Landroid/telephony/PhoneNumberUtils;`
+- OK `type Landroid/telephony/TelephonyManager;`
+- OK `type Landroid/telephony/ims/ImsCallForwardInfo;`
+- OK `type Landroid/telephony/ims/ImsCallProfile;`
+- OK `type Landroid/telephony/ims/ImsCallSessionListener;`
+- OK `type Landroid/telephony/ims/ImsConferenceState;`
+- OK `type Landroid/telephony/ims/ImsReasonInfo;`
+- OK `type Landroid/telephony/ims/ImsSsInfo;`
+- OK `type Landroid/telephony/ims/ImsStreamMediaProfile;`
+- OK `type Landroid/telephony/ims/ImsSuppServiceNotification;`
+- OK `type Landroid/telephony/ims/ImsVideoCallProvider;`
+- OK `type Landroid/telephony/ims/aidl/IImsCallSessionListener;`
+- OK `type Landroid/util/Log;`
+- OK `type Landroid/util/Range;`
+- OK `type Landroid/util/Size;`
+- OK `type Landroid/view/Surface;`
+- OK `type Landroid/view/WindowManager;`
+- OK `type Lcom/android/ims/ImsConfigListener;`
+- OK `type Lcom/android/ims/internal/IImsCallSession$Stub;`
+- OK `type Lcom/android/ims/internal/IImsCallSession;`
+- OK `type Lcom/android/ims/internal/IImsCallSessionListener$Stub;`
+- OK `type Lcom/android/ims/internal/IImsCallSessionListener;`
+- OK `type Lcom/android/ims/internal/IImsConfig$Stub;`
+- OK `type Lcom/android/ims/internal/IImsConfig;`
+- OK `type Lcom/android/ims/internal/IImsEcbm$Stub;`
+- OK `type Lcom/android/ims/internal/IImsEcbm;`
+- OK `type Lcom/android/ims/internal/IImsEcbmListener;`
+- OK `type Lcom/android/ims/internal/IImsMultiEndpoint;`
+- OK `type Lcom/android/ims/internal/IImsRegistrationListener;`
+- OK `type Lcom/android/ims/internal/IImsService$Stub;`
+- OK `type Lcom/android/ims/internal/IImsUt$Stub;`
+- OK `type Lcom/android/ims/internal/IImsUt;`
+- OK `type Lcom/android/ims/internal/IImsUtListener;`
+- OK `type Lcom/android/ims/internal/IImsVideoCallProvider;`
+- OK `type Lcom/android/internal/R$bool;`
+- OK `type Lcom/android/internal/os/SomeArgs;`
+- OK `type Lcom/android/internal/telephony/ATParseEx;`
+- OK `type Lcom/android/internal/telephony/Call$SrvccState;`
+- OK `type Lcom/android/internal/telephony/CallForwardInfo;`
+- OK `type Lcom/android/internal/telephony/CommandsInterface;`
+- OK `type Lcom/android/internal/telephony/DriverCall;`
+- OK `type Lcom/android/internal/telephony/Phone;`
+- OK `type Lcom/android/internal/telephony/PhoneFactory;`
+- OK `type Lcom/android/internal/util/Preconditions;`
+
+## Runtime limits
+
+- The vendor never implemented capability reads. The patched getFeatureValue replies unknown/failed after its original permission check, releasing the 12L compat wait without inventing modem state. Capability writes use the original requests.
+- The generated transfer, RTT, RTP extension and newer UT methods return unsupported defaults.

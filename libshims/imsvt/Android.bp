@@ -1,0 +1,21 @@
+// talkman 12L: Oreo GraphicBuffer / MediaBuffer / BufferQueue / Fence API for the IMS video blob
+// lib-imsvt.so. Loaded through TARGET_LD_SHIM_LIBS next to libtalkman_surface_shim.
+// See LegacyImpl.cpp; the blob allocations are raised by ims/patch_video_blobs.py.
+cc_library_shared {
+    name: "libtalkman_imsvt_shim",
+    srcs: [
+        "LegacyDecls.cpp",
+        "LegacyImpl.cpp",
+    ],
+    shared_libs: [
+        "libbinder",
+        "libgui",
+        "liblog",
+        "libstagefright",
+        "libstagefright_foundation",
+        "libui",
+        "libutils",
+    ],
+    compile_multilib: "both",
+    proprietary: true,
+}

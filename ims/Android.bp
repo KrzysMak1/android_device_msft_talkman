@@ -1,0 +1,6 @@
+android_app_import {
+    name: "ims",
+    apk: "prebuilt/ims.apk",
+    certificate: "platform",
+    vendor: true,
+}
