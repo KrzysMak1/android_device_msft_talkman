@@ -1,0 +1,26 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: KrzysMak1 <181881039+KrzysMak1@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 21:42:34 +0100
+Subject: [PATCH] msm8992 libbt-vendor: include <sys/uio.h> for writev()
+
+hw_ar3k.c calls writev() without its header; newer clang rejects the implicit declaration.
+
+Base: LineageOS lineage-19.1 6153db47aee6 (2021-02-05).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ msm8992/libbt-vendor/src/hw_ar3k.c | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/msm8992/libbt-vendor/src/hw_ar3k.c b/msm8992/libbt-vendor/src/hw_ar3k.c
+index dbe6b51..c0af672 100644
+--- a/msm8992/libbt-vendor/src/hw_ar3k.c
++++ b/msm8992/libbt-vendor/src/hw_ar3k.c
+@@ -37,6 +37,7 @@ extern "C" {
+ #include <sys/socket.h>
+ #include <utils/Log.h>
+ #include <sys/types.h>
++#include <sys/uio.h>
+ #include <sys/stat.h>
+ #include <signal.h>
+ #include <time.h>

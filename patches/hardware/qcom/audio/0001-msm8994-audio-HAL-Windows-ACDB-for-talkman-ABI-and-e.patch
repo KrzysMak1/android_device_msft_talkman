@@ -1,0 +1,429 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: KrzysMak1 <181881039+KrzysMak1@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 21:42:34 +0100
+Subject: [PATCH] msm8994 audio HAL: Windows ACDB for talkman, ABI and
+ error-handling fixes
+
+TALKMAN_WINDOWS_ACDB (set in Android.mk for talkman only) selects the Windows calibration
+set; MSM8992 still uses hal/msm8974/platform.c with PLATFORM_MSM8994. Fixes ACDB loader ABI
+and table allocation, continues after one failed calibration type in hwdep_cal.c and closes
+the descriptor when dlsym fails, adds TX profiles, stereo video, sample width and backend
+clock handling, and stops blocking on absent perf services (perfd socket required,
+non-blocking AServiceManager_checkService).
+
+Base: LineageOS lineage-19.1 c23ba18f5fec (2022-03-12).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ hal/Android.mk              |   5 ++
+ hal/audio_extn/audio_extn.c |  12 +++
+ hal/audio_extn/hwdep_cal.c  |  38 ++++++--
+ hal/audio_perf.cpp          |   6 +-
+ hal/msm8974/platform.c      | 169 +++++++++++++++++++++++++++++++++---
+ 5 files changed, 210 insertions(+), 20 deletions(-)
+
+diff --git a/hal/Android.mk b/hal/Android.mk
+index 84f3e5b..6efe3a8 100644
+--- a/hal/Android.mk
++++ b/hal/Android.mk
+@@ -92,6 +92,11 @@ LOCAL_SRC_FILES := \
+ 	$(AUDIO_PLATFORM)/platform.c \
+         acdb.c
+ 
++# Talkman ships the original Microsoft ACDB data and the matching 35-type ABI.
++ifeq ($(TARGET_DEVICE),talkman)
++  LOCAL_CFLAGS += -DTALKMAN_WINDOWS_ACDB
++endif
++
+ ifdef MULTIPLE_HW_VARIANTS_ENABLED
+   LOCAL_CFLAGS += -DHW_VARIANTS_ENABLED
+   LOCAL_SRC_FILES +=  $(AUDIO_PLATFORM)/hw_info.c
+diff --git a/hal/audio_extn/audio_extn.c b/hal/audio_extn/audio_extn.c
+index e127fef..64015ee 100644
+--- a/hal/audio_extn/audio_extn.c
++++ b/hal/audio_extn/audio_extn.c
+@@ -18,6 +18,7 @@
+ /*#define LOG_NDEBUG 0*/
+ #define LOG_NDDEBUG 0
+ 
++#include <unistd.h>
+ #include <stdlib.h>
+ #include <errno.h>
+ #include <dlfcn.h>
+@@ -103,6 +104,17 @@ int audio_extn_perf_lock_init(void)
+ {
+     int ret = 0;
+     if (qcopt_handle == NULL) {
++        /* talkman: there is no QTI perf daemon on this device (init cannot
++         * find /vendor/bin/perfd). libqti-perfd-client still hands out a
++         * handle, and perf_lock_rel() then blocks in connect() for seconds
++         * while start_input_stream() holds adev->lock, so AudioFlinger's
++         * TimeCheck aborts audioserver during camcorder recording. The perf
++         * lock is only a CPU boost hint; use it only when perfd listens. */
++        if (access("/dev/socket/perfd", F_OK) != 0) {
++            ALOGI("%s: perfd socket absent, perf locks disabled", __func__);
++            ret = -ENOENT;
++            goto err;
++        }
+         if (property_get("ro.vendor.extension_library",
+                          opt_lib_path, NULL) <= 0) {
+             ALOGE("%s: Failed getting perf property", __func__);
+diff --git a/hal/audio_extn/hwdep_cal.c b/hal/audio_extn/hwdep_cal.c
+index 3b96843..f64e1ca 100644
+--- a/hal/audio_extn/hwdep_cal.c
++++ b/hal/audio_extn/hwdep_cal.c
+@@ -83,11 +83,11 @@ static int hw_util_open(int card_no)
+ 
+ static int send_codec_cal(acdb_get_calibration_t acdb_loader_get_calibration, int fd)
+ {
+-    int ret = 0, type;
++    int ret = 0, status = 0, type;
+ 
+     for (type = WCD9XXX_ANC_CAL; type < WCD9XXX_MAX_CAL; type++) {
+-        struct wcdcal_ioctl_buffer codec_buffer;
+-        struct param_data calib;
++        struct wcdcal_ioctl_buffer codec_buffer = {0};
++        struct param_data calib = {0};
+ 
+         if (!strcmp(cal_name_info[type], "mad_cal"))
+             calib.acdb_id = SOUND_TRIGGER_DEVICE_HANDSET_MONO_LOW_POWER_ACDB_ID;
+@@ -96,27 +96,48 @@ static int send_codec_cal(acdb_get_calibration_t acdb_loader_get_calibration, in
+                                                                  &calib);
+         if (ret < 0) {
+             ALOGE("%s get_calibration failed\n", __func__);
+-            return ret;
++            status = ret;
++            continue;
++        }
++        if (calib.buff_size <= 0) {
++            ALOGE("%s: %s has no calibration buffer", __func__, cal_name_info[type]);
++            status = -EINVAL;
++            continue;
+         }
+         calib.get_size = 0;
+         calib.buff = malloc(calib.buff_size);
++        if (!calib.buff) {
++            status = -ENOMEM;
++            continue;
++        }
+         ret = acdb_loader_get_calibration(cal_name_info[type],
+                               sizeof(struct param_data), &calib);
+         if (ret < 0) {
+             ALOGE("%s get_calibration failed\n", __func__);
+             free(calib.buff);
+-            return ret;
++            status = ret;
++            continue;
++        }
++        if (calib.data_size <= 0 || calib.data_size > calib.buff_size) {
++            ALOGE("%s: invalid %s payload size %d (buffer %d)", __func__,
++                  cal_name_info[type], calib.data_size, calib.buff_size);
++            free(calib.buff);
++            status = -EINVAL;
++            continue;
+         }
+         codec_buffer.buffer = calib.buff;
+         codec_buffer.size = calib.data_size;
+         codec_buffer.cal_type = type;
+-        if (ioctl(fd, SNDRV_CTL_IOCTL_HWDEP_CAL_TYPE, &codec_buffer) < 0)
++        if (ioctl(fd, SNDRV_CTL_IOCTL_HWDEP_CAL_TYPE, &codec_buffer) < 0) {
++            status = -errno;
+             ALOGE("Failed to call ioctl  for %s err=%d",
+                                   cal_name_info[type], errno);
+-        ALOGD("%s cal sent for %s", __func__, cal_name_info[type]);
++        } else {
++            ALOGD("%s cal sent for %s", __func__, cal_name_info[type]);
++        }
+         free(calib.buff);
+     }
+-    return ret;
++    return status;
+ }
+ 
+ 
+@@ -136,6 +157,7 @@ void audio_extn_hwdep_cal_send(int snd_card, void *acdb_handle)
+     if (acdb_get_calibration == NULL) {
+         ALOGE("%s: ERROR. dlsym Error:%s acdb_loader_get_calibration", __func__,
+            dlerror());
++        close(fd);
+         return;
+     }
+     if (send_codec_cal(acdb_get_calibration, fd) < 0)
+diff --git a/hal/audio_perf.cpp b/hal/audio_perf.cpp
+index d127009..1b7c3ec 100644
+--- a/hal/audio_perf.cpp
++++ b/hal/audio_perf.cpp
+@@ -72,8 +72,12 @@ static hal_version connectPowerHalLocked() {
+     if (gPowerHalAidlExists) {
+         // (re)connect if handle is null
+         if (!gPowerHal_Aidl_) {
++            /* talkman: only power HAL 1.0 exists here. getService() waits
++             * ~5 s for the undeclared AIDL IPower while the caller holds the
++             * stream/adev locks (first record/playback after HAL start then
++             * trips AudioFlinger's TimeCheck). checkService() does not wait. */
+             ndk::SpAIBinder pwBinder = ndk::SpAIBinder(
+-                AServiceManager_getService(kInstance.c_str()));
++                AServiceManager_checkService(kInstance.c_str()));
+             gPowerHal_Aidl_ = aidl::android::hardware::power::IPower::fromBinder(pwBinder);
+         }
+         if (gPowerHal_Aidl_) {
+diff --git a/hal/msm8974/platform.c b/hal/msm8974/platform.c
+index 2d35365..c71bfe9 100644
+--- a/hal/msm8974/platform.c
++++ b/hal/msm8974/platform.c
+@@ -145,6 +145,81 @@ typedef struct acdb_audio_cal_cfg {
+ /* Audio calibration related functions */
+ typedef void (*acdb_send_audio_cal_v3_t)(int, int, int, int, int);
+ 
++#ifdef TALKMAN_WINDOWS_ACDB
++/* Layout of the pinned Clark loader's exported 35-type allocation tables.
++ * Verified against both ELF classes and an isolated init/send/deinit test.
++ * No code addresses or Qualcomm ioctl results are patched here. */
++struct talkman_cal_block {
++    uint32_t size, mapped;
++    void *addr;
++    int32_t fd;
++    uint32_t ion_handle, version;
++};
++struct talkman_cal_node {
++    uint32_t number;
++    struct talkman_cal_node *next;
++    struct talkman_cal_block *block;
++};
++struct talkman_cal_entry {
++    struct talkman_cal_node *head;
++    uint32_t count;
++};
++typedef void (*talkman_send_audio_v2_t)(int, int, int, int);
++
++static int talkman_prepare_windows_acdb(void *handle)
++{
++    struct talkman_cal_block *mem = dlsym(handle, "mem_data");
++    struct talkman_cal_entry *cal = dlsym(handle, "cal_data");
++    if (!mem || !cal || !dlsym(handle, "acdb_loader_send_audio_cal_v2") ||
++        mem[10].size != 4096 || mem[10].mapped != 1 || cal[10].head ||
++        mem[14].size != 4096 || mem[14].mapped != 1 || mem[21].size != 0) {
++        ALOGE("Talkman: incompatible calibration allocation ABI");
++        return -EINVAL;
++    }
++    /* Windows GPROPLUT 0x12e47 contains 4316 bytes, exceeding the old
++     * loader's 4096-byte default. Use two actual ION pages, not truncation. */
++    mem[10].size = 8192;
++    return 0;
++}
++
++static void talkman_release_borrowed_calibration(void *handle)
++{
++    struct talkman_cal_entry *cal = dlsym(handle, "cal_data");
++    pthread_mutex_t *lock = dlsym(handle, "loader_mutex");
++    if (!cal || !lock) return;
++    pthread_mutex_lock(lock);
++    /* The old loader borrows stack storage for AV-sync (204 bytes, type21)
++     * and voice column tables (324 bytes, types6..8). Verified separately
++     * with live process stack bounds. Each ioctl has already copied its
++     * contents into the kernel; these references must not be heap-freed. */
++    const unsigned types[] = {6, 7, 8, 21};
++    for (unsigned i = 0; i < sizeof(types) / sizeof(types[0]); ++i) {
++        unsigned type = types[i], borrowed_size = type == 21 ? 204 : 324;
++        for (struct talkman_cal_node *n = cal[type].head; n; n = n->next) {
++            struct talkman_cal_block *b = n->block;
++            if (b && !b->mapped && b->size == borrowed_size && b->addr) {
++                b->addr = NULL;
++                b->size = 0;
++            }
++        }
++    }
++    pthread_mutex_unlock(lock);
++}
++
++static int talkman_windows_capture_profile(struct audio_usecase *usecase)
++{
++    if (!usecase || usecase->type != PCM_CAPTURE || !usecase->stream.in)
++        return 0x11135; /* Original DEFAULT_TX. */
++    switch (usecase->stream.in->source) {
++    case AUDIO_SOURCE_CAMCORDER: return 0x11137; /* MOVIE_TX */
++    case AUDIO_SOURCE_VOICE_RECOGNITION: return 0x1113f; /* SPEECH_TX */
++    case AUDIO_SOURCE_VOICE_COMMUNICATION: return 0x1113d; /* COMM_TX */
++    case AUDIO_SOURCE_UNPROCESSED: return 0x1113b; /* RAW_TX */
++    default: return 0x11135;
++    }
++}
++#endif
++
+ struct platform_data {
+     struct audio_device *adev;
+     bool fluence_in_spkr_mode;
+@@ -173,6 +248,10 @@ struct platform_data {
+     acdb_send_gain_dep_cal_t   acdb_send_gain_dep_cal;
+     acdb_send_custom_top_t     acdb_send_custom_top;
+     bool acdb_initialized;
++#ifdef TALKMAN_WINDOWS_ACDB
++    bool windows_acdb;
++    talkman_send_audio_v2_t windows_send_audio;
++#endif
+ 
+     struct csd_data *csd;
+     char ec_ref_mixer_path[64];
+@@ -1077,6 +1156,12 @@ bool platform_send_gain_dep_cal(void *platform, int level)
+     bool valid_uc_type;
+     bool valid_dev;
+ 
++    /* A failed loader init leaves its calibration tables unavailable. In
++     * particular, the legacy gain callback cannot safely dereference them.
++     * Keep the hardware mixer route usable without claiming calibration. */
++    if (!my_data->acdb_initialized)
++        return false;
++
+     if (my_data->acdb_send_gain_dep_cal == NULL) {
+         ALOGE("%s: dlsym error for acdb_send_gain_dep_cal", __func__);
+         return ret_val;
+@@ -1536,6 +1621,7 @@ static int platform_acdb_init(void *platform)
+ {
+     struct platform_data *my_data = (struct platform_data *)platform;
+     struct audio_device *adev = my_data->adev;
++    int ret;
+ 
+     if (!my_data->acdb_init) {
+         ALOGE("%s: no acdb_init fn provided", __func__);
+@@ -1549,20 +1635,21 @@ static int platform_acdb_init(void *platform)
+ 
+ #if defined (PLATFORM_MSM8994) || (PLATFORM_MSM8996) || (PLATFORM_MSM8998) || (PLATFORM_SDM845) || (PLATFORM_SDM710) || (PLATFORM_SM8150)
+     char *cvd_version = calloc(1, MAX_CVD_VERSION_STRING_SIZE);
+-    if (!cvd_version)
++    if (!cvd_version) {
+         ALOGE("failed to allocate cvd_version");
+-    else {
++        return -ENOMEM;
++    } else {
+         get_cvd_version(cvd_version, adev);
+-        my_data->acdb_init((char *)my_data->snd_card_name, cvd_version, 0);
++        ret = my_data->acdb_init((char *)my_data->snd_card_name, cvd_version, 0);
+         free(cvd_version);
+     }
+ #elif defined (PLATFORM_MSM8084)
+-    my_data->acdb_init((char *)my_data->snd_card_name);
++    ret = my_data->acdb_init((char *)my_data->snd_card_name);
+ #else
+-    my_data->acdb_init();
++    ret = my_data->acdb_init();
+ #endif
+-    my_data->acdb_initialized = true;
+-    return 0;
++    my_data->acdb_initialized = (ret == 0);
++    return ret;
+ }
+ 
+ static void
+@@ -1966,7 +2053,18 @@ void *platform_init(struct audio_device *adev)
+             ALOGE("%s: Could not find the symbol acdb_set_audio_cal_v2 from %s",
+                   __func__, LIB_ACDB_LOADER);
+ 
+-        int result = acdb_init(adev->snd_card);
++        int result;
++#ifdef TALKMAN_WINDOWS_ACDB
++        result = talkman_prepare_windows_acdb(my_data->acdb_handle);
++        if (!result) {
++            my_data->windows_send_audio = (talkman_send_audio_v2_t)dlsym(
++                    my_data->acdb_handle, "acdb_loader_send_audio_cal_v2");
++            result = platform_acdb_init(my_data);
++            my_data->windows_acdb = (result == 0);
++        }
++#else
++        result = acdb_init(adev->snd_card);
++#endif
+         if (!result) {
+             my_data->acdb_initialized = true;
+             ALOGD("ACDB initialized");
+@@ -2421,7 +2519,14 @@ int platform_send_audio_calibration(void *platform, snd_device_t snd_device)
+             acdb_dev_type = ACDB_DEV_TYPE_OUT;
+         else
+             acdb_dev_type = ACDB_DEV_TYPE_IN;
+-        my_data->acdb_send_audio_cal(acdb_dev_id, acdb_dev_type);
++#ifdef TALKMAN_WINDOWS_ACDB
++        if (my_data->windows_acdb) {
++            int app = acdb_dev_type == ACDB_DEV_TYPE_IN ? 0x11135 : 0x11134;
++            my_data->windows_send_audio(acdb_dev_id, acdb_dev_type, app, 48000);
++            talkman_release_borrowed_calibration(my_data->acdb_handle);
++        } else if (my_data->acdb_initialized)
++#endif
++            my_data->acdb_send_audio_cal(acdb_dev_id, acdb_dev_type);
+     }
+     return 0;
+ }
+@@ -2435,6 +2540,23 @@ int platform_send_audio_calibration_v2(void *platform, struct audio_usecase *use
+     int new_snd_device[SND_DEVICE_OUT_END] = {0};
+     int i, num_devices = 1;
+ 
++#ifdef TALKMAN_WINDOWS_ACDB
++    /* This kernel exposes legacy capture routing: its actual ADM/ASM
++     * calibration lookup falls back by TX path. Send the selected Windows
++     * application table before the PCM route opens, without pretending the
++     * newer per-capture App Type mixer control exists. */
++    if (my_data->windows_acdb && usecase->type == PCM_CAPTURE && usecase->stream.in) {
++        int dev = platform_get_snd_device_acdb_id(usecase->in_snd_device);
++        int app = talkman_windows_capture_profile(usecase);
++        if (dev < 0) return -EINVAL;
++        my_data->windows_send_audio(dev, ACDB_DEV_TYPE_IN, app, 48000);
++        talkman_release_borrowed_calibration(my_data->acdb_handle);
++        ALOGI("Talkman Windows capture: device=%d source=%d app=0x%x rate=48000",
++              dev, usecase->stream.in->source, app);
++        return 0;
++    }
++#endif
++
+     if (!platform_supports_app_type_cfg()) // use v1 instead
+         return -ENOSYS;
+ 
+@@ -2539,9 +2661,13 @@ int platform_switch_voice_call_device_post(void *platform,
+         acdb_rx_id = platform_get_snd_device_acdb_id(out_snd_device);
+         acdb_tx_id = platform_get_snd_device_acdb_id(in_snd_device);
+ 
+-        if (acdb_rx_id > 0 && acdb_tx_id > 0)
++        if (acdb_rx_id > 0 && acdb_tx_id > 0) {
+             my_data->acdb_send_voice_cal(acdb_rx_id, acdb_tx_id);
+-        else
++#ifdef TALKMAN_WINDOWS_ACDB
++            if (my_data->windows_acdb)
++                talkman_release_borrowed_calibration(my_data->acdb_handle);
++#endif
++        } else
+             ALOGE("%s: Incorrect ACDB IDs (rx: %d tx: %d)", __func__,
+                   acdb_rx_id, acdb_tx_id);
+     }
+@@ -3369,6 +3495,14 @@ snd_device_t platform_get_input_snd_device(void *platform,
+                 snd_device = SND_DEVICE_IN_CAMCORDER_LANDSCAPE;
+                 break;
+             }
++#ifdef TALKMAN_WINDOWS_ACDB
++            /* The mono DMIC3 route cannot provide a stereo camera stream.
++             * Use the actual rear/front pair and Windows SPKR_MIC_STEREO
++             * calibration (34) when two channels were requested. */
++            if (audio_channel_count_from_in_mask(channel_mask) == 2 &&
++                (my_data->source_mic_type & SOURCE_DUAL_MIC))
++                snd_device = SND_DEVICE_IN_SPEAKER_DMIC_STEREO;
++#endif
+         }
+     } else if (source == AUDIO_SOURCE_VOICE_RECOGNITION) {
+         if (in_device & AUDIO_DEVICE_IN_BUILTIN_MIC) {
+@@ -4678,8 +4812,21 @@ bool platform_check_and_set_capture_backend_cfg(struct audio_device* adev,
+     memset(&backend_cfg, 0, sizeof(struct audio_backend_cfg));
+ 
+     if (usecase->type == PCM_CAPTURE) {
++        backend_cfg.bit_width = pcm_format_to_bits(usecase->stream.in->config.format);
++        backend_cfg.sample_rate = usecase->stream.in->config.rate;
+         backend_cfg.format = usecase->stream.in->format;
+         backend_cfg.channels = audio_channel_count_from_in_mask(usecase->stream.in->channel_mask);
++#ifdef TALKMAN_WINDOWS_ACDB
++        if (backend_idx == DEFAULT_CODEC_TX_BACKEND) {
++            /* The Lumia built-in SLIMbus capture clock and Windows tables use
++             * 48 kHz; ASM resamples to the client rate. Never cache/program
++             * the zero rate and width from an otherwise empty config. */
++            backend_cfg.sample_rate = CODEC_BACKEND_DEFAULT_SAMPLE_RATE;
++            if (backend_cfg.format == AUDIO_FORMAT_PCM_8_24_BIT ||
++                backend_cfg.format == AUDIO_FORMAT_PCM_24_BIT_PACKED)
++                backend_cfg.bit_width = 24;
++        }
++#endif
+     } else {
+         backend_cfg.bit_width = CODEC_BACKEND_DEFAULT_BIT_WIDTH;
+         backend_cfg.sample_rate =  CODEC_BACKEND_DEFAULT_SAMPLE_RATE;

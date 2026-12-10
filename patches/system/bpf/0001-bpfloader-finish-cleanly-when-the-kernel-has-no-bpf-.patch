@@ -1,0 +1,96 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: KrzysMak1 <181881039+KrzysMak1@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 21:42:34 +0100
+Subject: [PATCH] bpfloader: finish cleanly when the kernel has no bpf(2)
+
+isBpfSupported() probes bpf(2) once per process with an invalid command; only ENOSYS enables
+the compatibility path. bpfloader then skips loading programs and sets bpf.progs_loaded=1 so
+netd and gpuservice stop waiting. Other results leave the stock behaviour. The Lumia 950
+kernel (3.10) has no eBPF. Pairs with the system/netd patch.
+
+Base: LineageOS lineage-19.1 bb1485f836d4 (2021-07-06).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ bpfloader/BpfLoader.cpp               | 27 ++++++++++++++++-----------
+ libbpf_android/include/bpf/BpfUtils.h | 16 ++++++++++++++++
+ 2 files changed, 32 insertions(+), 11 deletions(-)
+
+diff --git a/bpfloader/BpfLoader.cpp b/bpfloader/BpfLoader.cpp
+index 7a68894..ebb4f16 100644
+--- a/bpfloader/BpfLoader.cpp
++++ b/bpfloader/BpfLoader.cpp
+@@ -112,18 +112,23 @@ void createSysFsBpfSubDir(const char* const prefix) {
+ }
+ 
+ int main() {
+-    // Load all ELF objects, create programs and maps, and pin them
+-    for (const auto location : locations) {
+-        createSysFsBpfSubDir(location.prefix);
+-        if (loadAllElfObjects(location.dir, location.prefix) != 0) {
+-            ALOGE("=== CRITICAL FAILURE LOADING BPF PROGRAMS FROM %s ===", location.dir);
+-            ALOGE("If this triggers reliably, you're probably missing kernel options or patches.");
+-            ALOGE("If this triggers randomly, you might be hitting some memory allocation "
+-                  "problems or startup script race.");
+-            ALOGE("--- DO NOT EXPECT SYSTEM TO BOOT SUCCESSFULLY ---");
+-            sleep(20);
+-            return 2;
++    if (android::bpf::isBpfSupported()) {
++        // Load all ELF objects, create programs and maps, and pin them.
++        for (const auto location : locations) {
++            createSysFsBpfSubDir(location.prefix);
++            if (loadAllElfObjects(location.dir, location.prefix) != 0) {
++                ALOGE("=== CRITICAL FAILURE LOADING BPF PROGRAMS FROM %s ===", location.dir);
++                ALOGE("If this triggers reliably, you're probably missing kernel options or patches.");
++                ALOGE("If this triggers randomly, you might be hitting some memory allocation "
++                      "problems or startup script race.");
++                ALOGE("--- DO NOT EXPECT SYSTEM TO BOOT SUCCESSFULLY ---");
++                sleep(20);
++                return 2;
++            }
+         }
++    } else {
++        // talkman no-eBPF: Signal completion to netd and gpuservice even with no programs.
++        ALOGI("talkman no-eBPF: bpf(2) unavailable, skipping program load");
+     }
+ 
+     if (android::base::SetProperty("bpf.progs_loaded", "1") == false) {
+diff --git a/libbpf_android/include/bpf/BpfUtils.h b/libbpf_android/include/bpf/BpfUtils.h
+index 8fd2a4a..a683fa0 100644
+--- a/libbpf_android/include/bpf/BpfUtils.h
++++ b/libbpf_android/include/bpf/BpfUtils.h
+@@ -16,11 +16,14 @@
+ 
+ #pragma once
+ 
++#include <errno.h>
+ #include <linux/if_ether.h>
+ #include <net/if.h>
++#include <stdint.h>
+ #include <stdlib.h>
+ #include <string.h>
+ #include <sys/socket.h>
++#include <unistd.h>
+ 
+ #include <string>
+ 
+@@ -45,6 +48,19 @@ static inline bool isAtLeastKernelVersion(unsigned major, unsigned minor, unsign
+     return kernelVersion() >= KVER(major, minor, sub);
+ }
+ 
++inline bool isBpfSupported() {
++    // talkman no-eBPF: Probe the syscall with an invalid command, which creates no objects.
++    // Only ENOSYS selects the legacy backend. Permission or loader errors still fail as usual.
++    static const bool supported = [] {
++        const int savedErrno = errno;
++        const int ret = bpf(-1, {});
++        const bool available = ret != -1 || errno != ENOSYS;
++        errno = savedErrno;
++        return available;
++    }();
++    return supported;
++}
++
+ #define SKIP_IF_BPF_SUPPORTED                                                    \
+     do {                                                                         \
+         if (android::bpf::isAtLeastKernelVersion(4, 9, 0)) {                     \

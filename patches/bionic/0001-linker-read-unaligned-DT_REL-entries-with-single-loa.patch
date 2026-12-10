@@ -1,0 +1,46 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: KrzysMak1 <181881039+KrzysMak1@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 21:42:34 +0100
+Subject: [PATCH] linker: read unaligned DT_REL entries with single loads on
+ 32-bit ARM
+
+Two patched 32-bit camera libraries have DT_REL at an odd address. LDRD faults there (SIGBUS,
+BUS_ADRALN) because the 3.10 arm64 kernel has no alignment fixup for 32-bit processes. Read
+the two words with single LDRs, as the Android R linker did.
+
+Base: LineageOS lineage-19.1 a89c3af2a973 (2026-09-19).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ linker/linker_relocate.cpp | 15 +++++++++++++++
+ 1 file changed, 15 insertions(+)
+
+diff --git a/linker/linker_relocate.cpp b/linker/linker_relocate.cpp
+index 72be5f7..a1c17bb 100644
+--- a/linker/linker_relocate.cpp
++++ b/linker/linker_relocate.cpp
+@@ -526,9 +526,24 @@ template <RelocMode Mode>
+ __attribute__((noinline))
+ static bool plain_relocate_impl(Relocator& relocator, rel_t* rels, size_t rel_count) {
+   for (size_t i = 0; i < rel_count; ++i) {
++#if defined(__arm__) && !defined(USE_RELA)
++    // talkman: two patched 32-bit camera blobs (libmmcamera_isp_linearization40.so,
++    // libmmcamera_isp_mesh_rolloff44.so) have DT_REL at an odd address. Reading an entry
++    // with LDRD faults there (SIGBUS BUS_ADRALN): the 3.10 arm64 kernel has no alignment
++    // fixup for 32-bit processes. Read the two words with single LDRs, as the R linker did.
++    typedef uint32_t __attribute__((aligned(1))) unaligned_u32;
++    const unaligned_u32* words = reinterpret_cast<const unaligned_u32*>(&rels[i]);
++    rel_t reloc;
++    reloc.r_offset = words[0];
++    reloc.r_info = words[1];
++    if (!process_relocation<Mode>(relocator, reloc)) {
++      return false;
++    }
++#else
+     if (!process_relocation<Mode>(relocator, rels[i])) {
+       return false;
+     }
++#endif
+   }
+   return true;
+ }

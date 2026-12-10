@@ -1,0 +1,180 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: KrzysMak1 <181881039+KrzysMak1@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 21:42:34 +0100
+Subject: [PATCH] libprocessgroup: optional cgroup v1 freezer shared with
+ cpuacct
+
+When both optional v1 controllers point at /acct, init tries to mount cpuacct,freezer and
+falls back to plain cpuacct if the kernel lacks the controller or SIGKILL support. The
+/proc/<pid>/cgroup parser understands the shared hierarchy, and freezer.state of the PID
+group is handed to the system UID. Pairs with the CachedAppOptimizer patch.
+
+Base: LineageOS lineage-19.1 1dd6bab94356 (2025-02-07).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ libprocessgroup/cgroup_map.cpp             | 49 +++++++++++++---------
+ libprocessgroup/processgroup.cpp           | 10 +++++
+ libprocessgroup/setup/cgroup_map_write.cpp | 44 +++++++++++++++----
+ 3 files changed, 77 insertions(+), 26 deletions(-)
+
+diff --git a/libprocessgroup/cgroup_map.cpp b/libprocessgroup/cgroup_map.cpp
+index 5ca0967..b1fab59 100644
+--- a/libprocessgroup/cgroup_map.cpp
++++ b/libprocessgroup/cgroup_map.cpp
+@@ -115,27 +115,38 @@ bool CgroupController::GetTaskGroup(int tid, std::string* group) const {
+         return true;
+     }
+ 
+-    std::string cg_tag;
+-
+-    if (version() == 2) {
+-        cg_tag = "0::";
+-    } else {
+-        cg_tag = StringPrintf(":%s:", name());
+-    }
+-    size_t start_pos = content.find(cg_tag);
+-    if (start_pos == std::string::npos) {
+-        return false;
+-    }
+-
+-    start_pos += cg_tag.length() + 1;  // skip '/'
+-    size_t end_pos = content.find('\n', start_pos);
+-    if (end_pos == std::string::npos) {
+-        *group = content.substr(start_pos, std::string::npos);
+-    } else {
+-        *group = content.substr(start_pos, end_pos - start_pos);
++    // A v1 hierarchy may list several comma-separated controllers.
++    size_t start = 0;
++    while (start < content.size()) {
++        size_t end = content.find('\n', start);
++        if (end == std::string::npos) end = content.size();
++        const std::string_view line(content.data() + start, end - start);
++        const size_t first = line.find(':');
++        const size_t second = first == std::string_view::npos ? first : line.find(':', first + 1);
++        if (second != std::string_view::npos && second + 1 < line.size() &&
++            line[second + 1] == '/') {
++            const auto controllers = line.substr(first + 1, second - first - 1);
++            if (version() == 2 && line.substr(0, second) == "0:") {
++                *group = line.substr(second + 2);
++                return true;
++            }
++            if (version() == 1) {
++                size_t pos = 0;
++                while (pos < controllers.size()) {
++                    const size_t comma = controllers.find(',', pos);
++                    if (controllers.substr(pos, comma - pos) == name()) {
++                        *group = line.substr(second + 2);
++                        return true;
++                    }
++                    if (comma == std::string_view::npos) break;
++                    pos = comma + 1;
++                }
++            }
++        }
++        start = end + 1;
+     }
+ 
+-    return true;
++    return false;
+ }
+ 
+ CgroupMap::CgroupMap() {
+diff --git a/libprocessgroup/processgroup.cpp b/libprocessgroup/processgroup.cpp
+index 2ce3fa0..0643715 100644
+--- a/libprocessgroup/processgroup.cpp
++++ b/libprocessgroup/processgroup.cpp
+@@ -449,6 +449,16 @@ static int createProcessGroupInternal(uid_t uid, int initialPid, std::string cgr
+         return -errno;
+     }
+ 
++    // v1 creates control files as the creator (usually root in zygote).
++    // Give system_server access to this process's freezer state only.
++    auto freezer = CgroupMap::GetInstance().FindController("freezer");
++    if (freezer.IsUsable() && freezer.version() == 1 && cgroup == freezer.path()) {
++        const auto state = uid_pid_path + "/freezer.state";
++        if (chown(state.c_str(), AID_SYSTEM, AID_SYSTEM) != 0 && errno != ENOENT) {
++            PLOG(WARNING) << "Failed to set owner of " << state;
++        }
++    }
++
+     auto uid_pid_procs_file = uid_pid_path + PROCESSGROUP_CGROUP_PROCS_FILE;
+ 
+     int ret = 0;
+diff --git a/libprocessgroup/setup/cgroup_map_write.cpp b/libprocessgroup/setup/cgroup_map_write.cpp
+index 3121d24..f65a518 100644
+--- a/libprocessgroup/setup/cgroup_map_write.cpp
++++ b/libprocessgroup/setup/cgroup_map_write.cpp
+@@ -249,7 +249,7 @@ static bool ReadDescriptors(std::map<std::string, CgroupDescriptor>* descriptors
+ // To avoid issues in sdk_mac build
+ #if defined(__ANDROID__)
+ 
+-static bool SetupCgroup(const CgroupDescriptor& descriptor) {
++static bool SetupCgroup(const CgroupDescriptor& descriptor, bool* freezer_mounted) {
+     const format::CgroupController* controller = descriptor.controller();
+ 
+     int result;
+@@ -305,9 +305,26 @@ static bool SetupCgroup(const CgroupDescriptor& descriptor) {
+             result = mount("none", controller->path(), controller->name(),
+                            MS_NODEV | MS_NOEXEC | MS_NOSUID, nullptr);
+         } else {
+-            // mount cgroup none <path> nodev noexec nosuid <controller>
+-            result = mount("none", controller->path(), "cgroup", MS_NODEV | MS_NOEXEC | MS_NOSUID,
+-                           controller->name());
++            // Share the existing UID/PID groups with the optional legacy freezer.
++            constexpr auto mount_flags = MS_NODEV | MS_NOEXEC | MS_NOSUID;
++            if (freezer_mounted && mount("none", controller->path(), "cgroup", mount_flags,
++                                         "cpuacct,freezer") == 0) {
++                std::string state;
++                const auto probe = std::string(controller->path()) + "/freezer.killable";
++                if (base::ReadFileToString(probe, &state) && state == "1\n") {
++                    *freezer_mounted = true;
++                    return true;
++                }
++
++                if (umount(controller->path()) != 0) {
++                    // Keep cpuacct available on the shared mount. The framework will
++                    // still reject this freezer without the capability file.
++                    PLOG(WARNING) << "Failed to unmount the unsupported legacy freezer";
++                    return true;
++                }
++            }
++
++            result = mount("none", controller->path(), "cgroup", mount_flags, controller->name());
+         }
+     }
+ 
+@@ -329,7 +346,7 @@ static bool SetupCgroup(const CgroupDescriptor& descriptor) {
+ #else
+ 
+ // Stubs for non-Android targets.
+-static bool SetupCgroup(const CgroupDescriptor&) {
++static bool SetupCgroup(const CgroupDescriptor&, bool*) {
+     return false;
+ }
+ 
+@@ -405,9 +422,22 @@ bool CgroupSetup() {
+         return false;
+     }
+ 
+-    // setup cgroups
++    const auto cpuacct = descriptors.find("cpuacct");
++    const auto freezer = descriptors.find("freezer");
++    const bool shared_freezer = cpuacct != descriptors.end() && freezer != descriptors.end() &&
++            cpuacct->second.controller()->version() == 1 &&
++            freezer->second.controller()->version() == 1 &&
++            (freezer->second.controller()->flags() & CGROUPRC_CONTROLLER_FLAG_OPTIONAL) &&
++            !strcmp(cpuacct->second.controller()->path(), freezer->second.controller()->path());
++    bool freezer_mounted = false;
++
+     for (auto& [name, descriptor] : descriptors) {
+-        if (SetupCgroup(descriptor)) {
++        if (shared_freezer && name == "freezer") {
++            descriptor.set_mounted(freezer_mounted);
++            continue;
++        }
++        if (SetupCgroup(descriptor, shared_freezer && name == "cpuacct" ? &freezer_mounted
++                                                                      : nullptr)) {
+             descriptor.set_mounted(true);
+         } else {
+             // issue a warning and proceed with the next cgroup

@@ -1,0 +1,137 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: KrzysMak1 <181881039+KrzysMak1@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 21:42:34 +0100
+Subject: [PATCH 2/6] DngCreator: use a vendor-tag colour profile of the Lumia
+ 950 camera
+
+DngCreator reads a verified 304-byte "LDP1" profile from a vendor metadata tag and writes
+its illuminants and colour/calibration matrices into the private copy of the metadata used
+for the DNG (ForwardMatrix tags are skipped for that profile). The profile is accepted only
+if size, header and an FNV-1a identity hash match; anything else leaves the stock Android
+path untouched. The public Camera2 RAW matrices are not changed.
+
+Base: LineageOS lineage-19.1 3676eb651a39 (2026-11-18).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../android_hardware_camera2_DngCreator.cpp   | 47 ++++++++++++++++++-
+ .../jni/android_hardware_camera2_DngProfile.h | 24 ++++++++++
+ 2 files changed, 70 insertions(+), 1 deletion(-)
+ create mode 100644 core/jni/android_hardware_camera2_DngProfile.h
+
+diff --git a/core/jni/android_hardware_camera2_DngCreator.cpp b/core/jni/android_hardware_camera2_DngCreator.cpp
+index b4b727b..5ec9bc0 100644
+--- a/core/jni/android_hardware_camera2_DngCreator.cpp
++++ b/core/jni/android_hardware_camera2_DngCreator.cpp
+@@ -33,6 +33,8 @@
+ #include <utils/String8.h>
+ #include <system/camera_metadata.h>
+ #include <camera/CameraMetadata.h>
++#include <camera/VendorTagDescriptor.h>
++#include "android_hardware_camera2_DngProfile.h"
+ #include <img_utils/DngUtils.h>
+ #include <img_utils/TagDefinitions.h>
+ #include <img_utils/TiffIfd.h>
+@@ -1298,6 +1300,20 @@ static void DngCreator_init(JNIEnv* env, jobject thiz, jobject characteristicsPt
+     DngCreator_setNativeContext(env, thiz, nativeContext);
+ }
+ 
++// Resolve by registered vendor name/metadata vendor id; never assume its tag id.
++static bool getOriginalLumiaDngProfile(CameraMetadata &metadata, LumiaDngProfile *out) {
++    sp<VendorTagDescriptor> descriptor = VendorTagDescriptor::getGlobalVendorTagDescriptor();
++    sp<VendorTagDescriptorCache> cache = VendorTagDescriptorCache::getGlobalVendorTagCache();
++    if (cache.get()) {
++        cache->getVendorTagDescriptor(metadata.getVendorId(), &descriptor);
++    }
++    uint32_t tag = 0;
++    if (CameraMetadata::getTagFromName("org.lineageos.lumia.camera.windowsDngProfile",
++            descriptor.get(), &tag) != OK) return false;
++    camera_metadata_entry entry = metadata.find(tag);
++    return entry.type == TYPE_BYTE && parseLumiaDngProfile(entry.data.u8, entry.count, out);
++}
++
+ static sp<TiffWriter> DngCreator_setup(JNIEnv* env, jobject thiz, uint32_t imageWidth,
+         uint32_t imageHeight) {
+ 
+@@ -1314,6 +1330,27 @@ static sp<TiffWriter> DngCreator_setup(JNIEnv* env, jobject thiz, uint32_t image
+ 
+     sp<TiffWriter> writer = new TiffWriter();
+ 
++    LumiaDngProfile originalProfile;
++    const bool originalLumiaDng = getOriginalLumiaDngProfile(characteristics, &originalProfile);
++    if (originalLumiaDng) {
++        // The HAL exposes a fingerprint-guarded, versioned ORIGINAL profile.
++        // Only this writer's copy changes. Required public forward matrices and
++        // every other Camera2 consumer retain their existing metadata contract.
++        camera_metadata_rational_t color[2][9], calibration[2][9];
++        static_assert(sizeof(color) == sizeof(originalProfile.color), "DNG rational ABI");
++        memcpy(color, originalProfile.color, sizeof(color));
++        memcpy(calibration, originalProfile.calibration, sizeof(calibration));
++        if (characteristics.update(ANDROID_SENSOR_REFERENCE_ILLUMINANT1, &originalProfile.illuminant[0], 1) != OK ||
++            characteristics.update(ANDROID_SENSOR_REFERENCE_ILLUMINANT2, &originalProfile.illuminant[1], 1) != OK ||
++            characteristics.update(ANDROID_SENSOR_COLOR_TRANSFORM1, color[0], 9) != OK ||
++            characteristics.update(ANDROID_SENSOR_COLOR_TRANSFORM2, color[1], 9) != OK ||
++            characteristics.update(ANDROID_SENSOR_CALIBRATION_TRANSFORM1, calibration[0], 9) != OK ||
++            characteristics.update(ANDROID_SENSOR_CALIBRATION_TRANSFORM2, calibration[1], 9) != OK) {
++            jniThrowException(env, "java/lang/IllegalStateException", "Unable to apply original DNG profile");
++            return nullptr;
++        }
++    }
++
+     uint32_t preXMin = 0;
+     uint32_t preYMin = 0;
+     uint32_t preWidth = 0;
+@@ -1368,6 +1405,12 @@ static sp<TiffWriter> DngCreator_setup(JNIEnv* env, jobject thiz, uint32_t image
+     }
+ 
+     writer->addIfd(TIFF_IFD_0);
++    if (originalLumiaDng) {
++        static const char name[] = "Lumia 950 Halogen - Daylight";
++        BAIL_IF_INVALID_RET_NULL_SP(writer->addEntry(TAG_PROFILENAME, sizeof(name),
++                reinterpret_cast<const uint8_t *>(name), TIFF_IFD_0), env, TAG_PROFILENAME, writer);
++    }
++
+ 
+     status_t err = OK;
+ 
+@@ -1807,7 +1850,9 @@ static sp<TiffWriter> DngCreator_setup(JNIEnv* env, jobject thiz, uint32_t image
+         }
+     }
+ 
+-    if (isBayer) {
++    if (isBayer && !originalLumiaDng) {
++        // Standard Android validation is unchanged; original CM-only DNG omits
++        // forward TIFF tags without deleting mandatory public characteristics.
+         // Set forward transforms
+         camera_metadata_entry entry1 =
+             characteristics.find(ANDROID_SENSOR_FORWARD_MATRIX1);
+diff --git a/core/jni/android_hardware_camera2_DngProfile.h b/core/jni/android_hardware_camera2_DngProfile.h
+new file mode 100644
+index 0000000..313a0ba
+--- /dev/null
++++ b/core/jni/android_hardware_camera2_DngProfile.h
+@@ -0,0 +1,24 @@
++/* Exact original Lumia950 CM-only DNG profile, schema1. This adapter changes
++ * the writer's private metadata copy only, never Camera2 public RAW matrices.
++ * Unknown/partial/malformed payloads leave the standard Android path intact. */
++#ifndef ANDROID_HARDWARE_CAMERA2_DNG_PROFILE_H
++#define ANDROID_HARDWARE_CAMERA2_DNG_PROFILE_H
++#include <stdint.h>
++#include <stddef.h>
++#include <string.h>
++struct LumiaDngProfile {uint8_t illuminant[2];int32_t color[2][18];int32_t calibration[2][18];};
++static inline uint32_t lumiaDngU32(const uint8_t *p){return (uint32_t)p[0]|((uint32_t)p[1]<<8)|((uint32_t)p[2]<<16)|((uint32_t)p[3]<<24);}
++static inline bool parseLumiaDngProfile(const uint8_t *data,size_t size,LumiaDngProfile *out){
++ if(!out)return false;memset(out,0,sizeof(*out));
++ if(!data||size!=304||memcmp(data,"LDP1",4)||lumiaDngU32(data+4)!=304||lumiaDngU32(data+8)!=1||data[12]!=17||data[13]!=21||data[14]||data[15])return false;
++ uint32_t hash=2166136261u;for(size_t i=0;i<size;i++){hash^=data[i];hash*=16777619u;}
++ // Exact original-DNG-derived profile identity, not a model/property heuristic.
++ if(hash!=0x82fa7895u)return false;
++ out->illuminant[0]=data[12];out->illuminant[1]=data[13];size_t at=16;
++ for(unsigned kind=0;kind<2;kind++)for(unsigned light=0;light<2;light++)for(unsigned i=0;i<18;i++){
++  uint32_t bits=lumiaDngU32(data+at);int32_t value;memcpy(&value,&bits,sizeof(value));
++  if(kind)out->calibration[light][i]=value;else out->color[light][i]=value;at+=4;
++ }
++ return true;
++}
++#endif

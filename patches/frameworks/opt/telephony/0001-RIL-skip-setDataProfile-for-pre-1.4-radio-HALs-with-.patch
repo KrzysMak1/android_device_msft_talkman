@@ -1,0 +1,132 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: KrzysMak1 <181881039+KrzysMak1@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 21:42:34 +0100
+Subject: [PATCH] RIL: skip setDataProfile for pre-1.4 radio HALs with nothing
+ to send
+
+Legacy radio HALs accept only persistent (modem-cognitive) data profiles. When there are
+none, finish the request locally before it is created, because it would never get a HAL
+response. Also reads mRadioVersion once.
+
+Base: LineageOS lineage-19.1 fd08772b6f04 (2026-11-15).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../com/android/internal/telephony/RIL.java   | 54 ++++++++++++-------
+ 1 file changed, 34 insertions(+), 20 deletions(-)
+
+diff --git a/src/java/com/android/internal/telephony/RIL.java b/src/java/com/android/internal/telephony/RIL.java
+index 8429c49..8e16648 100644
+--- a/src/java/com/android/internal/telephony/RIL.java
++++ b/src/java/com/android/internal/telephony/RIL.java
+@@ -4792,10 +4792,21 @@ public class RIL extends BaseCommands implements CommandsInterface {
+     public void setDataProfile(DataProfile[] dps, boolean isRoaming, Message result) {
+         IRadio radioProxy = getRadioProxy(result);
+         if (radioProxy != null) {
++            HalVersion radioVersion = mRadioVersion;
++            // Legacy HALs take only modem-cognitive profiles. With none to send,
++            // finish locally, before creating a request that has no HAL response.
++            if (radioVersion.less(RADIO_HAL_VERSION_1_4)
++                    && Arrays.stream(dps).noneMatch(DataProfile::isPersistent)) {
++                if (result != null) {
++                    AsyncResult.forMessage(result, null, null);
++                    result.sendToTarget();
++                }
++                return;
++            }
+             RILRequest rr = obtainRequest(RIL_REQUEST_SET_DATA_PROFILE, result,
+                     mRILDefaultWorkSource);
+             try {
+-                if (mRadioVersion.greaterOrEqual(RADIO_HAL_VERSION_1_5)) {
++                if (radioVersion.greaterOrEqual(RADIO_HAL_VERSION_1_5)) {
+                     // V1.5
+                     android.hardware.radio.V1_5.IRadio radioProxy15 =
+                             (android.hardware.radio.V1_5.IRadio) radioProxy;
+@@ -4814,7 +4825,7 @@ public class RIL extends BaseCommands implements CommandsInterface {
+                     }
+ 
+                     radioProxy15.setDataProfile_1_5(rr.mSerial, dpis);
+-                } else if (mRadioVersion.greaterOrEqual(RADIO_HAL_VERSION_1_4)) {
++                } else if (radioVersion.greaterOrEqual(RADIO_HAL_VERSION_1_4)) {
+                     // V1.4
+                     android.hardware.radio.V1_4.IRadio radioProxy14 =
+                             (android.hardware.radio.V1_4.IRadio) radioProxy;
+@@ -4837,24 +4848,22 @@ public class RIL extends BaseCommands implements CommandsInterface {
+                     // V1.0, 1.1, 1,2 and 1.3
+                     ArrayList<android.hardware.radio.V1_0.DataProfileInfo> dpis = new ArrayList<>();
+                     for (DataProfile dp : dps) {
+-                        // For v1.0 to v1.2, we only send data profiles that has the persistent
++                        // For pre-1.4 HALs, send only profiles that have the persistent
+                         // (a.k.a modem cognitive) bit set to true.
+                         if (dp.isPersistent()) {
+                             dpis.add(convertToHalDataProfile10(dp));
+                         }
+                     }
+ 
+-                    if (!dpis.isEmpty()) {
+-                        if (RILJ_LOGD) {
+-                            riljLog(rr.serialString() + "> " + requestToString(rr.mRequest)
+-                                    + " with data profiles : ");
+-                            for (DataProfile profile : dps) {
+-                                riljLog(profile.toString());
+-                            }
++                    if (RILJ_LOGD) {
++                        riljLog(rr.serialString() + "> " + requestToString(rr.mRequest)
++                                + " with data profiles : ");
++                        for (DataProfile profile : dps) {
++                            riljLog(profile.toString());
+                         }
+-
+-                        radioProxy.setDataProfile(rr.mSerial, dpis, isRoaming);
+                     }
++
++                    radioProxy.setDataProfile(rr.mSerial, dpis, isRoaming);
+                 }
+             } catch (RemoteException | RuntimeException e) {
+                 handleRadioProxyExceptionForRR(rr, "setDataProfile", e);
+@@ -5368,32 +5377,37 @@ public class RIL extends BaseCommands implements CommandsInterface {
+             Message result) {
+         IRadio radioProxy = getRadioProxy(result);
+         if (radioProxy != null) {
++            HalVersion radioVersion = mRadioVersion;
++            if (radioVersion.less(RADIO_HAL_VERSION_1_2)
++                    || (ran == AccessNetworkType.NGRAN
++                            && radioVersion.less(RADIO_HAL_VERSION_1_5))) {
++                if (result != null) {
++                    AsyncResult.forMessage(result, null,
++                            CommandException.fromRilErrno(REQUEST_NOT_SUPPORTED));
++                    result.sendToTarget();
++                }
++                return;
++            }
+             RILRequest rr = obtainRequest(RIL_REQUEST_SET_LINK_CAPACITY_REPORTING_CRITERIA, result,
+                     mRILDefaultWorkSource);
+             if (RILJ_LOGD) {
+                 riljLog(rr.serialString() + "> " + requestToString(rr.mRequest));
+             }
+             try {
+-                if (mRadioVersion.greaterOrEqual(RADIO_HAL_VERSION_1_5)) {
++                if (radioVersion.greaterOrEqual(RADIO_HAL_VERSION_1_5)) {
+                     android.hardware.radio.V1_5.IRadio radioProxy15 =
+                             (android.hardware.radio.V1_5.IRadio) radioProxy;
+                     radioProxy15.setLinkCapacityReportingCriteria_1_5(rr.mSerial, hysteresisMs,
+                             hysteresisDlKbps, hysteresisUlKbps,
+                             primitiveArrayToArrayList(thresholdsDlKbps),
+                             primitiveArrayToArrayList(thresholdsUlKbps), convertAntToHalAnt(ran));
+-                } else if (mRadioVersion.greaterOrEqual(RADIO_HAL_VERSION_1_2)) {
++                } else {
+                     android.hardware.radio.V1_2.IRadio radioProxy12 =
+                             (android.hardware.radio.V1_2.IRadio) radioProxy;
+-                    if (ran == AccessNetworkType.NGRAN) {
+-                        throw new RuntimeException("NGRAN unsupported on IRadio version 1.2.");
+-                    }
+                     radioProxy12.setLinkCapacityReportingCriteria(rr.mSerial, hysteresisMs,
+                             hysteresisDlKbps, hysteresisUlKbps,
+                             primitiveArrayToArrayList(thresholdsDlKbps),
+                             primitiveArrayToArrayList(thresholdsUlKbps), convertAntToHalAnt(ran));
+-                } else {
+-                    riljLoge("setLinkCapacityReportingCriteria ignored on IRadio version less "
+-                            + "than 1.2");
+                 }
+             } catch (RemoteException | RuntimeException e) {
+                 handleRadioProxyExceptionForRR(rr, "setLinkCapacityReportingCriteria", e);

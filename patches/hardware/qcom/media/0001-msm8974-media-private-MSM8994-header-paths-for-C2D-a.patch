@@ -1,0 +1,113 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: KrzysMak1 <181881039+KrzysMak1@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 21:42:34 +0100
+Subject: [PATCH] msm8974 media: private MSM8994 header paths for C2D and the
+ OMX video codecs
+
+On MSM8992 the C2D colour converter and libOmxVdec/libOmxVenc need the msm8994 display HAL
+private headers (gralloc_priv.h, qdMetaData.h, c2d2.h) and the kernel VIDC/ION UAPI
+(generated_kernel_headers), which the 19.1 base does not export. Also fixes mp4_utils.h.
+
+Base: LineageOS lineage-19.1 900fdc81a13e (2022-06-13).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ msm8974/libc2dcolorconvert/Android.mk           |  7 +++++++
+ msm8974/mm-video-v4l2/vidc/vdec.mk              | 11 +++++++++++
+ msm8974/mm-video-v4l2/vidc/vdec/inc/mp4_utils.h |  2 +-
+ msm8974/mm-video-v4l2/vidc/venc.mk              | 12 ++++++++++++
+ 4 files changed, 31 insertions(+), 1 deletion(-)
+
+diff --git a/msm8974/libc2dcolorconvert/Android.mk b/msm8974/libc2dcolorconvert/Android.mk
+index 2f38c28..9a89c02 100644
+--- a/msm8974/libc2dcolorconvert/Android.mk
++++ b/msm8974/libc2dcolorconvert/Android.mk
+@@ -7,9 +7,16 @@ LOCAL_SRC_FILES := \
+ 
+ LOCAL_CFLAGS += -Wno-error
+ 
++LOCAL_HEADER_LIBRARIES := generated_kernel_headers
++
+ LOCAL_C_INCLUDES := \
+     $(TARGET_OUT_HEADERS)/qcom/display
+ 
++# Use the private msm8994 display headers on msm8992.
++ifeq ($(TARGET_BOARD_PLATFORM),msm8992)
++LOCAL_C_INCLUDES += $(TOP)/hardware/qcom/display/msm8994/libcopybit
++endif
++
+ LOCAL_SHARED_LIBRARIES := liblog libdl
+ 
+ LOCAL_MODULE_TAGS := optional
+diff --git a/msm8974/mm-video-v4l2/vidc/vdec.mk b/msm8974/mm-video-v4l2/vidc/vdec.mk
+index bffe639..16ba77e 100644
+--- a/msm8974/mm-video-v4l2/vidc/vdec.mk
++++ b/msm8974/mm-video-v4l2/vidc/vdec.mk
+@@ -108,6 +108,12 @@ libmm-vdec-inc          += $(vdec-inc)
+ libmm-vdec-inc      += hardware/qcom/media/msm8974/libc2dcolorconvert
+ libmm-vdec-inc      += frameworks/av/include/media/stagefright
+ 
++# Use the private msm8994 display headers on msm8992.
++ifeq ($(TARGET_BOARD_PLATFORM),msm8992)
++libmm-vdec-inc += $(TOP)/hardware/qcom/display/msm8994/libgralloc
++libmm-vdec-inc += $(TOP)/hardware/qcom/display/msm8994/libqdutils
++libmm-vdec-inc += $(TOP)/hardware/qcom/display/msm8994/libcopybit
++endif
+ 
+ LOCAL_MODULE                    := libOmxVdec
+ LOCAL_LICENSE_KINDS             := SPDX-license-identifier-BSD
+@@ -116,6 +122,11 @@ LOCAL_MODULE_TAGS               := optional
+ LOCAL_CFLAGS                    := $(libOmxVdec-def)
+ LOCAL_C_INCLUDES                += $(libmm-vdec-inc)
+ 
++# The msm8992 VIDC sources use the vendor kernel UAPI.
++ifeq ($(TARGET_BOARD_PLATFORM),msm8992)
++LOCAL_HEADER_LIBRARIES          += generated_kernel_headers
++endif
++
+ LOCAL_SHARED_LIBRARIES  := liblog libutils libui libbinder libcutils libdl
+ 
+ LOCAL_SHARED_LIBRARIES  += libdivxdrmdecrypt
+diff --git a/msm8974/mm-video-v4l2/vidc/vdec/inc/mp4_utils.h b/msm8974/mm-video-v4l2/vidc/vdec/inc/mp4_utils.h
+index 93c04e7..2eb7dec 100755
+--- a/msm8974/mm-video-v4l2/vidc/vdec/inc/mp4_utils.h
++++ b/msm8974/mm-video-v4l2/vidc/vdec/inc/mp4_utils.h
+@@ -154,7 +154,7 @@ class MP4_Utils
+         };
+ 
+         posInfoType m_posInfo;
+-        byte *m_dataBeginPtr;
++        ::byte *m_dataBeginPtr;
+         unsigned int vop_time_resolution;
+         bool vop_time_found;
+         uint16 m_SrcWidth, m_SrcHeight;   // Dimensions of the source clip
+diff --git a/msm8974/mm-video-v4l2/vidc/venc.mk b/msm8974/mm-video-v4l2/vidc/venc.mk
+index 56387da..fc220ec 100644
+--- a/msm8974/mm-video-v4l2/vidc/venc.mk
++++ b/msm8974/mm-video-v4l2/vidc/venc.mk
+@@ -88,6 +88,13 @@ libmm-venc-inc      += frameworks/av/include/media/stagefright
+ libmm-venc-inc      += frameworks/av/include/media/hardware
+ libmm-venc-inc      += $(venc-inc)
+ 
++# Use the private msm8994 display headers on msm8992.
++ifeq ($(TARGET_BOARD_PLATFORM),msm8992)
++libmm-venc-inc += $(TOP)/hardware/qcom/display/msm8994/libgralloc
++libmm-venc-inc += $(TOP)/hardware/qcom/display/msm8994/libqdutils
++libmm-venc-inc += $(TOP)/hardware/qcom/display/msm8994/libcopybit
++endif
++
+ LOCAL_MODULE                    := libOmxVenc
+ LOCAL_LICENSE_KINDS             := SPDX-license-identifier-BSD
+ LOCAL_LICENSE_CONDITIONS        := notice
+@@ -95,6 +102,11 @@ LOCAL_MODULE_TAGS               := optional
+ LOCAL_CFLAGS                    := $(libmm-venc-def)
+ LOCAL_C_INCLUDES                := $(libmm-venc-inc)
+ 
++# The msm8992 VIDC sources use the vendor kernel UAPI.
++ifeq ($(TARGET_BOARD_PLATFORM),msm8992)
++LOCAL_HEADER_LIBRARIES          += generated_kernel_headers
++endif
++
+ LOCAL_SHARED_LIBRARIES    := liblog libutils libbinder libcutils \
+                              libc2dcolorconvert libdl libgui
+ 

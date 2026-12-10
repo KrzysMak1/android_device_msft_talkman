@@ -1,8 +1,26 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: KrzysMak1 <181881039+KrzysMak1@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 21:42:34 +0100
+Subject: [PATCH] msm8994 gps: install the loc stack on /vendor
+
+LOCAL_PROPRIETARY_MODULE := true for libloc_core, libloc_eng, libgps.utils and gps.msm8992.
+Their consumers (loc_launcher, libizat_core, the vendor gnss@1.0 passthrough impl) live on
+/vendor and cannot dlopen from /system/lib*.
+
+Base: LineageOS lineage-19.1 7ecc2346ba31 (2022-06-21).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ msm8994/core/Android.mk                     |  4 ++++
+ msm8994/loc_api/libloc_api_50001/Android.mk | 11 +++++++++++
+ msm8994/utils/Android.mk                    |  7 +++++++
+ 3 files changed, 22 insertions(+)
+
 diff --git a/msm8994/core/Android.mk b/msm8994/core/Android.mk
-index 9758c6f..0bd5de7 100644
+index 2316253..80db9ff 100644
 --- a/msm8994/core/Android.mk
 +++ b/msm8994/core/Android.mk
-@@ -10,6 +10,10 @@ LOCAL_MODULE_OWNER := qcom
+@@ -12,6 +12,10 @@ LOCAL_MODULE_OWNER := qcom
  
  LOCAL_MODULE_TAGS := optional
  
@@ -14,10 +32,10 @@ index 9758c6f..0bd5de7 100644
  LOCAL_CFLAGS += -DPDK_FEATURE_SET
  else ifeq ($(BOARD_VENDOR_QCOM_LOC_PDK_FEATURE_SET),true)
 diff --git a/msm8994/loc_api/libloc_api_50001/Android.mk b/msm8994/loc_api/libloc_api_50001/Android.mk
-index 97f7331..839e9df 100644
+index 628e2c0..b1b8526 100644
 --- a/msm8994/loc_api/libloc_api_50001/Android.mk
 +++ b/msm8994/loc_api/libloc_api_50001/Android.mk
-@@ -10,6 +10,10 @@ LOCAL_MODULE_OWNER := qcom
+@@ -13,6 +13,10 @@ LOCAL_MODULE_OWNER := qcom
  
  LOCAL_MODULE_TAGS := optional
  
@@ -28,7 +46,7 @@ index 97f7331..839e9df 100644
  LOCAL_SHARED_LIBRARIES := \
      libutils \
      libcutils \
-@@ -67,6 +71,13 @@ LOCAL_MODULE_OWNER := qcom
+@@ -73,6 +77,13 @@ LOCAL_MODULE_OWNER := qcom
  
  LOCAL_MODULE_TAGS := optional
  
@@ -43,10 +61,10 @@ index 97f7331..839e9df 100644
  
  LOCAL_SHARED_LIBRARIES := \
 diff --git a/msm8994/utils/Android.mk b/msm8994/utils/Android.mk
-index 5d75497..50e1181 100644
+index 0bcb08b..016088b 100644
 --- a/msm8994/utils/Android.mk
 +++ b/msm8994/utils/Android.mk
-@@ -56,6 +56,13 @@ LOCAL_MODULE := libgps.utils
+@@ -57,6 +57,13 @@ LOCAL_LICENSE_CONDITIONS := notice
  
  LOCAL_MODULE_TAGS := optional
  

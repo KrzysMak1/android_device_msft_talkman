@@ -1,0 +1,463 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: KrzysMak1 <181881039+KrzysMak1@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 21:42:34 +0100
+Subject: [PATCH 3/6] CachedAppOptimizer: freeze cached apps with cgroup v1 on
+ kernel 3.10
+
+Backport-style support for the app freezer on the Lumia 950 kernel (Binder freeze ioctls
+backported, cgroup v1 "freezer" controller shared with cpuacct under /acct): detect the
+v1 hierarchy, write FROZEN/THAWED to the per-PID group, verify the state, roll the Binder
+freeze back on failure and honour the cached_apps_freezer setting. v2 behaviour is kept.
+Pairs with the system/core libprocessgroup patch and the kernel Binder backport.
+
+Base: LineageOS lineage-19.1 3676eb651a39 (2026-11-18).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../android/server/am/CachedAppOptimizer.java | 203 +++++++++---------
+ ...m_android_server_am_CachedAppOptimizer.cpp |  76 ++++++-
+ 2 files changed, 174 insertions(+), 105 deletions(-)
+
+diff --git a/services/core/java/com/android/server/am/CachedAppOptimizer.java b/services/core/java/com/android/server/am/CachedAppOptimizer.java
+index 6bb5aa1..3a96b0b 100644
+--- a/services/core/java/com/android/server/am/CachedAppOptimizer.java
++++ b/services/core/java/com/android/server/am/CachedAppOptimizer.java
+@@ -35,6 +35,7 @@ import android.provider.DeviceConfig;
+ import android.provider.DeviceConfig.OnPropertiesChangedListener;
+ import android.provider.DeviceConfig.Properties;
+ import android.provider.Settings;
++import android.system.OsConstants;
+ import android.text.TextUtils;
+ import android.util.EventLog;
+ import android.util.Slog;
+@@ -45,7 +46,6 @@ import com.android.internal.os.ProcLocksReader;
+ import com.android.internal.util.FrameworkStatsLog;
+ import com.android.server.ServiceThread;
+ 
+-import java.io.FileReader;
+ import java.io.IOException;
+ import java.io.PrintWriter;
+ import java.util.ArrayList;
+@@ -279,7 +279,10 @@ public final class CachedAppOptimizer {
+             DEFAULT_COMPACT_THROTTLE_MAX_OOM_ADJ;
+     @GuardedBy("mPhenotypeFlagLock")
+     private volatile boolean mUseCompaction = DEFAULT_USE_COMPACTION;
+-    private volatile boolean mUseFreezer = false; // set to DEFAULT in init()
++    private static final int FREEZER_UNSUPPORTED = 0;
++    private static final int FREEZER_V1 = 1;
++    private int mFreezerBackend;
++    private volatile boolean mUseFreezer;
+     @GuardedBy("this")
+     private int mFreezerDisableCount = 1; // Freezer is initially disabled, until enabled
+     private final Random mRandom = new Random();
+@@ -574,7 +577,12 @@ public final class CachedAppOptimizer {
+             }
+         }
+ 
+-        // Override is applied immediately, restore is delayed
++        // Override is applied immediately, restore is delayed.
++        applyFreezerOverride(enable);
++        return true;
++    }
++
++    private void applyFreezerOverride(boolean enable) {
+         synchronized (mAm) {
+             synchronized (mProcLock) {
+                 mFreezerOverride = !enable;
+@@ -591,7 +599,7 @@ public final class CachedAppOptimizer {
+                         opt.setFreezerOverride(false);
+                     }
+ 
+-                    if (!enable && opt.isFrozen()) {
++                    if (!enable && (opt.isFrozen() || opt.isPendingFreeze())) {
+                         unfreezeAppLSP(process);
+ 
+                         // Set freezerOverride *after* calling unfreezeAppLSP (it resets the flag)
+@@ -600,8 +608,6 @@ public final class CachedAppOptimizer {
+                 });
+             }
+         }
+-
+-        return true;
+     }
+ 
+     /**
+@@ -615,8 +621,8 @@ public final class CachedAppOptimizer {
+      * @param freeze specifies whether to flush transactions and then freeze (true) or unfreeze
+      * binder for the specificed pid.
+      *
+-     * @throws RuntimeException in case a flush/freeze operation could not complete successfully.
+-     * @return 0 if success, or -EAGAIN indicating there's pending transaction.
++     * @throws RuntimeException if unfreezing failed.
++     * @return 0 on success or a negative errno on failure to freeze.
+      */
+     private static native int freezeBinder(int pid, boolean freeze);
+ 
+@@ -629,87 +635,72 @@ public final class CachedAppOptimizer {
+      */
+     private static native int getBinderFreezeInfo(int pid);
+ 
+-    /**
+-     * Returns the path to be checked to verify whether the freezer is supported by this system.
+-     * @return absolute path to the file
+-     */
+-    private static native String getFreezerCheckPath();
++    private static native int getFreezerBackend();
++    private static native int setLegacyProcessFrozen(int pid, int uid, boolean frozen);
+ 
+-    /**
+-     * Determines whether the freezer is supported by this system
+-     */
++    /** Determines whether both Binder and the cgroup freezer are supported. */
+     public static boolean isFreezerSupported() {
+-        boolean supported = false;
+-        FileReader fr = null;
+-
+-        try {
+-            fr = new FileReader(getFreezerCheckPath());
+-            char state = (char) fr.read();
+-
+-            if (state == '1' || state == '0') {
+-                supported = true;
+-            } else {
+-                Slog.e(TAG_AM, "unexpected value in cgroup.freeze");
+-            }
+-        } catch (java.io.FileNotFoundException e) {
+-            Slog.d(TAG_AM, "cgroup.freeze not present");
+-        } catch (Exception e) {
+-            Slog.d(TAG_AM, "unable to read cgroup.freeze: " + e.toString());
+-        }
+-
+-        if (fr != null) {
+-            try {
+-                fr.close();
+-            } catch (java.io.IOException e) {
+-                Slog.e(TAG_AM, "Exception closing freezer.killable: " + e.toString());
+-            }
+-        }
+-
+-        return supported;
++        return getFreezerBackend() != FREEZER_UNSUPPORTED;
+     }
+ 
+-    /**
+-     * Reads the flag value from DeviceConfig to determine whether app freezer
+-     * should be enabled, and starts the freeze/compaction thread if needed.
+-     */
+     @GuardedBy("mPhenotypeFlagLock")
+     private void updateUseFreezer() {
+         final String configOverride = Settings.Global.getString(mAm.mContext.getContentResolver(),
+                 Settings.Global.CACHED_APPS_FREEZER_ENABLED);
+ 
+-        if ("disabled".equals(configOverride)) {
+-            mUseFreezer = false;
+-        } else if ("enabled".equals(configOverride)
++        final boolean requested = !"disabled".equals(configOverride)
++                && ("enabled".equals(configOverride)
+                 || DeviceConfig.getBoolean(DeviceConfig.NAMESPACE_ACTIVITY_MANAGER_NATIVE_BOOT,
+-                    KEY_USE_FREEZER, DEFAULT_USE_FREEZER)) {
+-            mUseFreezer = isFreezerSupported();
++                    KEY_USE_FREEZER, DEFAULT_USE_FREEZER));
++        final int backend = requested ? getFreezerBackend() : FREEZER_UNSUPPORTED;
++        if (backend != FREEZER_UNSUPPORTED) {
+             updateFreezerDebounceTimeout();
+-        } else {
+-            mUseFreezer = false;
+         }
+ 
+-        final boolean useFreezer = mUseFreezer;
+-        // enableFreezer() would need the global ActivityManagerService lock, post it.
+-        mAm.mHandler.post(() -> {
+-            if (useFreezer) {
+-                Slog.d(TAG_AM, "Freezer enabled");
+-                enableFreezer(true);
++        // Enabling or disabling the freezer requires the ActivityManagerService lock.
++        mAm.mHandler.post(() -> applyFreezerConfig(backend));
++    }
+ 
+-                if (!mCachedAppOptimizerThread.isAlive()) {
+-                    mCachedAppOptimizerThread.start();
+-                }
++    private synchronized void applyFreezerConfig(int backend) {
++        final boolean enable = backend != FREEZER_UNSUPPORTED;
++        if (enable == mUseFreezer) {
++            return;
++        }
+ 
+-                if (mFreezeHandler == null) {
+-                    mFreezeHandler = new FreezeHandler();
+-                }
++        if (!enable) {
++            mUseFreezer = false;
++            applyFreezerOverride(false);
++            mFreezerDisableCount = 1;
++            Slog.d(TAG_AM, "Freezer disabled");
++            return;
++        }
+ 
+-                Process.setThreadGroupAndCpuset(mCachedAppOptimizerThread.getThreadId(),
+-                        Process.THREAD_GROUP_SYSTEM);
+-            } else {
+-                Slog.d(TAG_AM, "Freezer disabled");
+-                enableFreezer(false);
+-            }
+-        });
++        if (!mCachedAppOptimizerThread.isAlive()) {
++            mCachedAppOptimizerThread.start();
++        }
++        if (mFreezeHandler == null) {
++            mFreezeHandler = new FreezeHandler();
++        }
++        try {
++            Process.setThreadGroupAndCpuset(mCachedAppOptimizerThread.getThreadId(),
++                    Process.THREAD_GROUP_SYSTEM);
++        } catch (RuntimeException e) {
++            Slog.w(TAG_AM, "Unable to configure freezer thread", e);
++            return;
++        }
++
++        mFreezerBackend = backend;
++        mUseFreezer = true;
++        enableFreezer(true);
++        Slog.d(TAG_AM, "Freezer enabled (cgroup v" + backend + ")");
++    }
++
++    private int setAppFrozen(int pid, int uid, boolean frozen) {
++        if (mFreezerBackend == FREEZER_V1) {
++            return setLegacyProcessFrozen(pid, uid, frozen);
++        }
++        Process.setProcessFrozen(pid, uid, frozen);
++        return 0;
+     }
+ 
+     @GuardedBy("mPhenotypeFlagLock")
+@@ -993,13 +984,16 @@ public final class CachedAppOptimizer {
+         }
+ 
+         try {
+-            Process.setProcessFrozen(pid, app.uid, false);
++            if (setAppFrozen(pid, app.uid, false) != 0) {
++                app.killLocked("Unable to thaw freezer cgroup", ApplicationExitInfo.REASON_OTHER,
++                        true);
++                return;
++            }
+ 
+             opt.setFreezeUnfreezeTime(SystemClock.uptimeMillis());
+             opt.setFrozen(false);
+         } catch (Exception e) {
+-            Slog.e(TAG_AM, "Unable to unfreeze " + pid + " " + app.processName
+-                    + ". This might cause inconsistency or UI hangs.");
++            Slog.e(TAG_AM, "Unable to unfreeze " + pid + " " + app.processName, e);
+         }
+ 
+         if (!opt.isFrozen()) {
+@@ -1375,7 +1369,7 @@ public final class CachedAppOptimizer {
+ 
+             synchronized (mProcLock) {
+                 pid = proc.getPid();
+-                if (proc.mState.getCurAdj() < ProcessList.CACHED_APP_MIN_ADJ
++                if (!mUseFreezer || proc.mState.getCurAdj() < ProcessList.CACHED_APP_MIN_ADJ
+                         || opt.shouldNotFreeze()) {
+                     if (DEBUG_FREEZER) {
+                         Slog.d(TAG_AM, "Skipping freeze for process " + pid
+@@ -1403,33 +1397,50 @@ public final class CachedAppOptimizer {
+ 
+                 // Freeze binder interface before the process, to flush any
+                 // transactions that might be pending.
+-                try {
+-                    if (freezeBinder(pid, true) != 0) {
+-                        rescheduleFreeze(proc, "outstanding txns");
+-                        return;
+-                    }
+-                } catch (RuntimeException e) {
+-                    Slog.e(TAG_AM, "Unable to freeze binder for " + pid + " " + name);
+-                    mFreezeHandler.post(() -> {
+-                        synchronized (mAm) {
+-                            proc.killLocked("Unable to freeze binder interface",
+-                                    ApplicationExitInfo.REASON_OTHER,
+-                                    ApplicationExitInfo.SUBREASON_FREEZER_BINDER_IOCTL, true);
+-                        }
+-                    });
++                final int binderResult = freezeBinder(pid, true);
++                if (binderResult == -OsConstants.EAGAIN) {
++                    rescheduleFreeze(proc, "outstanding txns");
++                    return;
++                }
++                if (binderResult != 0) {
++                    Slog.w(TAG_AM, "Unable to freeze binder for " + pid + " " + name
++                            + ", errno=" + -binderResult);
++                    return;
+                 }
+ 
+                 long unfreezeTime = opt.getFreezeUnfreezeTime();
+ 
++                int result;
+                 try {
+-                    Process.setProcessFrozen(pid, proc.uid, true);
++                    result = setAppFrozen(pid, proc.uid, true);
++                } catch (RuntimeException e) {
++                    Slog.w(TAG_AM, "Unable to freeze " + pid + " " + name, e);
++                    result = -OsConstants.EIO;
++                }
+ 
+-                    opt.setFreezeUnfreezeTime(SystemClock.uptimeMillis());
+-                    opt.setFrozen(true);
+-                } catch (Exception e) {
+-                    Slog.w(TAG_AM, "Unable to freeze " + pid + " " + name);
++                if (result != 0) {
++                    try {
++                        freezeBinder(pid, false);
++                    } catch (RuntimeException e) {
++                        proc.killLocked("Unable to roll back binder freeze",
++                                ApplicationExitInfo.REASON_OTHER,
++                                ApplicationExitInfo.SUBREASON_FREEZER_BINDER_IOCTL, true);
++                        return;
++                    }
++                    if (result == -OsConstants.EBUSY) {
++                        proc.killLocked("Unable to roll back freezer request",
++                                ApplicationExitInfo.REASON_OTHER, true);
++                    } else if (result == -OsConstants.EAGAIN) {
++                        rescheduleFreeze(proc, "cgroup still freezing");
++                    } else {
++                        Slog.w(TAG_AM, "Unable to freeze " + pid + " " + name
++                                + ", errno=" + -result);
++                    }
++                    return;
+                 }
+ 
++                opt.setFreezeUnfreezeTime(SystemClock.uptimeMillis());
++                opt.setFrozen(true);
+                 unfrozenDuration = opt.getFreezeUnfreezeTime() - unfreezeTime;
+                 frozen = opt.isFrozen();
+             }
+diff --git a/services/core/jni/com_android_server_am_CachedAppOptimizer.cpp b/services/core/jni/com_android_server_am_CachedAppOptimizer.cpp
+index 94bc22a..08a65c4 100644
+--- a/services/core/jni/com_android_server_am_CachedAppOptimizer.cpp
++++ b/services/core/jni/com_android_server_am_CachedAppOptimizer.cpp
+@@ -20,11 +20,13 @@
+ #include <android-base/file.h>
+ #include <android-base/logging.h>
+ #include <android-base/stringprintf.h>
++#include <android-base/strings.h>
+ #include <android-base/unique_fd.h>
+ #include <android_runtime/AndroidRuntime.h>
+ #include <binder/IPCThreadState.h>
+ #include <cutils/compiler.h>
+ #include <dirent.h>
++#include <fcntl.h>
+ #include <jni.h>
+ #include <linux/errno.h>
+ #include <log/log.h>
+@@ -41,6 +43,8 @@
+ #include <unistd.h>
+ 
+ #include <algorithm>
++#include <chrono>
++#include <string_view>
+ 
+ using android::base::StringPrintf;
+ using android::base::WriteStringToFile;
+@@ -257,7 +261,7 @@ static jint com_android_server_am_CachedAppOptimizer_freezeBinder(
+         JNIEnv *env, jobject clazz, jint pid, jboolean freeze) {
+ 
+     jint retVal = IPCThreadState::freeze(pid, freeze, 100 /* timeout [ms] */);
+-    if (retVal != 0 && retVal != -EAGAIN) {
++    if (!freeze && retVal != 0) {
+         jniThrowException(env, "java/lang/RuntimeException", "Unable to freeze/unfreeze binder");
+     }
+ 
+@@ -271,7 +275,8 @@ static jint com_android_server_am_CachedAppOptimizer_getBinderFreezeInfo(JNIEnv
+     int error = IPCThreadState::getProcessFreezeInfo(pid, &syncReceived, &asyncReceived);
+ 
+     if (error < 0) {
+-        jniThrowException(env, "java/lang/RuntimeException", strerror(error));
++        jniThrowException(env, "java/lang/RuntimeException", strerror(-error));
++        return 0;
+     }
+ 
+     jint retVal = 0;
+@@ -286,15 +291,66 @@ static jint com_android_server_am_CachedAppOptimizer_getBinderFreezeInfo(JNIEnv
+     return retVal;
+ }
+ 
+-static jstring com_android_server_am_CachedAppOptimizer_getFreezerCheckPath(JNIEnv* env,
+-                                                                            jobject clazz) {
++static jint com_android_server_am_CachedAppOptimizer_getFreezerBackend(JNIEnv*, jobject) {
+     std::string path;
++    std::string state;
++    int backend = 0;
++
++    if (getAttributePathForTask("FreezerStateV1", getpid(), nullptr) &&
++        CgroupGetControllerPath("freezer", &path) &&
++        base::ReadFileToString(path + "/freezer.killable", &state) && base::Trim(state) == "1") {
++        backend = 1;
++    } else if (getAttributePathForTask("FreezerState", getpid(), &path) &&
++               base::ReadFileToString(path, &state) &&
++               (base::Trim(state) == "0" || base::Trim(state) == "1")) {
++        backend = 2;
++    }
++
++    // system_server is never itself frozen by CachedAppOptimizer.
++    return backend != 0 && IPCThreadState::freeze(getpid(), false, 0) == 0 ? backend : 0;
++}
+ 
+-    if (!getAttributePathForTask("FreezerState", getpid(), &path)) {
+-        path = "";
++static bool writeFreezerState(int fd, bool freeze) {
++    const std::string_view state = freeze ? "FROZEN" : "THAWED";
++    return lseek(fd, 0, SEEK_SET) == 0 &&
++            TEMP_FAILURE_RETRY(write(fd, state.data(), state.size())) ==
++                    static_cast<ssize_t>(state.size());
++}
++
++static jint com_android_server_am_CachedAppOptimizer_setLegacyProcessFrozen(
++        JNIEnv*, jobject, jint pid, jint uid, jboolean freeze) {
++    std::string root;
++    std::string path;
++    if (pid <= 0 || uid < 0 || !CgroupGetControllerPath("freezer", &root) ||
++        !getAttributePathForTask("FreezerStateV1", pid, &path) ||
++        path != StringPrintf("%s/uid_%d/pid_%d/freezer.state", root.c_str(), uid, pid)) {
++        return -EINVAL;
+     }
+ 
+-    return env->NewStringUTF(path.c_str());
++    unique_fd fd(TEMP_FAILURE_RETRY(open(path.c_str(), O_RDWR | O_CLOEXEC | O_NOFOLLOW)));
++    if (fd < 0 || !writeFreezerState(fd, freeze)) {
++        return -EIO;
++    }
++    if (!freeze) {
++        return 0;
++    }
++
++    // A v1 write requests freezing. Verify that the group actually reaches FROZEN.
++    using namespace std::chrono_literals;
++    const auto deadline = std::chrono::steady_clock::now() + 50ms;
++    do {
++        char state[16];
++        if (lseek(fd, 0, SEEK_SET) != 0) break;
++        const ssize_t size = TEMP_FAILURE_RETRY(read(fd, state, sizeof(state)));
++        if (size < 0) break;
++        if (std::string_view(state, size) == "FROZEN\n") {
++            return 0;
++        }
++        usleep(2000);
++    } while (std::chrono::steady_clock::now() < deadline);
++
++    // Distinguish an ordinary failure from a freeze request that could not be undone.
++    return writeFreezerState(fd, false) ? -EAGAIN : -EBUSY;
+ }
+ 
+ static const JNINativeMethod sMethods[] = {
+@@ -306,8 +362,10 @@ static const JNINativeMethod sMethods[] = {
+         {"freezeBinder", "(IZ)I", (void*)com_android_server_am_CachedAppOptimizer_freezeBinder},
+         {"getBinderFreezeInfo", "(I)I",
+          (void*)com_android_server_am_CachedAppOptimizer_getBinderFreezeInfo},
+-        {"getFreezerCheckPath", "()Ljava/lang/String;",
+-         (void*)com_android_server_am_CachedAppOptimizer_getFreezerCheckPath}};
++        {"getFreezerBackend", "()I",
++         (void*)com_android_server_am_CachedAppOptimizer_getFreezerBackend},
++        {"setLegacyProcessFrozen", "(IIZ)I",
++         (void*)com_android_server_am_CachedAppOptimizer_setLegacyProcessFrozen}};
+ 
+ int register_android_server_am_CachedAppOptimizer(JNIEnv* env)
+ {

@@ -1,0 +1,62 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: KrzysMak1 <181881039+KrzysMak1@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 21:42:34 +0100
+Subject: [PATCH] audio: check the HIDL transport of optional services before
+ opening them
+
+The audio HAL service registers optional factories (e.g. SoundTrigger). When the vendor
+manifest does not declare one, do not open its implementation: opening and closing it
+tore down the calibration (ACDB) state shared with the primary audio HAL on this device.
+
+Base: LineageOS lineage-19.1 136a86ded473 (2026-11-15).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../all-versions/default/service/service.cpp  | 19 +++++++++++++++++--
+ 1 file changed, 17 insertions(+), 2 deletions(-)
+
+diff --git a/audio/common/all-versions/default/service/service.cpp b/audio/common/all-versions/default/service/service.cpp
+index bbc14ad..2929ef2 100644
+--- a/audio/common/all-versions/default/service/service.cpp
++++ b/audio/common/all-versions/default/service/service.cpp
+@@ -23,6 +23,8 @@
+ #include <cutils/properties.h>
+ #include <hidl/HidlTransportSupport.h>
+ #include <hidl/LegacySupport.h>
++#include <hidl/ServiceManagement.h>
++#include <android/hidl/manager/1.0/IServiceManager.h>
+ #include <hwbinder/ProcessState.h>
+ 
+ using namespace android::hardware;
+@@ -35,8 +37,21 @@ using InterfacesList = std::vector<std::string>;
+  *  If all fail, return false.
+  */
+ template <class Iter>
+-static bool registerPassthroughServiceImplementations(Iter first, Iter last) {
++static bool registerPassthroughServiceImplementations(Iter first, Iter last,
++                                                      bool declaredOnly = false) {
+     for (; first != last; ++first) {
++        if (declaredOnly) {
++            // Query the manifest before dlopen: an undeclared legacy optional
++            // HAL can initialize/deinitialize shared calibration even though
++            // registration will fail. In particular, SoundTrigger must not
++            // tear down the primary audio HAL's active calibration owner.
++            using Transport = android::hidl::manager::V1_0::IServiceManager::Transport;
++            auto manager = defaultServiceManager();
++            if (!manager) continue;
++            auto transport = manager->getTransport(*first, "default");
++            if (!transport.isOk() || static_cast<Transport>(transport) == Transport::EMPTY)
++                continue;
++        }
+         if (registerPassthroughServiceImplementation(*first) == OK) {
+             return true;
+         }
+@@ -108,7 +123,7 @@ int main(int /* argc */, char* /* argv */ []) {
+     for (const auto& listIter : optionalInterfaces) {
+         auto iter = listIter.begin();
+         const std::string& interfaceFamilyName = *iter++;
+-        ALOGW_IF(!registerPassthroughServiceImplementations(iter, listIter.end()),
++        ALOGW_IF(!registerPassthroughServiceImplementations(iter, listIter.end(), true),
+                  "Could not register %s", interfaceFamilyName.c_str());
+     }
+ 

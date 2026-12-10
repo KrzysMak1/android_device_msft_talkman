@@ -59,9 +59,20 @@ the original source and checked by SHA-256.
 | **microG** (GmsCore, FakeStore) | https://github.com/microg/GmsCore | `microg/` installs the unmodified official release `v0.3.18.252432` (GmsCore downloaded by `microg/fetch-microg.sh`, SHA-256 checked) | Apache-2.0 |
 | WPinternals | https://github.com/ReneLergner/WPinternals | Named in `docs/EXTRACT.md` as a way to read the phone; not included | MIT |
 | libqmi / ModemManager | https://github.com/linux-mobile-broadband/libqmi | Referenced as protocol knowledge for the QMI work | LGPL-2.1 |
-| Widevine | Google | The Oreo Widevine plugin from the Nexus 5X image is patched at the user's side by `drm/patch_widevine.py` | Google proprietary |
+| Widevine | Google | The Oreo Widevine plugin from the Nexus 5X image is patched at the user's side by `extract-all.sh` (`widevine-patched` group, same recipe as `drm/patch_widevine.py`) | Google proprietary |
 
-## 5. People
+## 5. Patches to AOSP / LineageOS projects (`patches/`)
+
+| Source | What was used | Licence |
+|---|---|---|
+| AOSP and LineageOS (`lineage-19.1`) | Base code of every patched project (`frameworks/base`, `frameworks/av`, `system/netd`, `system/bpf`, `system/core`, `bionic`, `build/make`, `packages/apps/Settings`, `packages/modules/adb`, `lineage-sdk`, `vendor/lineage`, `hardware/interfaces`, `hardware/qcom/*`); the patches are our changes on top | Apache-2.0 / per project |
+| AOSP / LineageOS 18.1 (Android 11) | `api1/CameraClient`, `device1/CameraHardwareInterface` (native camera HAL1 client) and the adbd blocking FunctionFS transport, ported to 12L; netd iptables / xt_qtaguid design (Android 11) | Apache-2.0 |
+| **Oichkatzelesfrettschen**, `android_system_netd` PR 3 (tuna no-eBPF port) | Cross-check of which BPF paths a no-eBPF netd has to skip | Apache-2.0 (netd) |
+| Linux 5.15, `drivers/android/binder.c` and UAPI | ABI and semantics of `BINDER_FREEZE` / `BINDER_GET_FROZEN_INFO` used by the app freezer | GPL-2.0 |
+| CAF / Qualcomm Innovation Center | `hardware/qcom/{audio,bt,display,gps,media}` msm8994 HAL code that the patches build on | BSD-3-Clause / Apache-2.0 |
+| Microsoft / Nokia (Windows 10 Mobile "Color profile" app and display driver) | Behaviour and some panel constants re-implemented in `LumiaColorProfileController`; the four preview pictures are read from the user's own phone, not shipped | Microsoft proprietary |
+
+## 6. People
 
 * The maintainers of this repository, who did the 19.1 port, camera work, telephony, power and audio changes,
   with the help of AI assistants (Claude, Codex, Grok) used for code, review and documentation.

@@ -1,0 +1,39 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: KrzysMak1 <181881039+KrzysMak1@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 21:42:34 +0100
+Subject: [PATCH] MmTelFeatureConnection: reset cached interface state in a
+ finally block
+
+Discard the cached Ecbm/MultiEndpoint binder state even if a vendor binder died during
+cleanup (the vendor IMS stack here is the Oreo one, run through a compat bridge).
+
+Base: LineageOS lineage-19.1 af94eeb0a2e2 (2021-11-25).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/java/com/android/ims/MmTelFeatureConnection.java | 6 ++++--
+ 1 file changed, 4 insertions(+), 2 deletions(-)
+
+diff --git a/src/java/com/android/ims/MmTelFeatureConnection.java b/src/java/com/android/ims/MmTelFeatureConnection.java
+index 7201313..a175f84 100644
+--- a/src/java/com/android/ims/MmTelFeatureConnection.java
++++ b/src/java/com/android/ims/MmTelFeatureConnection.java
+@@ -319,14 +319,16 @@ public class MmTelFeatureConnection extends FeatureConnection {
+                 }
+                 if (mEcbm.getState() == BinderAccessState.STATE_AVAILABLE) {
+                     mEcbm.getInterface().setEcbmStateListener(null);
+-                    mEcbm = new BinderAccessState<>(BinderAccessState.STATE_NOT_SET);
+                 }
+                 if (mMultiEndpoint.getState() == BinderAccessState.STATE_AVAILABLE) {
+                     mMultiEndpoint.getInterface().setExternalCallStateListener(null);
+-                    mMultiEndpoint = new BinderAccessState<>(BinderAccessState.STATE_NOT_SET);
+                 }
+             } catch (RemoteException e) {
+                 Log.w(TAG + " [" + mSlotId + "]", "closeConnection: couldn't remove listeners!");
++            } finally {
++                // Discard cached interface states even if a vendor binder died during cleanup.
++                mEcbm = new BinderAccessState<>(BinderAccessState.STATE_NOT_SET);
++                mMultiEndpoint = new BinderAccessState<>(BinderAccessState.STATE_NOT_SET);
+             }
+         }
+     }

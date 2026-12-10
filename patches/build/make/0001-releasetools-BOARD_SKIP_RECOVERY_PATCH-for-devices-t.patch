@@ -1,0 +1,62 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: KrzysMak1 <181881039+KrzysMak1@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 21:42:34 +0100
+Subject: [PATCH] releasetools: BOARD_SKIP_RECOVERY_PATCH for devices that keep
+ their own recovery
+
+With BOARD_SKIP_RECOVERY_PATCH=true the vendor image does not get etc/recovery.img and
+bin/install-recovery.sh, and the non-A/B full OTA no longer asserts that a recovery patch
+exists. The Lumia 950 keeps TWRP in /recovery.
+
+Base: LineageOS lineage-19.1 ec4184bcd771 (2025-03-06).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ core/Makefile                    | 7 +++++++
+ tools/releasetools/non_ab_ota.py | 4 +++-
+ 2 files changed, 10 insertions(+), 1 deletion(-)
+
+diff --git a/core/Makefile b/core/Makefile
+index fc4cbd3..d021756 100644
+--- a/core/Makefile
++++ b/core/Makefile
+@@ -4570,6 +4570,9 @@ endif
+ ifeq ($(BOARD_USES_FULL_RECOVERY_IMAGE),true)
+ 	$(hide) echo "full_recovery_image=true" >> $@
+ endif
++ifeq ($(BOARD_SKIP_RECOVERY_PATCH),true)
++	$(hide) echo "skip_recovery_patch=true" >> $@
++endif
+ ifdef BUILDING_VENDOR_IMAGE
+ 	$(hide) echo "board_builds_vendorimage=true" >> $@
+ endif
+@@ -5224,10 +5227,14 @@ ifneq ($(PRODUCT_ODM_DLKM_BASE_FS_PATH),)
+ endif
+ ifeq ($(TARGET_OTA_ALLOW_NON_AB),true)
+ ifneq ($(INSTALLED_RECOVERYIMAGE_TARGET),)
++# BOARD_SKIP_RECOVERY_PATCH: the device keeps its own recovery (e.g. TWRP); do not put
++# etc/recovery.img + bin/install-recovery.sh into the vendor image.
++ifneq ($(BOARD_SKIP_RECOVERY_PATCH),true)
+ 	$(hide) PATH=$(INTERNAL_USERIMAGES_BINARY_PATHS):$$PATH MKBOOTIMG=$(MKBOOTIMG) \
+ 	    $(MAKE_RECOVERY_PATCH) $(zip_root) $(zip_root)
+ endif
+ endif
++endif
+ ifeq ($(AB_OTA_UPDATER),true)
+ 	@# When using the A/B updater, include the updater config files in the zip.
+ 	$(hide) cp $(TOPDIR)system/update_engine/update_engine.conf $(zip_root)/META/update_engine_config.txt
+diff --git a/tools/releasetools/non_ab_ota.py b/tools/releasetools/non_ab_ota.py
+index 8134e24..b517677 100644
+--- a/tools/releasetools/non_ab_ota.py
++++ b/tools/releasetools/non_ab_ota.py
+@@ -156,7 +156,9 @@ def WriteFullOTAPackage(input_zip, output_file):
+       metadata=metadata,
+       info_dict=OPTIONS.info_dict)
+ 
+-  assert HasRecoveryPatch(input_zip, info_dict=OPTIONS.info_dict)
++  # BOARD_SKIP_RECOVERY_PATCH devices keep their own recovery and carry no patch.
++  if OPTIONS.info_dict.get("skip_recovery_patch") != "true":
++    assert HasRecoveryPatch(input_zip, info_dict=OPTIONS.info_dict)
+ 
+   # Assertions (e.g. downgrade check, device properties check).
+   #ts = target_info.GetBuildProp("ro.build.date.utc")

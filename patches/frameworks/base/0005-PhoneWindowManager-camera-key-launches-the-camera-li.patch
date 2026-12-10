@@ -1,0 +1,142 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: KrzysMak1 <181881039+KrzysMak1@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 21:42:34 +0100
+Subject: [PATCH 5/6] PhoneWindowManager: camera key launches the camera like
+ Windows
+
+Press with the phone unlocked starts the camera at once; holding the key for 1 s starts it
+from the lock screen or with the screen off (wakes the device, secure intent when locked).
+The camera app in the foreground gets the key itself, and the key-up after a launch is
+swallowed. Controlled by the LineageSettings CAMERA_LAUNCH setting (see lineage-sdk).
+
+Base: LineageOS lineage-19.1 3676eb651a39 (2026-11-18).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../server/policy/PhoneWindowManager.java     | 76 ++++++++++++++++++-
+ 1 file changed, 73 insertions(+), 3 deletions(-)
+
+diff --git a/services/core/java/com/android/server/policy/PhoneWindowManager.java b/services/core/java/com/android/server/policy/PhoneWindowManager.java
+index 2d63fae..68efab3 100644
+--- a/services/core/java/com/android/server/policy/PhoneWindowManager.java
++++ b/services/core/java/com/android/server/policy/PhoneWindowManager.java
+@@ -541,6 +541,10 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+     boolean mFocusReleasedGoToSleep;
+     boolean mIsFocusPressed;
+     boolean mIsLongPress;
++    // talkman (Windows Lumia camera key, User Guide p.80): the camera was started by this press
++    boolean mCameraLaunchedDuringPress;
++    // locked or screen off: "press and hold the camera key for a couple of seconds"
++    private static final int TALKMAN_CAMERA_LOCKED_HOLD_MS = 1000;
+ 
+     // During wakeup by volume keys, we still need to capture subsequent events
+     // until the key is released. This is required since the beep sound is produced
+@@ -779,6 +783,11 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+                 case MSG_CAMERA_LONG_PRESS:
+                     KeyEvent event = (KeyEvent) msg.obj;
+                     mIsLongPress = true;
++                    // Windows Lumia: holding the camera key starts the camera while it is held,
++                    // not on release
++                    if (mCameraLaunch && !mCameraLaunchedDuringPress) {
++                        mCameraLaunchedDuringPress = launchCameraFromKey("android.policy:CAMERA_KEY_HOLD");
++                    }
+                     break;
+             }
+         }
+@@ -1660,6 +1669,45 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+         }
+     }
+ 
++    private boolean isAlreadyRunning(Intent intent) {
++        if (!isScreenOn()) {
++            return false;
++        }
++
++        final ResolveInfo info = mPackageManager.resolveActivityAsUser(intent,
++                PackageManager.MATCH_DEFAULT_ONLY, mCurrentUserId);
++        if (info == null || info.activityInfo == null || info.activityInfo.packageName == null) {
++            return false;
++        }
++
++        try {
++            final ActivityTaskManager.RootTaskInfo focusedTask =
++                    ActivityTaskManager.getService().getFocusedRootTaskInfo();
++            return focusedTask != null && focusedTask.topActivity != null
++                    && info.activityInfo.packageName.equals(focusedTask.topActivity.getPackageName());
++        } catch (RemoteException e) {
++            return false;
++        }
++    }
++
++    /** Starts the still camera (secure variant over the keyguard) and wakes the screen. */
++    private boolean launchCameraFromKey(String reason) {
++        final boolean interactive = isScreenOn();
++        final boolean keyguardActive = mKeyguardDelegate != null &&
++                (interactive ? isKeyguardShowingAndNotOccluded() : mKeyguardDelegate.isShowing());
++        final Intent intent = new Intent(keyguardActive ?
++                MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA_SECURE :
++                MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA);
++        if (isAlreadyRunning(intent)) {
++            return false;
++        }
++        Slog.i(TAG, "talkman camera key: " + reason + " keyguard=" + keyguardActive + " interactive=" + interactive);
++        wakeUp(SystemClock.uptimeMillis(), mAllowTheaterModeWakeFromKey,
++                PowerManager.WAKE_REASON_CAMERA_LAUNCH, reason);
++        startActivityAsUser(intent, UserHandle.CURRENT_OR_SELF);
++        return true;
++    }
++
+     private void launchCameraAction() {
+         sendCloseSystemWindows();
+         Intent intent = new Intent(lineageos.content.Intent.ACTION_SCREEN_CAMERA_GESTURE);
+@@ -4243,16 +4291,36 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+                 }
+                 if (down) {
+                     mIsLongPress = false;
++                    if (event.getRepeatCount() == 0) {
++                        mCameraLaunchedDuringPress = false;
++                    }
++                    // Windows Lumia: with the phone unlocked, pressing the camera key switches
++                    // the camera on (the key goes to the camera app when it is already in front)
++                    if (mCameraLaunch && interactive && !keyguardActive && event.getRepeatCount() == 0
++                            && !isAlreadyRunning(new Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA))) {
++                        mCameraLaunchedDuringPress = launchCameraFromKey("android.policy:CAMERA_KEY");
++                        if (mCameraLaunchedDuringPress) {
++                            result &= ~ACTION_PASS_TO_USER;
++                            break;
++                        }
++                    }
+ 
+                     KeyEvent newEvent = new KeyEvent(event.getDownTime(), event.getEventTime(),
+                             event.getAction(), keyCode, 0);
+                     Message msg = mHandler.obtainMessage(MSG_CAMERA_LONG_PRESS, newEvent);
+                     msg.setAsynchronous(true);
+-                    mHandler.sendMessageDelayed(msg, ViewConfiguration.getLongPressTimeout());
++                    mHandler.sendMessageDelayed(msg, interactive && !keyguardActive ?
++                            ViewConfiguration.getLongPressTimeout() : TALKMAN_CAMERA_LOCKED_HOLD_MS);
+                     // Consume key down events of all presses.
+                     break;
+                 } else {
+                     mHandler.removeMessages(MSG_CAMERA_LONG_PRESS);
++                    if (mCameraLaunchedDuringPress) {
++                        // started while the key was held: the release belongs to that launch
++                        mCameraLaunchedDuringPress = false;
++                        result &= ~ACTION_PASS_TO_USER;
++                        break;
++                    }
+                     // Consume key up events of long presses only.
+                     if (mIsLongPress && mCameraLaunch) {
+                         Intent intent;
+@@ -4261,8 +4329,10 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+                         } else {
+                             intent = new Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA);
+                         }
+-                        isWakeKey = true;
+-                        startActivityAsUser(intent, UserHandle.CURRENT_OR_SELF);
++                        if (!isAlreadyRunning(intent)) {
++                            isWakeKey = true;
++                            startActivityAsUser(intent, UserHandle.CURRENT_OR_SELF);
++                        }
+                     }
+                 }
+                 break;

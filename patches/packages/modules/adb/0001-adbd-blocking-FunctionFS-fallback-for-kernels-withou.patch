@@ -1,0 +1,172 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: KrzysMak1 <181881039+KrzysMak1@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 21:42:34 +0100
+Subject: [PATCH] adbd: blocking FunctionFS fallback for kernels without AIO
+
+FunctionFS on kernel 3.10 has no AIO, so UsbFfsConnection (io_submit) aborts and USB
+re-enumerates forever. Android 11 adbd fell back to blocking read()/write() when
+ro.adb.nonblocking_ffs=0; this restores that path on top of the Android 12 transport API.
+
+Base: LineageOS lineage-19.1 f52ead010a1a (2026-09-19).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ daemon/usb.cpp | 139 ++++++++++++++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 138 insertions(+), 1 deletion(-)
+
+diff --git a/daemon/usb.cpp b/daemon/usb.cpp
+index 4366ea9..cc49502 100644
+--- a/daemon/usb.cpp
++++ b/daemon/usb.cpp
+@@ -32,6 +32,7 @@
+ 
+ #include <algorithm>
+ #include <array>
++#include <atomic>
+ #include <future>
+ #include <memory>
+ #include <mutex>
+@@ -767,6 +768,142 @@ static void usb_ffs_open_thread() {
+     }
+ }
+ 
++// Talkman (Lumia 950, kernel 3.10): FunctionFS there has no AIO, which UsbFfsConnection needs
++// (io_submit on the endpoints fails, adbd aborts and USB re-enumerates forever). Android 11 adbd
++// fell back to blocking read()/write() when ro.adb.nonblocking_ffs=0 (daemon/usb_legacy.cpp);
++// this restores that path on top of the Android 12 transport API.
++static constexpr size_t kLegacyFfsBulkSize = 16384;
++
++struct LegacyFfsConnection : public BlockingConnection {
++    LegacyFfsConnection(unique_fd control, unique_fd bulk_out, unique_fd bulk_in,
++                        std::promise<void> destruction_notifier)
++        : control_(std::move(control)),
++          bulk_out_(std::move(bulk_out)),
++          bulk_in_(std::move(bulk_in)),
++          destruction_notifier_(std::move(destruction_notifier)) {
++        LOG(INFO) << "legacy (blocking) FunctionFS connection constructed";
++    }
++
++    ~LegacyFfsConnection() override {
++        LOG(INFO) << "legacy FunctionFS connection destroyed";
++        destruction_notifier_.set_value();
++    }
++
++    bool Read(apacket* packet) override {
++        if (!ReadFully(&packet->msg, sizeof(amessage))) return false;
++        if (packet->msg.data_length > MAX_PAYLOAD) {
++            LOG(ERROR) << "legacy ffs: payload too large: " << packet->msg.data_length;
++            return false;
++        }
++        packet->payload.resize(packet->msg.data_length);
++        if (packet->msg.data_length > 0 &&
++            !ReadFully(&packet->payload[0], packet->payload.size())) {
++            return false;
++        }
++        return true;
++    }
++
++    bool Write(apacket* packet) override {
++        if (!WriteFully(&packet->msg, sizeof(amessage))) return false;
++        if (packet->msg.data_length > 0 &&
++            !WriteFully(&packet->payload[0], packet->msg.data_length)) {
++            return false;
++        }
++        return true;
++    }
++
++    bool DoTlsHandshake(RSA*, std::string*) override { return false; }
++
++    // Same as the Android 11 kick: point the bulk fds at /dev/null so blocked and later
++    // reads/writes fail and both transport threads finish.
++    void Close() override {
++        std::call_once(kicked_, [this]() {
++            closed_ = true;
++            unique_fd dummy(adb_open("/dev/null", O_RDWR | O_CLOEXEC));
++            if (dummy.get() >= 0) {
++                TEMP_FAILURE_RETRY(dup2(dummy.get(), bulk_out_.get()));
++                TEMP_FAILURE_RETRY(dup2(dummy.get(), bulk_in_.get()));
++            }
++        });
++    }
++
++    void Reset() override { Close(); }
++
++  private:
++    bool ReadFully(void* data, size_t len) {
++        char* buf = static_cast<char*>(data);
++        while (len > 0) {
++            ssize_t n = TEMP_FAILURE_RETRY(
++                    adb_read(bulk_out_.get(), buf, std::min(len, kLegacyFfsBulkSize)));
++            if (n == 0 && !closed_) {
++                // Zero-length packet: the host ends a transfer whose size is a multiple of
++                // the USB packet size with one. Android 11 legacy adbd skipped it too.
++                continue;
++            }
++            if (n <= 0 || closed_) {
++                PLOG(INFO) << "legacy ffs: read ended (" << n << ")";
++                return false;
++            }
++            buf += n;
++            len -= n;
++        }
++        return true;
++    }
++
++    bool WriteFully(const void* data, size_t len) {
++        const char* buf = static_cast<const char*>(data);
++        while (len > 0) {
++            ssize_t n = TEMP_FAILURE_RETRY(
++                    adb_write(bulk_in_.get(), buf, std::min(len, kLegacyFfsBulkSize)));
++            if (n <= 0 || closed_) {
++                PLOG(INFO) << "legacy ffs: write ended (" << n << ")";
++                return false;
++            }
++            buf += n;
++            len -= n;
++        }
++        return true;
++    }
++
++    unique_fd control_;
++    unique_fd bulk_out_;
++    unique_fd bulk_in_;
++    std::promise<void> destruction_notifier_;
++    std::once_flag kicked_;
++    std::atomic<bool> closed_ = false;
++};
++
++static void usb_legacy_ffs_open_thread() {
++    adb_thread_setname("usb legacy ffs");
++    while (true) {
++        unique_fd control;
++        unique_fd bulk_out;
++        unique_fd bulk_in;
++        if (!open_functionfs(&control, &bulk_out, &bulk_in)) {
++            std::this_thread::sleep_for(1s);
++            continue;
++        }
++        atransport* transport = new atransport();
++        transport->serial = "UsbFfs";
++        std::promise<void> destruction_notifier;
++        std::future<void> future = destruction_notifier.get_future();
++        transport->SetConnection(std::make_unique<BlockingConnectionAdapter>(
++                std::make_unique<LegacyFfsConnection>(std::move(control), std::move(bulk_out),
++                                                      std::move(bulk_in),
++                                                      std::move(destruction_notifier))));
++        register_transport(transport);
++        future.wait();
++    }
++}
++
+ void usb_init() {
+-    std::thread(usb_ffs_open_thread).detach();
++    bool use_nonblocking = android::base::GetBoolProperty(
++            "persist.adb.nonblocking_ffs",
++            android::base::GetBoolProperty("ro.adb.nonblocking_ffs", true));
++    if (use_nonblocking) {
++        std::thread(usb_ffs_open_thread).detach();
++    } else {
++        LOG(INFO) << "using legacy (blocking) FunctionFS";
++        std::thread(usb_legacy_ffs_open_thread).detach();
++    }
+ }

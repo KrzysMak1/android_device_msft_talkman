@@ -1,0 +1,1120 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: KrzysMak1 <181881039+KrzysMak1@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 21:42:34 +0100
+Subject: [PATCH] netd: iptables/xt_qtaguid path when the kernel has no eBPF
+
+On ENOSYS from bpf(2) (see system/bpf) netd skips BPF maps, cgroup programs and clsact/TC
+filters and uses the Android 11 xt_qtaguid + iptables owner-match design: per-UID counting
+chains with bw_penalty_box/bw_happy_box, Doze/standby/powersave/restricted firewall chains,
+userspace clatd, UID-range rules through FRA_UID_START/END, a per-app firewall
+(fw_restricted) and a per-UID VPN ingress filter (fw_vpn_ingress). Tests updated.
+Approach cross-checked with the tuna port in Oichkatzelesfrettschen/android_system_netd PR #3.
+
+Base: LineageOS lineage-19.1 bb0df47d330b (2023-12-09).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ server/BandwidthController.cpp    |  41 +++++-
+ server/ClatdController.cpp        |   8 ++
+ server/Controllers.cpp            |  12 +-
+ server/FirewallController.cpp     | 206 +++++++++++++++++++++++++-----
+ server/FirewallController.h       |  34 ++++-
+ server/FirewallControllerTest.cpp | 206 ++++++++++++++++--------------
+ server/NetdNativeService.cpp      |  14 ++
+ server/NetworkController.cpp      |  16 ++-
+ server/RouteController.cpp        |  20 ++-
+ server/TrafficController.cpp      |  37 ++++++
+ 10 files changed, 443 insertions(+), 151 deletions(-)
+
+diff --git a/server/BandwidthController.cpp b/server/BandwidthController.cpp
+index 1b46234..18aa972 100644
+--- a/server/BandwidthController.cpp
++++ b/server/BandwidthController.cpp
+@@ -28,6 +28,7 @@
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
++#include <algorithm>
+ #include <string>
+ #include <vector>
+ 
+@@ -50,6 +51,7 @@
+ #include <log/log.h>
+ 
+ #include <netdutils/Syscalls.h>
++#include <netdutils/UidConstants.h>
+ #include "BandwidthController.h"
+ #include "Controllers.h"
+ #include "FirewallController.h" /* For makeCriticalCommands */
+@@ -206,7 +208,7 @@ static const uint32_t uidBillingMask = Fwmark::getUidBillingMask();
+  * See go/ipsec-data-accounting for more information.
+  */
+ 
+-std::vector<std::string> getBasicAccountingCommands() {
++std::vector<std::string> getBasicAccountingCommands(bool useBpf) {
+     // clang-format off
+     std::vector<std::string> ipt_basic_accounting_commands = {
+             "*filter",
+@@ -216,14 +218,23 @@ std::vector<std::string> getBasicAccountingCommands() {
+             "-A bw_INPUT -p esp -j RETURN",
+             StringPrintf("-A bw_INPUT -m mark --mark 0x%x/0x%x -j RETURN", uidBillingMask,
+                          uidBillingMask),
++            // talkman no-eBPF: Restore the 18.1 qtaguid accounting hooks and skip
++            // outgoing IPsec/CLAT packets already accounted on the original interface.
++            useBpf ? "" : "-A bw_INPUT -m owner --socket-exists",
+             StringPrintf("-A bw_INPUT -j MARK --or-mark 0x%x", uidBillingMask),
+             "-A bw_OUTPUT -j bw_global_alert",
++            useBpf ? "" : "-A bw_OUTPUT -o " IPSEC_IFACE_PREFIX "+ -j RETURN",
++            useBpf ? "" : "-A bw_OUTPUT -m policy --pol ipsec --dir out -j RETURN",
++            useBpf ? "" : "-A bw_OUTPUT -m owner --uid-owner clat -j RETURN",
++            useBpf ? "" : "-A bw_OUTPUT -m owner --socket-exists",
+             "-A bw_costly_shared -j bw_penalty_box",
+-            ("-I bw_penalty_box -m bpf --object-pinned " XT_BPF_DENYLIST_PROG_PATH " -j REJECT"),
++            useBpf ? BPF_PENALTY_BOX_MATCH_DENYLIST_COMMAND : "",
+             "-A bw_penalty_box -j bw_happy_box",
+             "-A bw_happy_box -j bw_data_saver",
+             "-A bw_data_saver -j RETURN",
+-            ("-I bw_happy_box -m bpf --object-pinned " XT_BPF_ALLOWLIST_PROG_PATH " -j RETURN"),
++            useBpf ? "-I bw_happy_box -m bpf --object-pinned " XT_BPF_ALLOWLIST_PROG_PATH " -j RETURN"
++                   : StringPrintf("-I bw_happy_box -m owner --uid-owner 0-%d -j RETURN",
++                                  MAX_SYSTEM_UID),
+             "COMMIT",
+ 
+             "*raw",
+@@ -242,7 +253,8 @@ std::vector<std::string> getBasicAccountingCommands() {
+             //
+             // Hence we will never double count and additional corrections are not needed.
+             // We can simply take the sum of base and stacked (+20B/pkt) interface counts.
+-            ("-A bw_raw_PREROUTING -m bpf --object-pinned " XT_BPF_INGRESS_PROG_PATH),
++            useBpf ? "-A bw_raw_PREROUTING -m bpf --object-pinned " XT_BPF_INGRESS_PROG_PATH
++                   : "-A bw_raw_PREROUTING -m owner --socket-exists",
+             "COMMIT",
+ 
+             "*mangle",
+@@ -258,9 +270,14 @@ std::vector<std::string> getBasicAccountingCommands() {
+             // This is egress interface accounting: we account 464xlat traffic only on
+             // the clat interface (as offloaded packets never hit base interface's ip6tables)
+             // and later sum base and stacked with overhead (+20B/pkt) in higher layers
+-            ("-A bw_mangle_POSTROUTING -m bpf --object-pinned " XT_BPF_EGRESS_PROG_PATH),
++            useBpf ? "-A bw_mangle_POSTROUTING -m bpf --object-pinned " XT_BPF_EGRESS_PROG_PATH
++                   : "-A bw_mangle_POSTROUTING -m owner --socket-exists",
+             COMMIT_AND_CLOSE};
+     // clang-format on
++    ipt_basic_accounting_commands.erase(
++            std::remove(ipt_basic_accounting_commands.begin(), ipt_basic_accounting_commands.end(),
++                        ""),
++            ipt_basic_accounting_commands.end());
+     return ipt_basic_accounting_commands;
+ }
+ 
+@@ -292,7 +309,7 @@ int BandwidthController::enableBandwidthControl() {
+ 
+     flushCleanTables(false);
+ 
+-    std::string commands = Join(getBasicAccountingCommands(), '\n');
++    std::string commands = Join(getBasicAccountingCommands(android::bpf::isBpfSupported()), '\n');
+     return iptablesRestoreFunction(V4V6, commands, nullptr);
+ }
+ 
+@@ -341,6 +358,18 @@ int BandwidthController::removeNiceApps(const std::vector<uint32_t>& appUids) {
+ 
+ int BandwidthController::manipulateSpecialApps(const std::vector<uint32_t>& appUids,
+                                                UidOwnerMatchType matchType, IptOp op) {
++    // talkman no-eBPF: Keep Data Saver's per-UID exceptions in the legacy owner chains.
++    if (!android::bpf::isBpfSupported()) {
++        const bool deny = matchType == PENALTY_BOX_MATCH;
++        const char* chain = deny ? "bw_penalty_box" : "bw_happy_box";
++        const char* jump = jumpToString(deny ? IptJumpReject : IptJumpReturn);
++        std::string cmd = "*filter\n";
++        for (uint32_t uid : appUids) {
++            StringAppendF(&cmd, "%s %s -m owner --uid-owner %u%s\n", opToString(op), chain, uid,
++                          jump);
++        }
++        return iptablesRestoreFunction(V4V6, cmd + COMMIT_AND_CLOSE, nullptr);
++    }
+     Status status = gCtls->trafficCtrl.updateUidOwnerMap(appUids, matchType, op);
+     if (!isOk(status)) {
+         ALOGE("unable to update the Bandwidth Uid Map: %s", toString(status).c_str());
+diff --git a/server/ClatdController.cpp b/server/ClatdController.cpp
+index 847a6db..c6f9c1b 100644
+--- a/server/ClatdController.cpp
++++ b/server/ClatdController.cpp
+@@ -39,6 +39,7 @@
+ #include "android-base/stringprintf.h"
+ #include "android-base/unique_fd.h"
+ #include "bpf/BpfMap.h"
++#include "bpf/BpfUtils.h"
+ #include "netdbpf/bpf_shared.h"
+ #include "netdutils/DumpWriter.h"
+ 
+@@ -71,6 +72,9 @@ namespace android {
+ namespace net {
+ 
+ void ClatdController::init(void) {
++    // talkman no-eBPF: clatd translates in userspace when TC offload is unavailable.
++    if (!bpf::isBpfSupported()) return;
++
+     std::lock_guard guard(mutex);
+ 
+     int rv = getClatEgress4MapFd();
+@@ -198,6 +202,8 @@ int ClatdController::generateIpv6Address(const char* iface, const in_addr v4,
+ }
+ 
+ void ClatdController::maybeStartBpf(const ClatdTracker& tracker) {
++    if (!bpf::isBpfSupported()) return;
++
+     auto isEthernet = android::net::isEthernet(tracker.iface);
+     if (!isEthernet.ok()) {
+         ALOGE("isEthernet(%s[%d]) failure: %s", tracker.iface, tracker.ifIndex,
+@@ -332,6 +338,8 @@ void ClatdController::setIptablesDropRule(bool add, const char* iface, const cha
+ }
+ 
+ void ClatdController::maybeStopBpf(const ClatdTracker& tracker) {
++    if (!bpf::isBpfSupported()) return;
++
+     int rv = tcFilterDelDevIngressClatIpv6(tracker.ifIndex);
+     if (rv < 0) {
+         ALOGE("tcFilterDelDevIngressClatIpv6(%d[%s]) failure: %s", tracker.ifIndex, tracker.iface,
+diff --git a/server/Controllers.cpp b/server/Controllers.cpp
+index 1f2bac2..605a6a4 100644
+--- a/server/Controllers.cpp
++++ b/server/Controllers.cpp
+@@ -31,6 +31,7 @@
+ #include "NetworkController.h"
+ #include "RouteController.h"
+ #include "XfrmController.h"
++#include "bpf/BpfUtils.h"
+ #include "oem_iptables_hook.h"
+ 
+ namespace android {
+@@ -223,7 +224,11 @@ void Controllers::initChildChains() {
+      */
+ 
+     // Create chains for child modules.
+-    createChildChains(V4V6, "filter", "INPUT", FILTER_INPUT, true);
++    auto inputChains = FILTER_INPUT;
++    if (!bpf::isBpfSupported()) {
++        inputChains.push_back(FirewallController::LOCAL_VPN_INGRESS);
++    }
++    createChildChains(V4V6, "filter", "INPUT", inputChains, true);
+     createChildChains(V4V6, "filter", "FORWARD", FILTER_FORWARD, true);
+     createChildChains(V4V6, "raw", "PREROUTING", RAW_PREROUTING, true);
+     createChildChains(V4V6, "mangle", "FORWARD", MANGLE_FORWARD, true);
+@@ -247,7 +252,10 @@ void Controllers::initIptablesRules() {
+     gLog.info("Setting up OEM hooks: %" PRId64 "us", s.getTimeAndResetUs());
+ 
+     /* When enabled, DROPs all packets except those matching rules. */
+-    firewallCtrl.setupIptablesHooks();
++    const int firewallResult = firewallCtrl.setupIptablesHooks();
++    if (!bpf::isBpfSupported() && firewallResult) {
++        gLog.error("Failed to initialize legacy firewall chains: %d", firewallResult);
++    }
+     gLog.info("Setting up FirewallController hooks: %" PRId64 "us", s.getTimeAndResetUs());
+ 
+     /* Does DROPs in FORWARD by default */
+diff --git a/server/FirewallController.cpp b/server/FirewallController.cpp
+index 35fd1e2..fe58e08 100644
+--- a/server/FirewallController.cpp
++++ b/server/FirewallController.cpp
+@@ -17,10 +17,16 @@
+ #include <set>
+ 
+ #include <errno.h>
++#include <inttypes.h>
+ #include <limits.h>
++#include <net/if.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
++
++#include <algorithm>
++#include <chrono>
++#include <thread>
+ #include <cstdint>
+ 
+ #define LOG_TAG "FirewallController"
+@@ -30,6 +36,7 @@
+ #include <android-base/stringprintf.h>
+ #include <android-base/strings.h>
+ #include <log/log.h>
++#include <netdutils/DumpWriter.h>
+ 
+ #include "Controllers.h"
+ #include "FirewallController.h"
+@@ -70,6 +77,7 @@ const char* FirewallController::LOCAL_DOZABLE = "fw_dozable";
+ const char* FirewallController::LOCAL_STANDBY = "fw_standby";
+ const char* FirewallController::LOCAL_POWERSAVE = "fw_powersave";
+ const char* FirewallController::LOCAL_RESTRICTED = "fw_restricted";
++const char* FirewallController::LOCAL_VPN_INGRESS = "fw_vpn_ingress";
+ 
+ // ICMPv6 types that are required for any form of IPv6 connectivity to work. Note that because the
+ // fw_dozable chain is called from both INPUT and OUTPUT, this includes both packets that we need
+@@ -90,18 +98,9 @@ FirewallController::FirewallController(void) : mMaxUid(discoverMaximumValidUid(k
+ }
+ 
+ int FirewallController::setupIptablesHooks(void) {
+-    int res = flushRules();
+-
+-    // mUseBpfOwnerMatch should be removed, but it is still depended upon by test code.
+-    mUseBpfOwnerMatch = true;
+-    if (mUseBpfOwnerMatch) {
+-        return res;
+-    }
+-    res |= createChain(LOCAL_DOZABLE, getFirewallType(DOZABLE));
+-    res |= createChain(LOCAL_STANDBY, getFirewallType(STANDBY));
+-    res |= createChain(LOCAL_POWERSAVE, getFirewallType(POWERSAVE));
+-    res |= createChain(LOCAL_RESTRICTED, getFirewallType(RESTRICTED));
+-    return res;
++    // Select the iptables owner-match chains on kernels without eBPF.
++    mUseBpfOwnerMatch = bpf::isBpfSupported();
++    return flushRules(/*createLegacyChains=*/!mUseBpfOwnerMatch);
+ }
+ 
+ int FirewallController::setFirewallType(FirewallType ftype) {
+@@ -127,14 +126,28 @@ int FirewallController::setFirewallType(FirewallType ftype) {
+     return res ? -EREMOTEIO : 0;
+ }
+ 
+-int FirewallController::flushRules() {
++int FirewallController::flushRules(bool createLegacyChains) {
+     std::string command =
+             "*filter\n"
+             ":fw_INPUT -\n"
+             ":fw_OUTPUT -\n"
+-            ":fw_FORWARD -\n"
+-            "-6 -A fw_OUTPUT ! -o lo -s ::1 -j DROP\n"
+-            "COMMIT\n";
++            ":fw_FORWARD -\n";
++    const std::array<const char*, 4> children = {
++            LOCAL_DOZABLE, LOCAL_STANDBY, LOCAL_POWERSAVE, LOCAL_RESTRICTED};
++    if (createLegacyChains) {
++        for (const auto* chain : children) {
++            StringAppendF(&command, ":%s -\n", chain);
++        }
++    }
++    command += "-6 -A fw_OUTPUT ! -o lo -s ::1 -j DROP\n";
++    // Hook each child once. Disabled children are empty and implicitly RETURN.
++    if (!mUseBpfOwnerMatch) {
++        for (const auto* chain : children) {
++            StringAppendF(&command, "-A %s -j %s\n-A %s -j %s\n",
++                          LOCAL_INPUT, chain, LOCAL_OUTPUT, chain);
++        }
++    }
++    command += "COMMIT\n";
+ 
+     return (execIptablesRestore(V4V6, command.c_str()) == 0) ? 0 : -EREMOTEIO;
+ }
+@@ -169,13 +182,8 @@ int FirewallController::enableChildChains(ChildChain chain, bool enable) {
+         return gCtls->trafficCtrl.toggleUidOwnerMap(chain, enable);
+     }
+ 
+-    std::string command = "*filter\n";
+-    for (const char *parent : { LOCAL_INPUT, LOCAL_OUTPUT }) {
+-        StringAppendF(&command, "%s %s -j %s\n", (enable ? "-A" : "-D"), parent, name);
+-    }
+-    StringAppendF(&command, "COMMIT\n");
+-
+-    return execIptablesRestore(V4V6, command);
++    mLegacyUidChains[name].enabled = enable;
++    return syncLegacyUidChain(name, getFirewallType(chain) == ALLOWLIST);
+ }
+ 
+ int FirewallController::isFirewallEnabled(void) {
+@@ -273,6 +281,19 @@ int FirewallController::setUidRule(ChildChain chain, int uid, FirewallRule rule)
+         return gCtls->trafficCtrl.changeUidOwnerRule(chain, uid, rule, firewallType);
+     }
+ 
++    if (chain != NONE) {
++        const auto& name = chainNames.front();
++        auto& uids = mLegacyUidChains[name].uids;
++        const bool add = (firewallType == ALLOWLIST) ? rule == ALLOW : rule == DENY;
++        const auto existing = std::find(uids.begin(), uids.end(), uid);
++        if (add && existing == uids.end()) {
++            uids.push_back(uid);
++        } else if (!add && existing != uids.end()) {
++            uids.erase(existing);
++        }
++        return syncLegacyUidChain(name, firewallType == ALLOWLIST);
++    }
++
+     std::string command = "*filter\n";
+     for (const std::string& chainName : chainNames) {
+         StringAppendF(&command, "%s %s -m owner --uid-owner %d -j %s\n",
+@@ -280,12 +301,11 @@ int FirewallController::setUidRule(ChildChain chain, int uid, FirewallRule rule)
+     }
+     StringAppendF(&command, "COMMIT\n");
+ 
+-    return (execIptablesRestore(V4V6, command) == 0) ? 0 : -EREMOTEIO;
+-}
+-
+-int FirewallController::createChain(const char* chain, FirewallType type) {
+-    static const std::vector<int32_t> NO_UIDS;
+-    return replaceUidChain(chain, type == ALLOWLIST, NO_UIDS);
++    if (execIptablesRestore(V4V6, command)) {
++        ALOGE("Failed to set legacy firewall rule for chain %d UID %d", chain, uid);
++        return -EREMOTEIO;
++    }
++    return 0;
+ }
+ 
+ /* static */
+@@ -360,9 +380,131 @@ int FirewallController::replaceUidChain(const std::string& name, bool isAllowlis
+     if (mUseBpfOwnerMatch) {
+         return gCtls->trafficCtrl.replaceUidOwnerMap(name, isAllowlist, uids);
+     }
+-    std::string commands4 = makeUidRules(V4, name.c_str(), isAllowlist, uids);
+-    std::string commands6 = makeUidRules(V6, name.c_str(), isAllowlist, uids);
+-    return execIptablesRestore(V4, commands4.c_str()) | execIptablesRestore(V6, commands6.c_str());
++    mLegacyUidChains[name].uids = uids;
++    return syncLegacyUidChain(name, isAllowlist);
++}
++
++int FirewallController::syncLegacyUidChain(const std::string& name, bool isAllowlist) {
++    const auto& chain = mLegacyUidChains.at(name);
++    if (!chain.enabled) {
++        const auto empty = StringPrintf("*filter\n:%s -\nCOMMIT\n", name.c_str());
++        return applyLegacyRules(name, {empty, empty});
++    }
++    return applyLegacyRules(name, {
++            makeUidRules(V4, name.c_str(), isAllowlist, chain.uids),
++            makeUidRules(V6, name.c_str(), isAllowlist, chain.uids)});
++}
++
++int FirewallController::applyLegacyRules(const std::string& name,
++                                         const std::array<std::string, 2>& rules) {
++    auto& state = mLegacyRuleStates[name];
++    if (state.committedRules[0].empty()) {
++        const auto empty = StringPrintf("*filter\n:%s -\nCOMMIT\n", name.c_str());
++        state.committedRules = {empty, empty};
++        state.desiredRules = state.committedRules;
++    }
++    if (state.desiredRules != rules) {
++        state.desiredRules = rules;
++        ++state.desiredGeneration;
++    }
++    const auto generation = state.desiredGeneration;
++    if (rules == state.committedRules &&
++            state.appliedGeneration[0] == state.committedGeneration &&
++            state.appliedGeneration[1] == state.committedGeneration) {
++        state.committedGeneration = generation;
++        state.appliedGeneration = {generation, generation};
++        return 0;
++    }
++
++    constexpr std::array<IptablesTarget, 2> targets = {V4, V6};
++    const auto restore = [&](const auto& commands, uint64_t version) {
++        for (size_t i = 0; i < targets.size(); ++i) {
++            if (execIptablesRestore(targets[i], commands[i]) == 0) {
++                state.appliedGeneration[i] = version;
++            } else {
++                // A lost acknowledgement can also mean COMMIT completed.
++                state.appliedGeneration[i].reset();
++            }
++        }
++        return state.appliedGeneration[0] == version && state.appliedGeneration[1] == version;
++    };
++
++    // iptables and ip6tables commit independently. Roll back both families after any
++    // failed attempt, then retry the full replacement while the caller holds the firewall lock.
++    // The Binder caller need not send another UID update to recover from a transient failure.
++    constexpr int kAttempts = 3;
++    for (int attempt = 0; attempt < kAttempts; ++attempt) {
++        if (restore(rules, generation)) {
++            state.committedRules = rules;
++            state.committedGeneration = generation;
++            return 0;
++        }
++        if (!restore(state.committedRules, state.committedGeneration)) {
++            ALOGE("Legacy firewall chain %s rollback failed (IPv4=%s IPv6=%s)", name.c_str(),
++                  state.appliedGeneration[0].has_value() ? "restored" : "unknown",
++                  state.appliedGeneration[1].has_value() ? "restored" : "unknown");
++        }
++        if (attempt + 1 < kAttempts) {
++            std::this_thread::sleep_for(std::chrono::milliseconds(50 * (attempt + 1)));
++        }
++    }
++
++    ALOGE("Legacy firewall chain %s failed to apply generation %" PRIu64,
++          name.c_str(), generation);
++    return -EREMOTEIO;
++}
++
++void FirewallController::dumpLegacyRuleGenerations(netdutils::DumpWriter& dw) const {
++    for (const auto& entry : mLegacyRuleStates) {
++        // C++17 lambdas cannot capture structured bindings; use plain references.
++        const auto& name = entry.first;
++        const auto& state = entry.second;
++        const auto applied = [&](size_t i) {
++            return state.appliedGeneration[i].has_value()
++                    ? std::to_string(*state.appliedGeneration[i]) : "unknown";
++        };
++        dw.println("Legacy firewall %s desired=%" PRIu64 " IPv4=%s IPv6=%s", name.c_str(),
++                   state.desiredGeneration, applied(0).c_str(), applied(1).c_str());
++    }
++}
++
++int FirewallController::addUidInterfaceRules(const std::string& iface,
++                                             const std::vector<int32_t>& uids) {
++    if (iface.size() >= IFNAMSIZ || !isIfaceName(iface)) {
++        ALOGE("Invalid interface name for legacy VPN ingress rules");
++        return -EINVAL;
++    }
++
++    for (int32_t uid : uids) {
++        // Match the system UID exemption in the BPF owner filter.
++        if (uid <= MAX_SYSTEM_UID) continue;
++        mVpnIngressInterfaces[uid] = iface;
++    }
++    return syncVpnIngressRules();
++}
++
++int FirewallController::removeUidInterfaceRules(const std::vector<int32_t>& uids) {
++    for (int32_t uid : uids) {
++        mVpnIngressInterfaces.erase(uid);
++    }
++    return syncVpnIngressRules();
++}
++
++int FirewallController::syncVpnIngressRules() {
++    std::string command = StringPrintf("*filter\n:%s -\n", LOCAL_VPN_INGRESS);
++    if (!mVpnIngressInterfaces.empty()) {
++        StringAppendF(&command, "-A %s -i lo -j RETURN\n", LOCAL_VPN_INGRESS);
++        StringAppendF(&command, "-A %s -p tcp --tcp-flags RST RST -j RETURN\n",
++                      LOCAL_VPN_INGRESS);
++        // As in the 18.1 per-interface rules, qtaguid can look up the receiving socket in INPUT.
++        for (const auto& [uid, iface] : mVpnIngressInterfaces) {
++            StringAppendF(&command, "-A %s ! -i %s -m owner --uid-owner %d -j DROP\n",
++                          LOCAL_VPN_INGRESS, iface.c_str(), uid);
++        }
++    }
++    command += "COMMIT\n";
++
++    return applyLegacyRules(LOCAL_VPN_INGRESS, {command, command});
+ }
+ 
+ /* static */
+diff --git a/server/FirewallController.h b/server/FirewallController.h
+index 6de1b45..1824bd3 100644
+--- a/server/FirewallController.h
++++ b/server/FirewallController.h
+@@ -18,6 +18,9 @@
+ #define _FIREWALL_CONTROLLER_H
+ 
+ #include <sys/types.h>
++#include <array>
++#include <map>
++#include <optional>
+ #include <mutex>
+ #include <set>
+ #include <string>
+@@ -29,6 +32,10 @@
+ #include "bpf/BpfUtils.h"
+ 
+ namespace android {
++namespace netdutils {
++class DumpWriter;
++}
++
+ namespace net {
+ 
+ enum FirewallRule { ALLOW = INetd::FIREWALL_RULE_ALLOW, DENY = INetd::FIREWALL_RULE_DENY };
+@@ -74,6 +81,10 @@ public:
+ 
+   int replaceUidChain(const std::string&, bool, const std::vector<int32_t>&);
+ 
++  int addUidInterfaceRules(const std::string& iface, const std::vector<int32_t>& uids);
++  int removeUidInterfaceRules(const std::vector<int32_t>& uids);
++  void dumpLegacyRuleGenerations(netdutils::DumpWriter& dw) const;
++
+   static std::string makeCriticalCommands(IptablesTarget target, const char* chainName);
+   static uid_t discoverMaximumValidUid(const std::string& fileName);
+ 
+@@ -87,6 +98,7 @@ public:
+   static const char* LOCAL_STANDBY;
+   static const char* LOCAL_POWERSAVE;
+   static const char* LOCAL_RESTRICTED;
++  static const char* LOCAL_VPN_INGRESS;
+ 
+   static const char* ICMPV6_TYPES[];
+ 
+@@ -106,12 +118,28 @@ private:
+   //    fails with EPERM. Netd can therefore assumes the max valid uid to be const.
+   const uid_t mMaxUid;
+   FirewallType mFirewallType;
+-  bool mUseBpfOwnerMatch;
++  bool mUseBpfOwnerMatch = true;
+   std::set<std::string> mIfaceRules;
+-  int flushRules(void);
++  std::map<int32_t, std::string> mVpnIngressInterfaces;
++  struct LegacyRuleState {
++    std::array<std::string, 2> committedRules;
++    std::array<std::string, 2> desiredRules;
++    uint64_t desiredGeneration = 0;
++    uint64_t committedGeneration = 0;
++    std::array<std::optional<uint64_t>, 2> appliedGeneration{0, 0};
++  };
++  std::map<std::string, LegacyRuleState> mLegacyRuleStates;
++  struct LegacyUidChain {
++    bool enabled = false;
++    std::vector<int32_t> uids;
++  };
++  std::map<std::string, LegacyUidChain> mLegacyUidChains;
++  int applyLegacyRules(const std::string& name, const std::array<std::string, 2>& rules);
++  int syncVpnIngressRules();
++  int syncLegacyUidChain(const std::string& name, bool isAllowlist);
++  int flushRules(bool createLegacyChains = false);
+   int attachChain(const char*, const char*);
+   int detachChain(const char*, const char*);
+-  int createChain(const char*, FirewallType);
+   FirewallType getFirewallType(ChildChain);
+ };
+ 
+diff --git a/server/FirewallControllerTest.cpp b/server/FirewallControllerTest.cpp
+index 1f199af..afaceae 100644
+--- a/server/FirewallControllerTest.cpp
++++ b/server/FirewallControllerTest.cpp
+@@ -17,6 +17,7 @@
+  */
+ 
+ #include <string>
++#include <tuple>
+ #include <vector>
+ #include <stdio.h>
+ 
+@@ -29,7 +30,6 @@
+ #include "FirewallController.h"
+ #include "IptablesBaseTest.h"
+ 
+-using android::base::Join;
+ using android::base::WriteStringToFile;
+ 
+ namespace android {
+@@ -51,92 +51,37 @@ protected:
+         return mFw.makeUidRules(a, b, c, d);
+     }
+ 
+-    int createChain(const char* a, FirewallType b) {
+-        return mFw.createChain(a, b);
++    void failNextRestore() {
++        FirewallController::execIptablesRestore = [](IptablesTarget target,
++                                                     const std::string& commands) {
++            fakeExecIptablesRestore(target, commands);
++            if (target != V6) return 0;
++            FirewallController::execIptablesRestore = fakeExecIptablesRestore;
++            return -1;
++        };
+     }
+ };
+ 
+-TEST_F(FirewallControllerTest, TestCreateAllowlistChain) {
+-    std::vector<std::string> expectedRestore4 = {
+-            "*filter",
+-            ":fw_allowlist -",
+-            "-A fw_allowlist -m owner --uid-owner 0-9999 -j RETURN",
+-            "-A fw_allowlist -m owner ! --uid-owner 0-4294967294 -j RETURN",
+-            "-A fw_allowlist -p esp -j RETURN",
+-            "-A fw_allowlist -i lo -j RETURN",
+-            "-A fw_allowlist -o lo -j RETURN",
+-            "-A fw_allowlist -p tcp --tcp-flags RST RST -j RETURN",
+-            "-A fw_allowlist -j DROP",
+-            "COMMIT\n"};
+-    std::vector<std::string> expectedRestore6 = {
+-            "*filter",
+-            ":fw_allowlist -",
+-            "-A fw_allowlist -m owner --uid-owner 0-9999 -j RETURN",
+-            "-A fw_allowlist -m owner ! --uid-owner 0-4294967294 -j RETURN",
+-            "-A fw_allowlist -p esp -j RETURN",
+-            "-A fw_allowlist -i lo -j RETURN",
+-            "-A fw_allowlist -o lo -j RETURN",
+-            "-A fw_allowlist -p tcp --tcp-flags RST RST -j RETURN",
+-            "-A fw_allowlist -p icmpv6 --icmpv6-type packet-too-big -j RETURN",
+-            "-A fw_allowlist -p icmpv6 --icmpv6-type router-solicitation -j RETURN",
+-            "-A fw_allowlist -p icmpv6 --icmpv6-type router-advertisement -j RETURN",
+-            "-A fw_allowlist -p icmpv6 --icmpv6-type neighbour-solicitation -j RETURN",
+-            "-A fw_allowlist -p icmpv6 --icmpv6-type neighbour-advertisement -j RETURN",
+-            "-A fw_allowlist -p icmpv6 --icmpv6-type redirect -j RETURN",
+-            "-A fw_allowlist -j DROP",
+-            "COMMIT\n"};
+-    std::vector<std::pair<IptablesTarget, std::string>> expectedRestoreCommands = {
+-            {V4, Join(expectedRestore4, '\n')},
+-            {V6, Join(expectedRestore6, '\n')},
+-    };
+-
+-    createChain("fw_allowlist", ALLOWLIST);
+-    expectIptablesRestoreCommands(expectedRestoreCommands);
+-}
+-
+-TEST_F(FirewallControllerTest, TestCreateDenylistChain) {
+-    std::vector<std::string> expectedRestore = {
+-            "*filter",
+-            ":fw_denylist -",
+-            "-A fw_denylist -i lo -j RETURN",
+-            "-A fw_denylist -o lo -j RETURN",
+-            "-A fw_denylist -p tcp --tcp-flags RST RST -j RETURN",
+-            "COMMIT\n"};
+-    std::vector<std::pair<IptablesTarget, std::string>> expectedRestoreCommands = {
+-            {V4, Join(expectedRestore, '\n')},
+-            {V6, Join(expectedRestore, '\n')},
+-    };
+-
+-    createChain("fw_denylist", DENYLIST);
+-    expectIptablesRestoreCommands(expectedRestoreCommands);
+-}
+-
+-TEST_F(FirewallControllerTest, TestSetStandbyRule) {
+-    ExpectedIptablesCommands expected = {
+-        { V4V6, "*filter\n-D fw_standby -m owner --uid-owner 12345 -j DROP\nCOMMIT\n" }
+-    };
+-    mFw.setUidRule(STANDBY, 12345, ALLOW);
+-    expectIptablesRestoreCommands(expected);
+-
+-    expected = {
+-        { V4V6, "*filter\n-A fw_standby -m owner --uid-owner 12345 -j DROP\nCOMMIT\n" }
+-    };
+-    mFw.setUidRule(STANDBY, 12345, DENY);
+-    expectIptablesRestoreCommands(expected);
+-}
+-
+-TEST_F(FirewallControllerTest, TestSetDozeRule) {
+-    ExpectedIptablesCommands expected = {
+-        { V4V6, "*filter\n-I fw_dozable -m owner --uid-owner 54321 -j RETURN\nCOMMIT\n" }
+-    };
+-    mFw.setUidRule(DOZABLE, 54321, ALLOW);
+-    expectIptablesRestoreCommands(expected);
+-
+-    expected = {
+-        { V4V6, "*filter\n-D fw_dozable -m owner --uid-owner 54321 -j RETURN\nCOMMIT\n" }
+-    };
+-    mFw.setUidRule(DOZABLE, 54321, DENY);
+-    expectIptablesRestoreCommands(expected);
++TEST_F(FirewallControllerTest, TestRestoreUidRules) {
++    EXPECT_EQ(0, mFw.setUidRule(STANDBY, 12345, DENY));
++    EXPECT_EQ(0, mFw.setUidRule(DOZABLE, 54321, ALLOW));
++    expectIptablesRestoreCommands(std::vector<std::string>{});
++
++    using Case = std::tuple<ChildChain, const char*, bool, int32_t>;
++    for (const auto& [chain, name, allowlist, uid] : {
++            Case{STANDBY, "fw_standby", false, 12345},
++            Case{DOZABLE, "fw_dozable", true, 54321}}) {
++        EXPECT_EQ(0, mFw.enableChildChains(chain, true));
++        expectIptablesRestoreCommands(ExpectedIptablesCommands{
++                {V4, makeUidRules(V4, name, allowlist, {uid})},
++                {V6, makeUidRules(V6, name, allowlist, {uid})},
++        });
++        EXPECT_EQ(0, mFw.setUidRule(chain, uid, allowlist ? DENY : ALLOW));
++        expectIptablesRestoreCommands(ExpectedIptablesCommands{
++                {V4, makeUidRules(V4, name, allowlist, {})},
++                {V6, makeUidRules(V6, name, allowlist, {})},
++        });
++    }
+ }
+ 
+ TEST_F(FirewallControllerTest, TestSetFirewallRule) {
+@@ -206,23 +151,78 @@ TEST_F(FirewallControllerTest, TestReplaceDenylistUidRule) {
+ }
+ 
+ TEST_F(FirewallControllerTest, TestEnableChildChains) {
+-    std::vector<std::string> expected = {
+-        "*filter\n"
+-        "-A fw_INPUT -j fw_dozable\n"
+-        "-A fw_OUTPUT -j fw_dozable\n"
+-        "COMMIT\n"
+-    };
+     EXPECT_EQ(0, mFw.enableChildChains(DOZABLE, true));
+-    expectIptablesRestoreCommands(expected);
++    expectIptablesRestoreCommands(ExpectedIptablesCommands{
++            {V4, makeUidRules(V4, "fw_dozable", true, {})},
++            {V6, makeUidRules(V6, "fw_dozable", true, {})},
++    });
++
++    failNextRestore();
++    EXPECT_EQ(0, mFw.enableChildChains(DOZABLE, false));
++    EXPECT_EQ(0, mFw.enableChildChains(DOZABLE, false));
++    const std::string empty = "*filter\n:fw_dozable -\nCOMMIT\n";
++    expectIptablesRestoreCommands(ExpectedIptablesCommands{
++            {V4, empty}, {V6, empty},
++            {V4, makeUidRules(V4, "fw_dozable", true, {})},
++            {V6, makeUidRules(V6, "fw_dozable", true, {})},
++            {V4, empty}, {V6, empty},
++    });
++}
+ 
+-    expected = {
+-        "*filter\n"
+-        "-D fw_INPUT -j fw_powersave\n"
+-        "-D fw_OUTPUT -j fw_powersave\n"
+-        "COMMIT\n"
+-    };
+-    EXPECT_EQ(0, mFw.enableChildChains(POWERSAVE, false));
+-    expectIptablesRestoreCommands(expected);
++TEST_F(FirewallControllerTest, TestRestrictedChainRollsBackAndRetries) {
++    EXPECT_EQ(0, mFw.replaceUidChain("fw_restricted", true, {10001}));
++    EXPECT_EQ(0, mFw.enableChildChains(RESTRICTED, true));
++    expectIptablesRestoreCommands(ExpectedIptablesCommands{
++            {V4, makeUidRules(V4, "fw_restricted", true, {10001})},
++            {V6, makeUidRules(V6, "fw_restricted", true, {10001})},
++    });
++
++    failNextRestore();
++    EXPECT_EQ(0, mFw.replaceUidChain("fw_restricted", true, {10002}));
++    expectIptablesRestoreCommands(ExpectedIptablesCommands{
++            {V4, makeUidRules(V4, "fw_restricted", true, {10002})},
++            {V6, makeUidRules(V6, "fw_restricted", true, {10002})},
++            {V4, makeUidRules(V4, "fw_restricted", true, {10001})},
++            {V6, makeUidRules(V6, "fw_restricted", true, {10001})},
++            {V4, makeUidRules(V4, "fw_restricted", true, {10002})},
++            {V6, makeUidRules(V6, "fw_restricted", true, {10002})},
++    });
++}
++
++TEST_F(FirewallControllerTest, TestVpnIngressRules) {
++    const std::string header =
++            "*filter\n"
++            ":fw_vpn_ingress -\n";
++    const std::string exceptions =
++            "-A fw_vpn_ingress -i lo -j RETURN\n"
++            "-A fw_vpn_ingress -p tcp --tcp-flags RST RST -j RETURN\n";
++    const std::string tun0 =
++            "-A fw_vpn_ingress ! -i tun0 -m owner --uid-owner 10001 -j DROP\n";
++    const std::string tun1 =
++            "-A fw_vpn_ingress ! -i tun1 -m owner --uid-owner 10001 -j DROP\n";
++    const std::string otherUid =
++            "-A fw_vpn_ingress ! -i tun0 -m owner --uid-owner 10002 -j DROP\n";
++    const std::string commit = "COMMIT\n";
++
++    const auto initial = header + exceptions + tun0 + otherUid + commit;
++    EXPECT_EQ(0, mFw.addUidInterfaceRules("tun0", {1000, 10001, 10002, 10001}));
++    expectIptablesRestoreCommands(ExpectedIptablesCommands{{V4, initial}, {V6, initial}});
++
++    EXPECT_EQ(0, mFw.addUidInterfaceRules("tun0", {10001}));
++    EXPECT_EQ(0, mFw.removeUidInterfaceRules({10003}));
++    EXPECT_EQ(-EINVAL, mFw.addUidInterfaceRules("tun+", {10001}));
++    expectIptablesRestoreCommands(std::vector<std::string>{});
++
++    const auto modified = header + exceptions + tun1 + otherUid + commit;
++    EXPECT_EQ(0, mFw.addUidInterfaceRules("tun1", {10001}));
++    expectIptablesRestoreCommands(ExpectedIptablesCommands{{V4, modified}, {V6, modified}});
++
++    failNextRestore();
++    EXPECT_EQ(0, mFw.removeUidInterfaceRules({10001, 10002}));
++    const auto empty = header + commit;
++    expectIptablesRestoreCommands(ExpectedIptablesCommands{
++            {V4, empty}, {V6, empty}, {V4, modified}, {V6, modified}, {V4, empty}, {V6, empty},
++    });
+ }
+ 
+ TEST_F(FirewallControllerTest, TestFirewall) {
+@@ -238,6 +238,14 @@ TEST_F(FirewallControllerTest, TestFirewall) {
+             ":fw_OUTPUT -\n"
+             ":fw_FORWARD -\n"
+             "-6 -A fw_OUTPUT ! -o lo -s ::1 -j DROP\n"
++            "-A fw_INPUT -j fw_dozable\n"
++            "-A fw_OUTPUT -j fw_dozable\n"
++            "-A fw_INPUT -j fw_standby\n"
++            "-A fw_OUTPUT -j fw_standby\n"
++            "-A fw_INPUT -j fw_powersave\n"
++            "-A fw_OUTPUT -j fw_powersave\n"
++            "-A fw_INPUT -j fw_restricted\n"
++            "-A fw_OUTPUT -j fw_restricted\n"
+             "COMMIT\n"};
+     std::vector<std::string> noCommands = {};
+ 
+diff --git a/server/NetdNativeService.cpp b/server/NetdNativeService.cpp
+index 1f5dc97..a4a660d 100644
+--- a/server/NetdNativeService.cpp
++++ b/server/NetdNativeService.cpp
+@@ -48,6 +48,7 @@
+ #include "android/net/BnNetd.h"
+ #include "binder_utils/BinderUtil.h"
+ #include "binder_utils/NetdPermissions.h"
++#include "bpf/BpfUtils.h"
+ #include "netid_client.h"  // NETID_UNSET
+ 
+ using android::base::StringPrintf;
+@@ -225,6 +226,11 @@ status_t NetdNativeService::dump(int fd, const Vector<String16> &args) {
+     gCtls->trafficCtrl.dump(dw, false);
+     dw.blankline();
+ 
++    if (!bpf::isBpfSupported()) {
++        std::lock_guard guard(gCtls->firewallCtrl.lock);
++        gCtls->firewallCtrl.dumpLegacyRuleGenerations(dw);
++    }
++
+     gCtls->xfrmCtrl.dump(dw);
+     dw.blankline();
+ 
+@@ -1226,6 +1232,10 @@ binder::Status NetdNativeService::firewallAddUidInterfaceRules(const std::string
+                                                                const std::vector<int32_t>& uids) {
+     ENFORCE_NETWORK_STACK_PERMISSIONS();
+ 
++    if (!bpf::isBpfSupported()) {
++        std::lock_guard guard(gCtls->firewallCtrl.lock);
++        return statusFromErrcode(gCtls->firewallCtrl.addUidInterfaceRules(ifName, uids));
++    }
+     return asBinderStatus(gCtls->trafficCtrl.addUidInterfaceRules(
+             RouteController::getIfIndex(ifName.c_str()), uids));
+ }
+@@ -1234,6 +1244,10 @@ binder::Status NetdNativeService::firewallRemoveUidInterfaceRules(
+         const std::vector<int32_t>& uids) {
+     ENFORCE_NETWORK_STACK_PERMISSIONS();
+ 
++    if (!bpf::isBpfSupported()) {
++        std::lock_guard guard(gCtls->firewallCtrl.lock);
++        return statusFromErrcode(gCtls->firewallCtrl.removeUidInterfaceRules(uids));
++    }
+     return asBinderStatus(gCtls->trafficCtrl.removeUidInterfaceRules(uids));
+ }
+ 
+diff --git a/server/NetworkController.cpp b/server/NetworkController.cpp
+index 602639c..aee2afc 100644
+--- a/server/NetworkController.cpp
++++ b/server/NetworkController.cpp
+@@ -41,6 +41,7 @@
+ #include "RouteController.h"
+ #include "UnreachableNetwork.h"
+ #include "VirtualNetwork.h"
++#include "bpf/BpfUtils.h"
+ #include "netdutils/DumpWriter.h"
+ #include "netid_client.h"
+ 
+@@ -150,12 +151,15 @@ NetworkController::NetworkController() :
+     // TODO: perhaps only remove the clsact on the interface which is added by
+     // RouteController::addInterfaceToPhysicalNetwork. Currently, the netd only
+     // attach the clsact to the interface for the physical network.
+-    const auto& ifaces = InterfaceController::getIfaceNames();
+-    if (isOk(ifaces)) {
+-        for (const std::string& iface : ifaces.value()) {
+-            if (int ifIndex = if_nametoindex(iface.c_str())) {
+-                // Ignore the error because the interface might not have a clsact.
+-                tcQdiscDelDevClsact(ifIndex);
++    // talkman no-eBPF: Leave traffic control qdiscs alone on the software path.
++    if (bpf::isBpfSupported()) {
++        const auto& ifaces = InterfaceController::getIfaceNames();
++        if (isOk(ifaces)) {
++            for (const std::string& iface : ifaces.value()) {
++                if (int ifIndex = if_nametoindex(iface.c_str())) {
++                    // Ignore the error because the interface might not have a clsact.
++                    tcQdiscDelDevClsact(ifIndex);
++                }
+             }
+         }
+     }
+diff --git a/server/RouteController.cpp b/server/RouteController.cpp
+index ba305e6..e0f4294 100644
+--- a/server/RouteController.cpp
++++ b/server/RouteController.cpp
+@@ -36,6 +36,7 @@
+ #include <android-base/file.h>
+ #include <android-base/stringprintf.h>
+ #include <android-base/strings.h>
++#include "bpf/BpfUtils.h"
+ #include "log/log.h"
+ #include "netid_client.h"
+ #include "netutils/ifc.h"
+@@ -97,6 +98,10 @@ rtattr FRATTR_FWMARK    = { U16_RTA_LENGTH(sizeof(uint32_t)),           FRA_FWMA
+ rtattr FRATTR_FWMASK    = { U16_RTA_LENGTH(sizeof(uint32_t)),           FRA_FWMASK };
+ rtattr FRATTR_UID_RANGE = { U16_RTA_LENGTH(sizeof(fib_rule_uid_range)), FRA_UID_RANGE };
+ 
++// talkman no-eBPF: The Lumia 3.10 Android fib_rules UAPI uses two u32 attributes.
++rtattr FRATTR_LEGACY_UID_START = { U16_RTA_LENGTH(sizeof(uint32_t)), 18 };
++rtattr FRATTR_LEGACY_UID_END = { U16_RTA_LENGTH(sizeof(uint32_t)), 19 };
++
+ rtattr RTATTR_TABLE     = { U16_RTA_LENGTH(sizeof(uint32_t)),           RTA_TABLE };
+ rtattr RTATTR_OIF       = { U16_RTA_LENGTH(sizeof(uint32_t)),           RTA_OIF };
+ rtattr RTATTR_PRIO      = { U16_RTA_LENGTH(sizeof(uint32_t)),           RTA_PRIORITY };
+@@ -271,7 +276,10 @@ int padInterfaceName(const char* input, char* name, size_t* length, uint16_t* pa
+         return -EUSERS;
+     }
+ 
+-    bool isUidRule = (uidStart != INVALID_UID);
++    const bool isUidRule = (uidStart != INVALID_UID);
++    const bool legacyUidRule =
++            isUidRule && !bpf::isBpfSupported() && !bpf::isAtLeastKernelVersion(4, 9, 0);
++    const bool modernUidRule = isUidRule && !legacyUidRule;
+ 
+     // Assemble a rule request and put it in an array of iovec structures.
+     fib_rule_hdr rule = {
+@@ -303,8 +311,12 @@ int padInterfaceName(const char* input, char* name, size_t* length, uint16_t* pa
+         { &fwmark,           mask ? sizeof(fwmark) : 0 },
+         { &FRATTR_FWMASK,    mask ? sizeof(FRATTR_FWMASK) : 0 },
+         { &mask,             mask ? sizeof(mask) : 0 },
+-        { &FRATTR_UID_RANGE, isUidRule ? sizeof(FRATTR_UID_RANGE) : 0 },
+-        { &uidRange,         isUidRule ? sizeof(uidRange) : 0 },
++        { &FRATTR_UID_RANGE, modernUidRule ? sizeof(FRATTR_UID_RANGE) : 0 },
++        { &uidRange,         modernUidRule ? sizeof(uidRange) : 0 },
++        { &FRATTR_LEGACY_UID_START, legacyUidRule ? sizeof(FRATTR_LEGACY_UID_START) : 0 },
++        { &uidStart,         legacyUidRule ? sizeof(uidStart) : 0 },
++        { &FRATTR_LEGACY_UID_END, legacyUidRule ? sizeof(FRATTR_LEGACY_UID_END) : 0 },
++        { &uidEnd,           legacyUidRule ? sizeof(uidEnd) : 0 },
+         { &fraIifName,       iif != IIF_NONE ? sizeof(fraIifName) : 0 },
+         { iifName,           iifLength },
+         { PADDING_BUFFER,    iifPadding },
+@@ -1060,6 +1072,8 @@ int RouteController::modifyRoute(uint16_t action, uint16_t flags, const char* in
+ }
+ 
+ static void maybeModifyQdiscClsact(const char* interface, bool add) {
++    if (!bpf::isBpfSupported()) return;
++
+     // The clsact attaching of v4- tun interface is triggered by ClatdController::maybeStartBpf
+     // because the clat is started before the v4- interface is added to the network and the
+     // clat startup needs to add {in, e}gress filters.
+diff --git a/server/TrafficController.cpp b/server/TrafficController.cpp
+index 1f678cb..276ca97 100644
+--- a/server/TrafficController.cpp
++++ b/server/TrafficController.cpp
+@@ -45,6 +45,7 @@
+ #include <processgroup/processgroup.h>
+ #include "TrafficController.h"
+ #include "bpf/BpfMap.h"
++#include "bpf/BpfUtils.h"
+ 
+ #include "FirewallController.h"
+ #include "InterfaceController.h"
+@@ -248,6 +249,12 @@ static Status initPrograms() {
+ }
+ 
+ Status TrafficController::start() {
++    // talkman no-eBPF: xt_qtaguid owns socket lifetime and accounting on this kernel.
++    if (!bpf::isBpfSupported()) {
++        ALOGI("talkman no-eBPF: using xt_qtaguid for traffic accounting");
++        return ok;
++    }
++
+     /* When netd restarts from a crash without total system reboot, the program
+      * is still attached to the cgroup, detach it so the program can be freed
+      * and we can load and attach new program into the target cgroup.
+@@ -311,6 +318,9 @@ int TrafficController::tagSocket(int sockFd, uint32_t tag, uid_t uid, uid_t call
+         return -EPERM;
+     }
+ 
++    // talkman no-eBPF: Keep the same permission check for both tagging backends.
++    if (!bpf::isBpfSupported()) return legacy_tagSocket(sockFd, tag, uid);
++
+     uint64_t sock_cookie = getSocketCookie(sockFd);
+     if (sock_cookie == NONEXISTENT_COOKIE) return -errno;
+     UidTagValue newKey = {.uid = (uint32_t)uid, .tag = tag};
+@@ -374,6 +384,8 @@ int TrafficController::tagSocket(int sockFd, uint32_t tag, uid_t uid, uid_t call
+ 
+ int TrafficController::untagSocket(int sockFd) {
+     std::lock_guard guard(mMutex);
++    if (!bpf::isBpfSupported()) return legacy_untagSocket(sockFd);
++
+     uint64_t sock_cookie = getSocketCookie(sockFd);
+ 
+     if (sock_cookie == NONEXISTENT_COOKIE) return -errno;
+@@ -390,6 +402,7 @@ int TrafficController::setCounterSet(int counterSetNum, uid_t uid, uid_t calling
+ 
+     std::lock_guard guard(mMutex);
+     if (!hasUpdateDeviceStatsPermission(callingUid)) return -EPERM;
++    if (!bpf::isBpfSupported()) return legacy_setCounterSet(counterSetNum, uid);
+ 
+     // The default counter set for all uid is 0, so deleting the current counterset for that uid
+     // will automatically set it to 0.
+@@ -418,6 +431,7 @@ int TrafficController::setCounterSet(int counterSetNum, uid_t uid, uid_t calling
+ int TrafficController::deleteTagData(uint32_t tag, uid_t uid, uid_t callingUid) {
+     std::lock_guard guard(mMutex);
+     if (!hasUpdateDeviceStatsPermission(callingUid)) return -EPERM;
++    if (!bpf::isBpfSupported()) return legacy_deleteTagData(tag, uid);
+ 
+     // First we go through the cookieTagMap to delete the target uid tag combination. Or delete all
+     // the tags related to the uid if the tag is 0.
+@@ -479,6 +493,8 @@ int TrafficController::deleteTagData(uint32_t tag, uid_t uid, uid_t callingUid)
+ }
+ 
+ int TrafficController::addInterface(const char* name, uint32_t ifaceIndex) {
++    if (!bpf::isBpfSupported()) return 0;
++
+     IfaceValue iface;
+     if (ifaceIndex == 0) {
+         ALOGE("Unknown interface %s(%d)", name, ifaceIndex);
+@@ -553,6 +569,8 @@ Status TrafficController::addRule(uint32_t uid, UidOwnerMatchType match, uint32_
+ Status TrafficController::updateUidOwnerMap(const std::vector<uint32_t>& appUids,
+                                             UidOwnerMatchType matchType,
+                                             BandwidthController::IptOp op) {
++    if (!bpf::isBpfSupported()) return statusFromErrno(EOPNOTSUPP, "Use iptables");
++
+     std::lock_guard guard(mMutex);
+     for (uint32_t uid : appUids) {
+         if (op == BandwidthController::IptOpDelete) {
+@@ -569,6 +587,8 @@ Status TrafficController::updateUidOwnerMap(const std::vector<uint32_t>& appUids
+ 
+ int TrafficController::changeUidOwnerRule(ChildChain chain, uid_t uid, FirewallRule rule,
+                                           FirewallType type) {
++    if (!bpf::isBpfSupported()) return -EOPNOTSUPP;
++
+     Status res;
+     switch (chain) {
+         case DOZABLE:
+@@ -621,6 +641,8 @@ Status TrafficController::replaceRulesInMap(const UidOwnerMatchType match,
+ 
+ Status TrafficController::addUidInterfaceRules(const int iif,
+                                                const std::vector<int32_t>& uidsToAdd) {
++    if (!bpf::isBpfSupported()) return statusFromErrno(EOPNOTSUPP, "Use FirewallController");
++
+     if (!iif) {
+         return statusFromErrno(EINVAL, "Interface rule must specify interface");
+     }
+@@ -636,6 +658,8 @@ Status TrafficController::addUidInterfaceRules(const int iif,
+ }
+ 
+ Status TrafficController::removeUidInterfaceRules(const std::vector<int32_t>& uidsToDelete) {
++    if (!bpf::isBpfSupported()) return statusFromErrno(EOPNOTSUPP, "Use FirewallController");
++
+     std::lock_guard guard(mMutex);
+ 
+     for (auto uid : uidsToDelete) {
+@@ -649,6 +673,8 @@ Status TrafficController::removeUidInterfaceRules(const std::vector<int32_t>& ui
+ 
+ int TrafficController::replaceUidOwnerMap(const std::string& name, bool isAllowlist __unused,
+                                           const std::vector<int32_t>& uids) {
++    if (!bpf::isBpfSupported()) return -EOPNOTSUPP;
++
+     // FirewallRule rule = isAllowlist ? ALLOW : DENY;
+     // FirewallType type = isAllowlist ? ALLOWLIST : DENYLIST;
+     Status res;
+@@ -672,6 +698,8 @@ int TrafficController::replaceUidOwnerMap(const std::string& name, bool isAllowl
+ }
+ 
+ int TrafficController::toggleUidOwnerMap(ChildChain chain, bool enable) {
++    if (!bpf::isBpfSupported()) return -EOPNOTSUPP;
++
+     std::lock_guard guard(mMutex);
+     uint32_t key = UID_RULES_CONFIGURATION_KEY;
+     auto oldConfiguration = mConfigurationMap.readValue(key);
+@@ -709,6 +737,8 @@ int TrafficController::toggleUidOwnerMap(ChildChain chain, bool enable) {
+ }
+ 
+ Status TrafficController::swapActiveStatsMap() {
++    if (!bpf::isBpfSupported()) return statusFromErrno(EOPNOTSUPP, "Using xt_qtaguid");
++
+     std::lock_guard guard(mMutex);
+ 
+     uint32_t key = CURRENT_STATS_MAP_CONFIGURATION_KEY;
+@@ -753,6 +783,7 @@ void TrafficController::setPermissionForUids(int permission, const std::vector<u
+             // Clean up all permission information for the related uid if all the
+             // packages related to it are uninstalled.
+             mPrivilegedUser.erase(uid);
++            if (!bpf::isBpfSupported()) continue;
+             Status ret = mUidPermissionMap.deleteValue(uid);
+             if (!isOk(ret) && ret.code() != ENOENT) {
+                 ALOGE("Failed to clean up the permission for %u: %s", uid, strerror(ret.code()));
+@@ -770,6 +801,8 @@ void TrafficController::setPermissionForUids(int permission, const std::vector<u
+             mPrivilegedUser.erase(uid);
+         }
+ 
++        // talkman no-eBPF: Keep the userspace permission state for socket tagging.
++        if (!bpf::isBpfSupported()) continue;
+         // The map stores all the permissions that the UID has, except if the only permission
+         // the UID has is the INTERNET permission, then the UID should not appear in the map.
+         if (permission != INetd::PERMISSION_INTERNET) {
+@@ -823,6 +856,10 @@ void TrafficController::dump(DumpWriter& dw, bool verbose) {
+     std::lock_guard guard(mMutex);
+     ScopedIndent indentTop(dw);
+     dw.println("TrafficController");
++    if (!bpf::isBpfSupported()) {
++        dw.println("talkman no-eBPF: xt_qtaguid accounting, iptables UID rules");
++        return;
++    }
+ 
+     ScopedIndent indentPreBpfModule(dw);
+ 

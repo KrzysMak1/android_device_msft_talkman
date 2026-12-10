@@ -1,0 +1,145 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: KrzysMak1 <181881039+KrzysMak1@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 21:42:34 +0100
+Subject: [PATCH 1/6] Camera: open the native HAL1 client on request
+ (Camera.openLegacy)
+
+Camera.openLegacy(id, 0x100) and the matching JNI native_setup() halVersion argument route
+to Camera::connectLegacy(), which frameworks/av serves with the restored native HAL1
+CameraClient. Camera.open() is unchanged. Used by the Aparat app for its JPEG-only mode
+on the Lumia 950 (camera.msm8992 is a HAL1+HAL3 vendor HAL).
+
+Base: LineageOS lineage-19.1 3676eb651a39 (2026-11-18).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ core/java/android/hardware/Camera.java | 25 ++++++++++++++++++++-----
+ core/jni/android_hardware_Camera.cpp   | 21 +++++++++++++++------
+ 2 files changed, 35 insertions(+), 11 deletions(-)
+
+diff --git a/core/java/android/hardware/Camera.java b/core/java/android/hardware/Camera.java
+index f7b37aa..539c6fd 100644
+--- a/core/java/android/hardware/Camera.java
++++ b/core/java/android/hardware/Camera.java
+@@ -256,6 +256,9 @@ public class Camera {
+      */
+     public static final int CAMERA_HAL_API_VERSION_3_0 = 0x300;
+ 
++    // Keep up to date with android_hardware_Camera.cpp.
++    private static final int CAMERA_HAL_API_VERSION_NORMAL_CONNECT = -2;
++
+     /**
+      * Hardware face detection. It does not use much CPU.
+      */
+@@ -458,7 +461,7 @@ public class Camera {
+      * Creates a new Camera object to access a particular hardware camera with
+      * given hal API version. If the same camera is opened by other applications
+      * or the hal API version is not supported by this device, this will throw a
+-     * RuntimeException. As of Android 12, HAL version 1 is no longer supported.
++     * RuntimeException. HAL version 1 requires native HAL1 support enabled by the device.
+      * <p>
+      * You must call {@link #release()} when you are done using the camera,
+      * otherwise it will remain locked and be unavailable to other applications.
+@@ -494,6 +497,9 @@ public class Camera {
+      */
+     @UnsupportedAppUsage
+     public static Camera openLegacy(int cameraId, int halVersion) {
++        if (halVersion == CAMERA_HAL_API_VERSION_1_0) {
++            return new Camera(cameraId, halVersion);
++        }
+         if (halVersion < CAMERA_HAL_API_VERSION_3_0) {
+             throw new IllegalArgumentException("Unsupported HAL version " + halVersion);
+         }
+@@ -501,7 +507,7 @@ public class Camera {
+         return new Camera(cameraId);
+     }
+ 
+-    private int cameraInit(int cameraId) {
++    private int cameraInit(int cameraId, int halVersion) {
+         mShutterCallback = null;
+         mRawImageCallback = null;
+         mJpegCallback = null;
+@@ -519,17 +525,25 @@ public class Camera {
+             mEventHandler = null;
+         }
+ 
+-        return native_setup(new WeakReference<Camera>(this), cameraId,
++        return native_setup(new WeakReference<Camera>(this), cameraId, halVersion,
+                 ActivityThread.currentOpPackageName());
+     }
+ 
+     /** used by Camera#open, Camera#open(int) */
+     Camera(int cameraId) {
++        this(cameraId, CAMERA_HAL_API_VERSION_NORMAL_CONNECT);
++    }
++
++    private Camera(int cameraId, int halVersion) {
+         if (cameraId >= getNumberOfCameras()) {
+             throw new RuntimeException("Unknown camera ID");
+         }
+-        int err = cameraInit(cameraId);
++        int err = cameraInit(cameraId, halVersion);
+         if (checkInitErrors(err)) {
++            if (halVersion == CAMERA_HAL_API_VERSION_1_0) {
++                throw new RuntimeException("Failed to open native HAL1 camera " + cameraId
++                        + " (error " + err + ")");
++            }
+             if (err == -EACCES) {
+                 throw new RuntimeException("Fail to connect to camera service");
+             } else if (err == -ENODEV) {
+@@ -593,7 +607,8 @@ public class Camera {
+     }
+ 
+     @UnsupportedAppUsage
+-    private native int native_setup(Object cameraThis, int cameraId, String packageName);
++    private native int native_setup(Object cameraThis, int cameraId, int halVersion,
++            String packageName);
+ 
+     private native final void native_release();
+ 
+diff --git a/core/jni/android_hardware_Camera.cpp b/core/jni/android_hardware_Camera.cpp
+index d51d0df..8e1f0e5 100644
+--- a/core/jni/android_hardware_Camera.cpp
++++ b/core/jni/android_hardware_Camera.cpp
+@@ -556,7 +556,7 @@ static void android_hardware_Camera_getCameraInfo(JNIEnv *env, jobject thiz,
+ 
+ // connect to camera service
+ static jint android_hardware_Camera_native_setup(JNIEnv *env, jobject thiz,
+-    jobject weak_this, jint cameraId, jstring clientPackageName)
++    jobject weak_this, jint cameraId, jint halVersion, jstring clientPackageName)
+ {
+     // Convert jstring to String16
+     const char16_t *rawClientName = reinterpret_cast<const char16_t*>(
+@@ -567,10 +567,19 @@ static jint android_hardware_Camera_native_setup(JNIEnv *env, jobject thiz,
+                             reinterpret_cast<const jchar*>(rawClientName));
+ 
+     int targetSdkVersion = android_get_application_target_sdk_version();
+-    sp<Camera> camera = Camera::connect(cameraId, clientName, Camera::USE_CALLING_UID,
+-                                        Camera::USE_CALLING_PID, targetSdkVersion);
+-    if (camera == NULL) {
+-        return -EACCES;
++    sp<Camera> camera;
++    if (halVersion == CAMERA_HAL_API_VERSION_NORMAL_CONNECT) {
++        camera = Camera::connect(cameraId, clientName, Camera::USE_CALLING_UID,
++                                 Camera::USE_CALLING_PID, targetSdkVersion);
++        if (camera == nullptr) {
++            return -EACCES;
++        }
++    } else {
++        const status_t status =
++                Camera::connectLegacy(cameraId, halVersion, clientName, targetSdkVersion, camera);
++        if (status != OK) {
++            return status;
++        }
+     }
+ 
+     // make sure camera hardware is alive
+@@ -1058,7 +1067,7 @@ static const JNINativeMethod camMethods[] = {
+     "(ILandroid/hardware/Camera$CameraInfo;)V",
+     (void*)android_hardware_Camera_getCameraInfo },
+   { "native_setup",
+-    "(Ljava/lang/Object;ILjava/lang/String;)I",
++    "(Ljava/lang/Object;IILjava/lang/String;)I",
+     (void*)android_hardware_Camera_native_setup },
+   { "native_release",
+     "()V",
