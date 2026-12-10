@@ -1,0 +1,100 @@
+# Where every proprietary file comes from
+
+This table is the technical companion of `docs/EXTRACT.md`. The numbers match
+`sha256-manifest.txt` (515 files; the two `stale` ones are optional). A hash in the manifest is a fact about a file, not
+the file itself, so the manifest can be published.
+
+How the origin was proven: each file of the working tree was compared by SHA-256 with
+the Nexus 5X factory image, and by git blob hash with the public Clark and community
+repositories (see the audit file `vendor-provenance.json` kept by the maintainers).
+"Origin known" below always means "bytes identical to that source".
+
+| Group | Files | Size | Origin (what you must have) | Exact version | `extract-all.sh` option |
+|---|---:|---:|---|---|---|
+| `bullhead` | 256 | 143 MB | Google Nexus 5X factory image. Qualcomm user space: RIL/QMI/IMS stack and daemons, Adreno GL/CL, GNSS (loc/izat/lowi), CNE, DRM (Widevine), audio (acdb), ATFWD. | `bullhead-opm3.171019.014-factory-79f53247.zip`, Android 8.1.0, SHA-256 `79f532473db66f4a494229198d967601e104a4a2f7acbfa246ce512c43926f29`, from `developers.google.com/android/images` (file served from `dl.google.com`). Files come from `vendor.img` (219) and `system.img` (38, including the patched one). | `--bullhead` |
+| `bullhead-patched` | 1 | 14 KB | Same image. `lib64/libvss_nv_core.so` with a 2-byte change (`extract/patches/libvss_nv_core.json`). | same | `--bullhead` |
+| `clark` | 137 | 12.5 MB | Motorola Moto X Style / Pure Edition ("clark"), LineageOS 17.1 vendor blobs: `mm-camera` ISP/3A modules, `mot_imx230` sensor and chromatix libs, IMX230 PDAF, LC898212 actuator libs, `thermal-engine` (+ conf), BT `nvm_tlv_3.2.bin` / `rampatch_tlv_3.2.tlv`, `libacdb*`/`libaudcal`/`libadiertac` (32+64 bit), `libaptX*`, `libOpenCL`. | Repository `TheMuppets/proprietary_vendor_motorola`, branch `lineage-17.1`, commit `e7d7ee73da86b24f2cf626fc7438491bb7dc15b2`. Files are under `clark/proprietary/`. | `--clark` |
+| `clark-patched` | 1 | 112 KB | Clark `vendor/lib/liboemcamera.so`, then the 1-byte change done by `camera/compat/patch_getparm_dispatch.py` (the script pins the input hash). | same commit | `--clark` |
+| `community` | 14 | 14 MB | Files that only exist in the community talkman vendor repository: `cnd`, `msm_irqbalance`, `libril-qc-qmi-1.so` (8 bytes different from the bullhead one), NFC (`nfc_nci.msm8992.so`, NFC HAL impl), `bluetooth.default.so`, `libslimclient`, `libperipheral_client`, `thermal-engine-8992.conf`, `rcsservice.xml`, `qcrilhook.jar`, `ice40.bin`. Their upstream build (not bullhead OPM3, not Clark) is not documented. | Repository `Android4Lumia950/android_vendor_msft_talkman`, branch `lineage-18.1-julian` (tree `4bc7a01f54695440487332583fab8974f6be174d`). Files are under `proprietary/`. | `--community` |
+| `lumia` | 78 | 70 MB | The Lumia 950 itself (Windows 10 Mobile), see below. | Phone RM-1104 (board 4VM_08r), Windows 10 Mobile 1511, build 10586, FFU `RM1104_1078.0053.10586.13169.15218.034DB1_retail_prod_signed.ffu`. Other models or builds give other hashes. | `--lumia` (and `--fwrepo`) |
+| `wifi` + `generated` | 3 | 0.7 MB | `qwlan30.bin`, `otp30.bin` cut from the public linux-firmware file `ath10k/QCA6174/hw3.0/firmware-6.bin`; `wlan-firmware-provenance.json` is written from it. | `firmware-6.bin` SHA-256 `04d3bad5efa3f9fbe3ba53fd3e25fa9b0585ed227eea8111303b4e08861f979d` (firmware version `WLAN.RM.4.4.1-00309-`). Find the linux-firmware revision whose file has this hash. | `--wifi` |
+| `stale` | 2 | 6 KB | `etc/camera/mot_imx230_chromatix.xml` and `msm8992_camera.xml` in the vendor tree. They are our own text files, and `camera/Android.mk` already installs them from `camera/`. Not needed; ignored by the check. | - | - |
+| `ims-derived` | 5 | 1.1 MB | Patched IMS video libraries and the ported IMS app. See "IMS" below. | input hashes in `ims/*-report.md` | `--bullhead`, then manual step |
+| `camera-modified` | 12 | 1.5 MB | Clark camera libraries that the camera work changed after copying (sizes differ from the donor): `mm-qcamera-daemon`, `libmmcamera2_{iface,isp,q3a_core,sensor,stats}_modules`, `libmmcamera_isp_{color_correct40,demux40,gamma44,linearization40,mesh_rolloff44}`, `libmmcamera_mot_imx230`. | Clark commit above, then `patchers/<name>.py` (hash-checked recipe, no Clark bytes stored) | produced by `--clark` |
+| `unknown` | 6 | 0.3 MB | Four de-odexed Qualcomm apps (`CNEService`, `atfwd`, `qcrilmsgtunnel`, `datastatusnotification`) and two `libtime_genoff.so` (32/64 bit). They came from the earlier unofficial talkman ROM zip; the upstream build was not identified. | bundled in `extract/bundled/` (owner decision 10.12.2026) | shipped with origin note |
+
+## Lumia 950 files (group `lumia`)
+
+All are read from your own phone. Names are searched recursively, so the folder layout
+does not matter.
+
+| Needed on the phone | Used for | Result files |
+|---|---|---|
+| `modem.img` of the community Android installer (`installer\DATA\modem.img`, FAT16, 70 MiB), or the folder `image\` taken out of it | modem and MBA firmware | `vendor/firmware/modem.mdt`, `modem.b00..b22` (19), `mba.b00` |
+| `Windows\System32\qcadsp8992.mbn`, `qccpe8992.mbn`, `qcvss8994.mbn` | ADSP, CPE (listen), Venus (video) firmware. The ELF is cut into `.mdt` and `.bNN` pieces by `winfw.py`. | `adsp.*` (15), `cpe.*` (14), `venus.*` (5) in `vendor/firmware/` |
+| `Windows\System32\qcdsp1v28992.mbn` | MBA/DSP image | `qcdsp1v28992.mbn`, `mba.mbn` |
+| `Windows\System32\*_cal_8994.acdb` (8 files) | audio calibration | `etc/acdbdata/*.acdb` |
+| `Windows\System32\Drivers\Data.msc`, `SynaFWVendor1.img`, `rampatch_tlv_3.2.tlv`, `nvm_tlv_3.2.bin` | touch firmware, Bluetooth firmware | `Data.msc`, `SynaFWVendor1.img`, `btfw32.tlv`, `btnv32.bin` |
+| `Windows\System32\Drivers\104541*.dcc` | DCC camera files that hold the OIS (optical stabiliser) firmware in block 17 | the four `bu242*.kar` files |
+| `Windows\System32\Drivers\0AEACA05.dcc`, `0A214000.dcc` | Windows camera tuning (rear, front) | `vendor/etc/camera/windows-rear.dcc`, `windows-front.dcc` |
+| `Windows\System32\Drivers\qccamcore8992.sys`, `Windows\System32\Icaros.dll`, `msvcr120.dll` | memory-mapped copies used by the camera code | `windows-iq-mapped.bin`, `windows-icaros-mapped.bin`, `windows-crt-mapped.bin` |
+
+`--fwrepo` accepts a checkout of `Android4Lumia950/firmware-microsoft-talkman` (branch `main`,
+commit `e9e9fac86db9dfd0a1992062987cfcbfd92403c7`). It holds the same Windows `.mbn`, `.acdb`,
+`Data.msc`, `SynaFWVendor1.img`, `rampatch`/`nvm` files, so it can replace the first rows of
+this table when you do not want to dump a phone. That repository is already pulled by
+`lineage.dependencies` (path `firmware/microsoft/talkman`).
+
+The Windows files for `qccamcore8992.sys` (`windows-iq-mapped.bin`) were reproduced and
+compared byte for byte. `Icaros.dll` and `msvcr120.dll` mapping follows the same code but
+could not be re-checked here because the dump was not available; the hash check at the end
+tells you.
+
+## IMS (group `ims-derived`)
+
+* `ims/prebuilt/vendor/{lib,lib64}/lib-imsvt.so` and `libimsmedia_jni.so`: bullhead libraries with a
+  few patched constants. `extract-all.sh` runs the existing `ims/patch_video_blobs.py`
+  after `--bullhead`. Done automatically; result is checked by hash.
+* `ims/prebuilt/ims.apk`: the bullhead `vendor/app/ims/ims.apk` (SHA-256
+  `528f9d913aa5ca70cf8c64265ead893990d43fc41b8b386ffb6e6fbc4670936f`) ported to Android 12L by
+  `ims/port_ims_apk.py`. That script needs the framework jars of a finished build and the
+  smali tools. `extract-all.sh --bullhead` saves the input apk as
+  `extract/out/ims-input/ims.apk`. After your first build, port it (see `docs/EXTRACT.md`,
+  "IMS app"). The expected output hash is in the manifest.
+
+## Why these files cannot be shipped
+
+They are Qualcomm, Microsoft/Nokia, Motorola, LG and Google property. Public mirrors exist
+on code-hosting sites, but that does not give anyone the right to copy them again, and a
+mirror can vanish. The Windows files are in addition copied out of your own phone image.
+The project therefore ships only scripts, hashes and tiny byte-patches (offsets and values,
+no vendor code).
+
+## Per-unit data (never extracted at build time)
+
+Camera NVM/OTP (lens-shading, white balance, autofocus calibration), factory camera settings
+and the modem EFS/NV data are different in every phone. The ROM reads them from the phone
+at runtime. Two files of this kind sat in the maintainers' working tree
+(`etc/camera/windows-factory-front.bin`, `windows-factory-rear.bin`); they are
+deliberately NOT in the manifest and must not be published.
+
+## Known gaps (honest list)
+
+1. `camera-modified` (12 files): produced from pristine Clark by `extract/patchers/` (each patcher
+   checks the input and output SHA-256). Recipes are generated (`patchers/make_patch.py`); they hold
+   only new ELF tables, short names, our own hook code and small edits (longest literal run 229
+   bytes). Seven of them are LIEF relayouts of the Clark library whose exact bytes depend on the
+   original maintainer build; if the camera work changes one of these files again, regenerate its
+   patcher and the manifest hash together.
+2. `unknown` (6 files): origin not identified; shipped in `extract/bundled/` with an origin note
+   (owner decision, 10.12.2026). See `bundled/README.md`.
+3. `community` (14 files): upstream build of these is undocumented; the repository could be
+   removed or have licence limits. Keep a copy of the pinned commit.
+4. `lumia`, modem set: taken from the community installer's `modem.img`; direct extraction
+   from the phone's own partitions was not verified by the project.
+5. `windows-iq-mapped.bin`, `windows-icaros-mapped.bin`, `windows-crt-mapped.bin`: all three verified byte for
+   byte from a full RM-1104 phone dump (MainOS partition, 10.12.2026). `msvcr120.dll` is stored with Windows
+   "system compression" (WOF); `wof.py` decompresses it, and `winfw.pe_rebase` applies its relocations for
+   load address 0x40000000, which is how the camera tools expect it.
+6. Disk-image input to `--lumia` (FFU, whole-disk image) is not read directly; give a folder
+   or a NTFS/FAT partition image (see guide).

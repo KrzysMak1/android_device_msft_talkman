@@ -286,8 +286,6 @@ vendor/lib/libmmcamera_faceproc.so
 vendor/lib/libmmcamera_imglib.so
 # dlopen()d by name from libmmcamera_imglib.so and libmmcamera2_imglib_modules.so
 # above, and vendor.prop sets persist.camera.eis.enable=1.
-vendor/lib/libgoog_rownr.so
-vendor/lib/libgoog_eis_armeabi-v7a.so
 vendor/lib/libmmcamera_isp_abf44.so
 vendor/lib/libmmcamera_isp_bcc44.so
 vendor/lib/libmmcamera_isp_be_stats44.so
@@ -439,8 +437,6 @@ vendor/lib64/liblowi_client.so
 vendor/lib64/liblowi_wifihal.so
 vendor/lib64/liblqe.so
 vendor/lib64/libmdsprpc.so
-vendor/lib64/libmmcamera2_q3a_core.so
-vendor/lib64/libmmcamera2_stats_algorithm.so
 vendor/lib64/libnetmgr.so
 vendor/lib64/libperipheral_client.so
 vendor/lib64/libqcci_legacy.so
@@ -516,3 +512,26 @@ vendor/firmware/venus.b01
 vendor/firmware/venus.b02
 vendor/firmware/venus.b03
 vendor/firmware/venus.b04
+
+# Verified matching Clark camera plugins and required runtime ELF dependencies.
+vendor/lib/libEGL_adreno.so
+vendor/lib/libOpenCL.so
+vendor/lib/libfastcvadsp_stub.so
+vendor/lib/libmdmdetect.so
+vendor/lib/libmmcamera_cac2_lib.so
+vendor/lib/libmmcamera_chromaflash_lib.so
+vendor/lib/libmmcamera_optizoom_lib.so
+vendor/lib/libmmcamera_stillmore_lib.so
+vendor/lib/libmmcamera_trueportrait_lib.so
+vendor/lib/libmmcamera_ubifocus_lib.so
+vendor/lib/libqmi_cci.so
+vendor/lib/libqmi_common_so.so
+vendor/lib64/libEGL_adreno.so
+vendor/lib64/libmdmdetect.so
+vendor/lib64/libqmi_cci.so
+vendor/lib64/libqmi_common_so.so
+
+vendor/etc/camera/windows-iq-mapped.bin
+
+vendor/etc/camera/windows-rear.dcc
+vendor/etc/camera/windows-front.dcc

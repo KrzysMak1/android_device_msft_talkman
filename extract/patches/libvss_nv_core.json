@@ -1,0 +1,12 @@
+{
+  "comment": "Two-byte change applied to the Nexus 5X (bullhead OPM3.171019.014) 64-bit libvss_nv_core.so. Only offsets and byte values are stored here, no vendor code.",
+  "base_sha256": "55db8dad0c46ec66cabae436524a774033817be1e4e3efe736f72fa31f2d1437",
+  "edits": [
+    [
+      3780,
+      "f603",
+      "7600"
+    ]
+  ],
+  "result_sha256": "78d27e3fdbc42f4c3be68377cec7b7fabed6cb9c18905be721e4f64aff176dd7"
+}

@@ -51,6 +51,59 @@ fi
 
 mkdir -p "${OUT_BASE}"
 
+# Runtime vendor aliases for exactly these files now point to system storage.
+# Their proprietary source paths stay vendor/firmware/<name>.
+MODEM_FIRMWARE_FILES=(
+  modem.mdt modem.b00 modem.b01 modem.b03 modem.b04 modem.b05 modem.b06
+  modem.b07 modem.b08 modem.b09 modem.b10 modem.b11 modem.b12 modem.b13
+  modem.b14 modem.b18 modem.b19 modem.b20 modem.b22
+)
+
+# Resolve every offline symlink inside the supplied dump. Absolute link targets
+# are rooted in the dump, never in the host's /system or another host path.
+resolve_dump_file() {
+  python3 - "$@" <<'PY'
+import os, pathlib, sys
+
+root = pathlib.Path(sys.argv[1]).resolve(strict=True)
+for relative in sys.argv[2:]:
+    current = root
+    pending = list(pathlib.PurePosixPath(relative).parts)
+    links = 0
+    valid = True
+    while pending:
+        part = pending.pop(0)
+        if part in ("", ".", "/"):
+            continue
+        if part == "..":
+            if current == root:
+                valid = False
+                break
+            current = current.parent
+            continue
+        candidate = current / part
+        try:
+            if candidate.is_symlink():
+                links += 1
+                if links > 40:
+                    valid = False
+                    break
+                target = os.readlink(candidate)
+                if target.startswith("/"):
+                    current = root
+                pending = list(pathlib.PurePosixPath(target).parts) + pending
+            else:
+                current = candidate
+        except OSError:
+            valid = False
+            break
+    if valid and current.is_file() and not current.is_symlink():
+        print(current)
+        sys.exit(0)
+sys.exit(1)
+PY
+}
+
 copy_one() {
   local dest="$1"
   dest="${dest#/}"
@@ -65,29 +118,37 @@ copy_one() {
     return 0
   fi
 
-  local src_file=""
+  local src_file="" storage="" name
+  for name in "${MODEM_FIRMWARE_FILES[@]}"; do
+    if [[ "${dest}" == "vendor/firmware/${name}" ]]; then
+      storage="system/etc/firmware/talkman/${name}"
+      break
+    fi
+  done
+  local -a source_paths=()
+  if [[ -n "${storage}" ]]; then
+    # Normal dump and system-as-root layouts; prefer the real system payload.
+    source_paths+=("${storage}" "system/${storage}")
+  fi
+  source_paths+=("${dest}" "system/${dest}")
   if [[ -n "${SRC}" ]]; then
-    if [[ -f "${SRC}/${dest}" ]]; then
-      src_file="${SRC}/${dest}"
-    elif [[ -f "${SRC}/system/${dest}" ]]; then
-      src_file="${SRC}/system/${dest}"
-    elif [[ "${dest}" == vendor/* && -f "${SRC}/${dest}" ]]; then
-      src_file="${SRC}/${dest}"
-    elif [[ "${dest}" == vendor/* && -f "${SRC}/system/${dest}" ]]; then
-      src_file="${SRC}/system/${dest}"
-    else
+    if ! src_file="$(resolve_dump_file "${SRC}" "${source_paths[@]}")"; then
       echo "missing in dump: ${dest}" >&2
       return 1
     fi
   else
-    local tmp
+    local tmp relative pulled=0
     tmp="$(mktemp)"
-    if ! adb pull "/${dest}" "${tmp}" >/dev/null 2>&1; then
-      if ! adb pull "/system/${dest}" "${tmp}" >/dev/null 2>&1; then
-        rm -f "${tmp}"
-        echo "missing on device: ${dest}" >&2
-        return 1
+    for relative in "${source_paths[@]}"; do
+      if adb pull "/${relative}" "${tmp}" >/dev/null 2>&1; then
+        pulled=1
+        break
       fi
+    done
+    if [[ "${pulled}" -eq 0 ]]; then
+      rm -f "${tmp}"
+      echo "missing on device: ${dest}" >&2
+      return 1
     fi
     src_file="${tmp}"
   fi
@@ -153,5 +214,30 @@ if [[ "${fail}" -ne 0 ]]; then
   echo "extract-files.sh: some blobs were missing (real dump required, no sim)." >&2
   exit 1
 fi
+
+# Keep parameter GET distinct from the kernel's G_SESSION_ID control. The
+# patch rejects unknown donors and is idempotent for a pull from this ROM.
+python3 "${MY_DIR}/camera/compat/patch_getparm_dispatch.py" \
+  "${OUT_BASE}/vendor/lib/liboemcamera.so"
+
+# Preserve original AF/PLT addresses while adding the guarded AUTO AWB bridge.
+# Accept only the pinned donor or this exact already-patched output.
+python3 "${MY_DIR}/camera/windows_awb/patch_stats_awb.py" \
+  "${OUT_BASE}/vendor/lib/libmmcamera2_stats_modules.so" \
+  "${OUT_BASE}/vendor/lib/libmmcamera2_stats_modules.so"
+
+# The integrated original-AF core from this ROM/checkpoint is required. Route
+# only its pinned undefined AIS import to the transparent native-timing bridge.
+# This rejects an unknown donor rather than relocating verified AF addresses.
+python3 "${MY_DIR}/camera/windows_aec/patch_ais_import.py" \
+  "${OUT_BASE}/vendor/lib/libmmcamera2_q3a_core.so" \
+  "${OUT_BASE}/vendor/lib/libmmcamera2_q3a_core.so"
+
+# Keep the native AEC callbacks and decisions, with a lifetime-tracked sensor
+# configuration observer for global original AWB during public manual AE.
+# Equal-length/equal-GNU-hash rename preserves all native code and addresses.
+python3 "${MY_DIR}/camera/windows_aec/patch_aec_callbacks.py" \
+  "${OUT_BASE}/vendor/lib/libmmcamera2_q3a_core.so" \
+  "${OUT_BASE}/vendor/lib/libmmcamera2_q3a_core.so"
 
 "${MY_DIR}/setup-makefiles.sh"

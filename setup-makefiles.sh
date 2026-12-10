@@ -62,6 +62,48 @@ for mk in sorted(mk_dir.glob("talkman-*.mk")):
                 pass
             copy_dests.add(dest.rstrip("\\").strip())
 
+# Exactly nineteen modem payloads are stored in system with runtime vendor
+# aliases. Validate the ledger and registration before normalizing paths.
+modem_names = (
+    "modem.mdt", "modem.b00", "modem.b01", "modem.b03", "modem.b04",
+    "modem.b05", "modem.b06", "modem.b07", "modem.b08", "modem.b09",
+    "modem.b10", "modem.b11", "modem.b12", "modem.b13", "modem.b14",
+    "modem.b18", "modem.b19", "modem.b20", "modem.b22",
+)
+ledger = (mk_dir / "modem-firmware-files.txt").read_text().splitlines()
+if len(ledger) != 19 or len(set(ledger)) != 19 or set(ledger) != set(modem_names):
+    sys.exit("modem firmware ledger must contain exactly the nineteen expected basenames")
+storage_to_logical = {
+    "system/etc/firmware/talkman/" + name: "vendor/firmware/" + name
+    for name in modem_names
+}
+storage_seen = {p for p in copy_dests if p.startswith("system/etc/firmware/talkman/")}
+if storage_seen != set(storage_to_logical):
+    sys.exit("modem storage COPY_FILES do not match the nineteen-entry symlink ledger")
+if set(storage_to_logical.values()) & copy_dests:
+    sys.exit("modem runtime aliases must not also be regular vendor COPY_FILES")
+android_mk = (mk_dir / "Android.mk").read_text()
+registration = " ".join(android_mk.replace("\\\n", " ").split())
+required = [
+    "TALKMAN_VENDOR_PATH := $(call my-dir)",
+    "TALKMAN_MODEM_FIRMWARE_FILES := $(strip $(shell cat $(TALKMAN_VENDOR_PATH)/modem-firmware-files.txt))",
+    "$(foreach talkman_modem_name,$(TALKMAN_MODEM_FIRMWARE_FILES), $(call symlink-file,$(TARGET_OUT)/etc/firmware/talkman/$(talkman_modem_name),/system/etc/firmware/talkman/$(talkman_modem_name),$(TARGET_OUT_VENDOR)/firmware/$(talkman_modem_name)))",
+    "ALL_DEFAULT_INSTALLED_MODULES += $(addprefix $(TARGET_OUT_VENDOR)/firmware/,$(TALKMAN_MODEM_FIRMWARE_FILES))",
+]
+if any(needle not in registration for needle in required):
+    sys.exit("modem symlink registration or explicit system prerequisites are missing")
+copy_dests = {storage_to_logical.get(p, p) for p in copy_dests}
+print("modem storage paths / runtime aliases:", len(storage_seen), "/", len(ledger))
+
+# camera/Android.mk builds these ETC modules from device camera/ sources.
+# Count their installed destinations without duplicating PRODUCT_COPY_FILES.
+copy_dests.update({
+    "vendor/etc/camera/msm8992_camera.xml",
+    "vendor/etc/camera/mot_imx230_chromatix.xml",
+    "system/etc/camera/msm8992_camera.xml",
+    "system/etc/camera/mot_imx230_chromatix.xml",
+})
+
 listed_set = set(listed)
 
 # Dests installed from a blob that is already listed, under a second name.
