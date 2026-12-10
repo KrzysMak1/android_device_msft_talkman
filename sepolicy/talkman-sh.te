@@ -5,8 +5,8 @@ type talkman-sh_exec, exec_type, file_type, vendor_file_type;
 init_daemon_domain(talkman-sh)
 
 # Access to /data/misc/radio/*
-allow talkman-sh radio_data_file:file create_file_perms;
-allow talkman-sh radio_data_file:dir create_dir_perms;
+allow talkman-sh radio_core_data_file:file create_file_perms;
+allow talkman-sh radio_core_data_file:dir create_dir_perms;
 
 # Chwon /data/misc/radio/modem_config
 allow talkman-sh self:capability chown;

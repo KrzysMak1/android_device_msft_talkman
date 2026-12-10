@@ -2,6 +2,10 @@
 # (e.g., LocationManager)
 qmux_socket(system_server)
 
+# system_server creates groups on behalf of non-root app/WebView zygotes.
+allow system_server cgroup:dir create_dir_perms;
+allow system_server cgroup:file setattr;
+
 allow system_server self:netlink_socket create_socket_perms_no_ioctl;
 
 allow system_server per_mgr_service:service_manager find;
@@ -51,3 +55,6 @@ allow system_server crash_dump:process getpgid;
 allow system_server sysfs_leds:file write;
 
 binder_call(system_server, hal_camera_default)
+
+# LumiaColorProfileController: Windows colour profile on the MDSS PCC (opt-in)
+allow system_server sysfs_livedisplay_tuneable:file rw_file_perms;

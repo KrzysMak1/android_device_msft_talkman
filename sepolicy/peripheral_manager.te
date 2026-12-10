@@ -37,3 +37,7 @@ allow per_mgr sysfs_msm_subsys:lnk_file { read open };
 binder_call(per_mgr, per_mgr);
 
 allow per_mgr subsys_modem_device:chr_file r_file_perms;
+
+# vendor.qcom.PeripheralManager lives on /dev/vndbinder (libtalkman_pm_vndbinder).
+vndbinder_use(per_mgr)
+allow per_mgr per_mgr_vndservice:service_manager { add find };

@@ -37,9 +37,12 @@ allow thermal-engine sysfs_leds:file rw_file_perms;
 allow thermal-engine sysfs_battery:dir search;
 allow thermal-engine sysfs_battery:file rw_file_perms;
 allow thermal-engine sysfs_batteryinfo:dir r_dir_perms;
+allow thermal-engine sysfs_batteryinfo:lnk_file read;
 allow thermal-engine sysfs_batteryinfo:file rw_file_perms;
 
 r_dir_file(thermal-engine, sysfs_msm_subsys)
 r_dir_file(thermal-engine, sysfs_leds)
 
 allow thermal-engine vendor_file:dir r_dir_perms;
+
+get_prop(thermal-engine, vendor_talkman_perf_prop)

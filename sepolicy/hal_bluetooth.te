@@ -21,3 +21,6 @@ allow hal_bluetooth vendor_firmware_file:file r_file_perms;
 allow hal_bluetooth vendor_file:dir r_dir_perms;
 allow hal_bluetooth vendor_file:file r_file_perms;
 
+
+get_prop(hal_bluetooth, vendor_talkman_bluetooth_prop)
+get_prop(bluetooth, vendor_talkman_bluetooth_prop)

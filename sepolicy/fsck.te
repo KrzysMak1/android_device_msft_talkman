@@ -1,3 +1,6 @@
 allow fsck block_device:blk_file ioctl;
 allow fsck fsck:blk_file read;
 allow fsck persist_block_device:blk_file rw_file_perms;
+
+# Follow the power_supply symlink path during filesystem checks.
+allow fsck sysfs_batteryinfo:dir search;

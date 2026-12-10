@@ -4,5 +4,60 @@ sys.keymaster.       u:object_r:qseecomtee_prop:s0
 radio.atfwd.         u:object_r:radio_atfwd_prop:s0
 sys.ims.             u:object_r:qcom_ims_prop:s0
 sensors.contexthub.  u:object_r:contexthub_prop:s0
-net.r_rmnet          u:object_r:net_radio_prop:s0
+net.r_rmnet          u:object_r:talkman_rmnet_prop:s0
 persist.vendor.timeadjust          u:object_r:vendor_timekeep_prop:s0
+vendor.rild.libpath   u:object_r:talkman_rild_prop:s0 exact string
+ctl.vendor.ril-daemon u:object_r:ctl_rildaemon_prop:s0 exact string
+ro.lmk.use_psi u:object_r:lmkd_config_prop:s0 exact bool
+
+# Legacy Qualcomm names used by the Talkman HALs and daemons.
+audio_hal.period_size                         u:object_r:vendor_talkman_audio_prop:s0 exact string
+persist.speaker.prot.enable                   u:object_r:vendor_talkman_audio_prop:s0 exact string
+ro.qc.sdk.audio.fluencetype                   u:object_r:vendor_talkman_audio_prop:s0 exact string
+persist.bt.enableAptXHD                       u:object_r:vendor_talkman_bluetooth_prop:s0 exact string
+persist.vendor.bt.a2dp_offload_cap            u:object_r:vendor_talkman_bluetooth_prop:s0 exact string
+persist.vendor.btstack.a2dp_offload_cap       u:object_r:vendor_talkman_bluetooth_prop:s0 exact string
+qcom.bluetooth.soc                            u:object_r:vendor_talkman_bluetooth_prop:s0 exact string
+camera.show_roi.pdaf                          u:object_r:vendor_talkman_camera_pdaf_prop:s0 exact string
+persist.camera.HAL3.enabled                   u:object_r:vendor_talkman_camera_prop:s0 exact string
+persist.camera.cpp.debug.mask                 u:object_r:vendor_talkman_camera_prop:s0 exact string
+persist.camera.ducati.dpcm                    u:object_r:vendor_talkman_camera_prop:s0 exact string
+persist.camera.ducati.expmode                 u:object_r:vendor_talkman_camera_prop:s0 exact string
+persist.camera.eis.enable                     u:object_r:vendor_talkman_camera_prop:s0 exact string
+persist.camera.global.debug                   u:object_r:vendor_talkman_camera_prop:s0 exact string
+persist.camera.hal.debug                      u:object_r:vendor_talkman_camera_prop:s0 exact string
+persist.camera.is_type                        u:object_r:vendor_talkman_camera_prop:s0 exact string
+persist.camera.mct.debug                      u:object_r:vendor_talkman_camera_prop:s0 exact string
+persist.camera.pdaf.enable                    u:object_r:vendor_talkman_camera_prop:s0 exact string
+persist.camera.raw.packdiag                   u:object_r:vendor_talkman_camera_prop:s0 exact string
+persist.camera.sensor.debug                   u:object_r:vendor_talkman_camera_prop:s0 exact string
+persist.camera.stats.debug                    u:object_r:vendor_talkman_camera_prop:s0 exact string
+persist.camera.tnr.preview                    u:object_r:vendor_talkman_camera_prop:s0 exact string
+persist.camera.tnr.video                      u:object_r:vendor_talkman_camera_prop:s0 exact string
+persist.camera.talkman.                       u:object_r:vendor_talkman_camera_prop:s0 prefix string
+persist.hwc.mdpcomp.enable                    u:object_r:vendor_talkman_display_prop:s0 exact string
+ro.vendor.extension_library                   u:object_r:vendor_talkman_perf_prop:s0 exact string
+persist.qcril.disable_retry                   u:object_r:vendor_talkman_qcril_prop:s0 exact string
+persist.vendor.talkman.ril.audio_hal           u:object_r:vendor_talkman_qcril_prop:s0 exact bool
+vidc.debug.perf.mode                          u:object_r:vendor_talkman_video_prop:s0 exact string
+vidc.enc.dcvs.extra-buff-count                u:object_r:vendor_talkman_video_prop:s0 exact string
+
+# Init publishes these service states. Use exact entries alongside the platform fallback.
+
+# Generated ODM metadata shares the platform type for the other ODM build keys.
+ro.odm.build.id                               u:object_r:build_odm_prop:s0 exact string
+ro.odm.build.tags                             u:object_r:build_odm_prop:s0 exact string
+ro.odm.build.type                             u:object_r:build_odm_prop:s0 exact string
+ro.odm.build.version.release                  u:object_r:build_odm_prop:s0 exact string
+ro.odm.build.version.release_or_codename      u:object_r:build_odm_prop:s0 exact string
+ro.odm.build.version.sdk                      u:object_r:build_odm_prop:s0 exact int
+ro.odm.product.cpu.abilist                    u:object_r:build_odm_prop:s0 exact string
+ro.odm.product.cpu.abilist32                  u:object_r:build_odm_prop:s0 exact string
+ro.odm.product.cpu.abilist64                  u:object_r:build_odm_prop:s0 exact string
+
+# Wi-Fi HAL publishes these two version strings.
+vendor.wlan.driver.version                    u:object_r:vendor_talkman_wifi_version_prop:s0 exact string
+vendor.wlan.firmware.version                  u:object_r:vendor_talkman_wifi_version_prop:s0 exact string
+
+# Boot recorder switch.
+persist.vendor.talkman.bootlog                 u:object_r:vendor_talkman_bootlog_prop:s0 exact bool

@@ -45,3 +45,7 @@ allow tee time_daemon:unix_stream_socket connectto;
 # allow tee to access data partition
 allow tee system_data_file:dir r_dir_perms;
 allow tee vendor_file:dir r_dir_perms;
+
+# Traverse eMMC sysfs to read raw_rpmb_size_mult during QSEE startup.
+allow tee sysfs_mmc:dir search;
+allow tee sysfs_talkman_rpmb_size:file r_file_perms;

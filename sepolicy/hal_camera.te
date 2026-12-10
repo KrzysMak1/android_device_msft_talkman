@@ -30,3 +30,12 @@ allow hal_camera sysfs_camera:file r_file_perms;
 allow hal_camera sysfs_leds:dir r_dir_perms;
 allow hal_camera sysfs_leds:file rw_file_perms;
 allow hal_camera sysfs_leds:lnk_file r_file_perms;
+
+# The passthrough camera provider also runs inside cameraserver.
+get_prop(cameraserver, vendor_talkman_camera_prop)
+get_prop(cameraserver, vendor_talkman_perf_prop)
+get_prop(cameraserver, vendor_talkman_video_prop)
+
+# v20 wineis observation (persist.camera.talkman.wineis=1, default off): the
+# passthrough HAL inside cameraserver subscribes to the framework sensor service.
+allow cameraserver fwk_sensor_hwservice:hwservice_manager find;

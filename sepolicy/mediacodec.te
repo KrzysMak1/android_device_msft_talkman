@@ -4,3 +4,5 @@ allow mediacodec kernel:system module_request;
 # Fixes various issues with video processing
 allow mediacodec debugfs_kgsl:dir { search read open };
 allow mediacodec debugfs_kgsl:file { write getattr setattr };
+
+get_prop(mediacodec, vendor_talkman_video_prop)

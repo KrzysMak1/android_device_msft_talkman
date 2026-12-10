@@ -1,4 +1,6 @@
 allow init tmpfs:lnk_file create_file_perms;
+# Mount the cpuacct hierarchy on /acct.
+allow init cgroup:dir mounton;
 allow init kernel:system { module_request };
 allow init sysfs_g_android_param:dir search;
 allow init sysfs_g_android_param:file rw_file_perms;
@@ -6,7 +8,9 @@ allow init sysfs_lge_handle_panic_param:dir search;
 allow init sysfs_lge_handle_panic_param:file rw_file_perms;
 allow init sysfs_usb:file { open read write getattr setattr };
 allow init sysfs_usb:dir r_dir_perms;
-allow init init-usb-sh_exec:file { read open getattr execute execute_no_trans };
+userdebug_or_eng(`
+    allow init init-usb-sh_exec:file { read open getattr execute execute_no_trans };
+')
 allow init sysfs_devices_block:dir { search open };
 allow init sysfs_devices_block:file { read write open getattr setattr };
 allow init sysfs_wlan_fwpath:file { read open write getattr setattr open };
@@ -21,8 +25,10 @@ allow init sysfs_rfkill0:file { read open write getattr setattr };
 allow init sysfs_rfkill0:lnk_file rw_file_perms;
 
 # init.talkman.bt.sh (post-fs exec): persist BD_ADDR chmod / strip sample / OTP
-allow init vendor_shell_exec:file { read open getattr execute execute_no_trans };
-allow init vendor_toolbox_exec:file rx_file_perms;
+userdebug_or_eng(`
+    allow init vendor_shell_exec:file { read open getattr execute execute_no_trans };
+    allow init vendor_toolbox_exec:file rx_file_perms;
+')
 allow init persist_file:file { read write getattr setattr unlink };
 
 allow init sysfs:file { setattr getattr };
@@ -51,7 +57,9 @@ allow init persist_file:dir { search write add_name relabelfrom };
 allow init persist_camera_file:dir create_dir_perms;
 
 # chmod /vendor/etc/gps.conf izat.conf (on boot + post-fs-data)
-allow init gps_conf_file:file { getattr setattr };
+userdebug_or_eng(`
+    allow init gps_conf_file:file { getattr setattr };
+')
 allow init firmware_file:dir mounton;
 
 # mkdir /data/misc/camera, /data/vendor/camera (qcamerasvr)
@@ -81,3 +89,11 @@ allow init sysfs_battery:lnk_file r_file_perms;
 allow init sysfs_batteryinfo:dir r_dir_perms;
 allow init sysfs_batteryinfo:file rw_file_perms;
 allow init sysfs_batteryinfo:lnk_file r_file_perms;
+
+# Lumia colour profile: read-only mount of DPP, copy of the display calibration to /data/system/lumia
+allow init talkman_dpp_file:filesystem { mount unmount relabelfrom relabelto };
+allow init talkman_dpp_file:dir { search getattr read open mounton };
+allow init talkman_dpp_file:file r_file_perms;
+
+# /mnt/vendor/dpp is created on the mnt_vendor tmpfs and mounted over (post-fs-data).
+allow init mnt_vendor_file:dir mounton;

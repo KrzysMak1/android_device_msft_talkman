@@ -51,6 +51,11 @@ allow camera input_device:chr_file r_file_perms;
 # Find sensorservice
 allow camera sensorservice_service:service_manager find;
 
+# The AF worker is a client of the framework's HIDL SensorService. Its
+# accel event queue delivers oneway callbacks from system_server.
+allow camera fwk_sensor_hwservice:hwservice_manager find;
+allow system_server camera:binder call;
+
 # /persist/camera (init.talkman.rc mkdir 0770 camera camera)
 allow camera persist_file:dir search;
 allow camera persist_camera_file:dir rw_dir_perms;
@@ -79,3 +84,7 @@ allow camera vendor_file:lnk_file r_file_perms;
 # labeled camera_config_file. No slave-id in XML. init.te unchanged.
 allow camera vendor_configs_file:dir r_dir_perms;
 r_dir_file(camera, camera_config_file)
+
+get_prop(camera, vendor_talkman_camera_prop)
+get_prop(camera, vendor_talkman_perf_prop)
+set_prop(camera, vendor_talkman_camera_pdaf_prop)

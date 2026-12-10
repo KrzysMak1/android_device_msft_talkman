@@ -1,17 +1,24 @@
 # rild domain policy (bullhead). rild is installed by
 # build/make/target/product/telephony_vendor.mk (/vendor/bin/hw/rild,
-# rild.legacy.rc) and loads /vendor/lib64/libril-qc-qmi-1.so. Single SIM.
+# rild.rc overridden by zz-talkman-rild.rc) and loads /vendor/lib64/libril-qc-qmi-1.so. Single SIM.
 # Do not flip enforcing. init.te unchanged.
-# radio_data_file is core_data_file_type; vendor rild is not coredomain.
+# radio_core_data_file is core_data_file_type; vendor rild is not coredomain.
 # full_treble_only neverallow is exempted the same way as location.te.
 
 binder_call(rild, audioserver)
 binder_call(rild, mediaserver)
 binder_use(rild)
 binder_service(rild)
+get_prop(rild, talkman_rild_prop)
 
 # Grant access to Qualcomm MSM Interface (QMI) radio sockets to RILD
 qmux_socket(rild)
+
+# The Oreo IMS app in the phone process talks to exactly this qcril socket.
+type talkman_ims_socket, file_type;
+type_transition rild qmuxd_socket:sock_file talkman_ims_socket "rild_ims0";
+allow rild talkman_ims_socket:sock_file { create getattr setattr unlink };
+allow radio talkman_ims_socket:sock_file write;
 
 # whitelist qualcomm specific ioctls
 allow rild self:socket ioctl;
@@ -45,9 +52,9 @@ allow rild time_daemon:unix_stream_socket connectto;
 # libril-qc-qmi-1.so sourced /data/misc/radio/qcril.db. search is the
 # path-walk bit (not in the AVC set). Not permissive=1.
 typeattribute rild data_between_core_and_vendor_violators;
-allow rild radio_data_file:dir { getattr write add_name read open remove_name search };
-allow rild radio_data_file:file { getattr read write open ioctl lock create unlink };
-allow rild radio_data_file:lnk_file read;
+allow rild radio_core_data_file:dir { getattr write add_name read open remove_name search };
+allow rild radio_core_data_file:file { getattr read write open ioctl lock create unlink };
+allow rild radio_core_data_file:lnk_file read;
 
 userdebug_or_eng(`
   allow rild ssr_device:chr_file { open read };
@@ -63,3 +70,15 @@ allow rild diag_device:chr_file rw_file_perms;
 # allow rild to use qualcomm's socket ipc ioctls
 allow rild self:socket ioctl;
 allowxperm rild self:socket ioctl msm_sock_ipc_ioctls;
+
+# Peripheral manager on /dev/vndbinder: vote for the modem.
+vndbinder_use(rild)
+allow rild per_mgr_vndservice:service_manager find;
+binder_call(rild, per_mgr)
+binder_call(per_mgr, rild)
+
+# qcril's voice parameters use the primary Audio HAL on hwbinder.
+hal_client_domain(rild, hal_audio)
+get_prop(rild, vendor_talkman_qcril_prop)
+
+# talkman-rild-wait.sh checks this service state via /system/bin/sh.

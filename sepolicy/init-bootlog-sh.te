@@ -1,0 +1,28 @@
+# talkman boot black box (init.talkman.bootlog.sh): logcat, dmesg and
+# getprop snapshots into /cache/talkman-bootlog. The device runs permissive;
+# these rules cover the expected accesses so the log stays readable.
+type init-talkman-bootlog-sh, domain;
+type init-talkman-bootlog-sh_exec, exec_type, file_type, vendor_file_type;
+
+init_daemon_domain(init-talkman-bootlog-sh)
+
+allow init-talkman-bootlog-sh vendor_shell_exec:file rx_file_perms;
+allow init-talkman-bootlog-sh vendor_toolbox_exec:file rx_file_perms;
+allow init-talkman-bootlog-sh vendor_file:dir r_dir_perms;
+
+allow init-talkman-bootlog-sh cache_file:dir create_dir_perms;
+allow init-talkman-bootlog-sh cache_file:file create_file_perms;
+
+read_logd(init-talkman-bootlog-sh)
+allow init-talkman-bootlog-sh kernel:system syslog_read;
+allow init-talkman-bootlog-sh pstorefs:dir r_dir_perms;
+allow init-talkman-bootlog-sh pstorefs:file r_file_perms;
+
+
+# The recorder reads only its switch and the platform boot-completion flag.
+get_prop(init-talkman-bootlog-sh, vendor_talkman_bootlog_prop)
+get_prop(init-talkman-bootlog-sh, boot_status_prop)
+
+allow init-talkman-bootlog-sh { proc_cmdline proc_uptime }:file r_file_perms;
+allow init-talkman-bootlog-sh kmsg_device:chr_file { getattr open read };
+allow init-talkman-bootlog-sh logdr_socket:sock_file getattr;

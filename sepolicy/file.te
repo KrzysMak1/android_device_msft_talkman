@@ -7,6 +7,7 @@ type sysfs_power_management, fs_type, sysfs_type;
 type sysfs_surfaceflinger, fs_type, sysfs_type;
 
 type sysfs_rndis, fs_type, sysfs_type;
+type talkman_proc_swappiness, fs_type, proc_type;
 
 # file type for irqbalance socket
 type msm_irqbalance_socket, file_type;
@@ -127,3 +128,9 @@ type wifihal_socket, file_type;
 # type for init
 type sysfs_rfkill0, fs_type, sysfs_type;
 type sysfs_poweroff, sysfs_type, fs_type;
+
+# DPP partition (factory calibration), mounted read-only by init only to copy display calibration
+type talkman_dpp_file, fs_type, contextmount_type;
+
+# Read-only RPMB geometry reported by the eMMC driver.
+type sysfs_talkman_rpmb_size, fs_type, sysfs_type;
