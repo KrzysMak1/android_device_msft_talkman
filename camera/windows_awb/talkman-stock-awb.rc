@@ -1,0 +1,39 @@
+service talkman-stock-awb-rear /vendor/bin/talkman-stock-awbd /data/vendor/camera/windows-awb-rear.sock 0
+    class late_start
+    user camera
+    group camera
+    seclabel u:r:camera:s0
+    disabled
+    restart_period 5
+
+service talkman-stock-awb-front /vendor/bin/talkman-stock-awbd /data/vendor/camera/windows-awb-front.sock 1
+    class late_start
+    user camera
+    group camera
+    seclabel u:r:camera:s0
+    disabled
+    restart_period 5
+
+on property:persist.camera.talkman.windowsawb=1
+    start talkman-stock-awb-rear
+    start talkman-stock-awb-front
+
+on property:persist.camera.talkman.windowsawb=2
+    start talkman-stock-awb-rear
+    start talkman-stock-awb-front
+
+on property:persist.camera.talkman.windowsawb=0 && property:persist.camera.talkman.windowsae=0
+    stop talkman-stock-awb-rear
+    stop talkman-stock-awb-front
+
+on property:persist.camera.talkman.windowsae=1
+    start talkman-stock-awb-rear
+    start talkman-stock-awb-front
+
+on property:persist.camera.talkman.windowsae=2
+    start talkman-stock-awb-rear
+    start talkman-stock-awb-front
+
+on property:persist.camera.talkman.windowsae=0 && property:persist.camera.talkman.windowsawb=0
+    stop talkman-stock-awb-rear
+    stop talkman-stock-awb-front

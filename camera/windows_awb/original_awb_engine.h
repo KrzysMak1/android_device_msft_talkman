@@ -1,0 +1,82 @@
+#ifndef TALKMAN_ORIGINAL_AWB_ENGINE_H
+#define TALKMAN_ORIGINAL_AWB_ENGINE_H
+#include "awb_protocol.h"
+#include "../windows_lsc/talkman_nvm_check.h"
+/* Unmodified original AWB adapter/normalizers with actual owner NVM. Scope is
+ * fixed64x48 Bayer8 AUTO, original preset modes1..5 and protocol3
+ * Kelvin mode6, ordinary preview controls. No arbitrary sensor profile or face/flash input
+ * or applied-frame claim.
+ */
+struct original_awb_engine {uintptr_t tuning,adapter,statistics,settings;};
+typedef uintptr_t (*awb_f8)(uintptr_t,uintptr_t,uintptr_t,uintptr_t,uintptr_t,uintptr_t,uintptr_t,uintptr_t);
+static int original_awb_reset(struct original_awb_engine *e){
+ if(e->adapter){FN(f1,0x497354)(e->adapter);pool_free((void *)e->adapter);e->adapter=0;}
+ uint32_t cfg[16]={0};((uint16_t *)cfg)[6]=64;((uint16_t *)cfg)[7]=48;uintptr_t t=e->tuning;
+ e->adapter=FN(f6,0x497048)(t+0x9c,t+0x2f4,t+0x30c,t+0x4f8,t+0x500,(uintptr_t)cfg);
+ memset((void *)e->settings,0,0x3ac);FN(f1,0x48c71c)(e->settings);return e->adapter?0:1;
+}
+static int original_awb_construct(struct original_awb_engine *e){
+ size_t n=0,dn=front_mode?FRONT_DCC_SIZE:DCC_SIZE;
+ /* This phone's own NVM: structural validation (talkman_nvm_check.h). */
+ void *nvm=talkman_nvm_load(front_mode?"/data/vendor/camera/windows-owner-front-parsed-nvm.bin":"/data/vendor/camera/windows-owner-parsed-nvm.bin",front_mode,&n,NULL,NULL);
+ void *dcc=read_file(front_mode?"/vendor/etc/camera/windows-front.dcc":"/vendor/etc/camera/windows-rear.dcc",dn);
+ if(!nvm||!dcc||fnv(dcc,dn)!=(front_mode?FRONT_DCC_FNV:DCC_FNV))return 1;
+ uintptr_t w=FN(f0,0x456c88)();if(!w)return 2;uintptr_t parser=*(uintptr_t *)(w+4);
+ if(FN(f4,0x49b348)(parser,(uintptr_t)dcc,dn,0))return 3;
+ uintptr_t t=FN(f5,0x482848)(get_block(parser,6),get_block(parser,0x21),(uintptr_t)nvm,0,0);if(!t)return 4;
+ uint32_t cfg[16]={0};((uint16_t *)cfg)[6]=64;((uint16_t *)cfg)[7]=48;
+ e->tuning=t;e->adapter=FN(f6,0x497048)(t+0x9c,t+0x2f4,t+0x30c,t+0x4f8,t+0x500,(uintptr_t)cfg);
+ e->statistics=FN(f0,0x490ab4)();e->settings=(uintptr_t)calloc(1,0x3ac);
+ if(!e->adapter||!e->statistics||!e->settings)return 5;
+ FN(f1,0x48c71c)(e->settings);return 0;
+}
+static int original_awb_statistics(struct original_awb_engine *e,const struct talkman_awb_request *q){
+ const struct talkman_awb_grid *g=&q->grid;
+ if(q->magic!=TALKMAN_AWB_MAGIC||(q->version!=TALKMAN_AWB_VERSION&&q->version!=3)||!q->frame||q->reserved||q->windows_mode>6||
+   (q->windows_mode==6?(q->version!=3||q->kelvin<2000||q->kelvin>10000):(q->version!=TALKMAN_AWB_VERSION||q->kelvin!=0))||
+   !q->exposure_us||q->exposure_us>32000000u||q->analog_q8<256||q->analog_q8>(front_mode?4096u:2048u)||q->digital_q8<256||q->digital_q8>65535||
+   q->preview_control>1||q->gain_cap_q8<256||q->gain_cap_q8>4096)return 1;
+ uint64_t effective=(uint64_t)q->exposure_us*q->analog_q8*q->digital_q8/65536u;if(!effective||effective>0x7fffffffu)return 2;
+ if(g->h!=64||g->v!=48||g->region_h<2||g->region_h>256||g->region_w<2||g->region_w>256||
+    (g->region_h&1)||(g->region_w&1)||g->pixels!=g->region_h*g->region_w)return 3;
+ for(unsigned c=0;c<4;++c){
+  if(!g->maximum[c]||g->maximum[c]>255)return 4;
+  uint64_t hist_sum=0;
+  for(unsigned i=0;i<256;++i){if(q->histogram[c][i]>0xfffffeu)return 5;hist_sum+=q->histogram[c][i];}
+  if(!hist_sum||hist_sum>5344u*3744u)return 6;
+  for(unsigned i=0;i<g->h*g->v;++i)if(g->count[c][i]>g->pixels/4||g->sum[c][i]>g->count[c][i]*255u)return 7;
+ }
+ uint32_t descriptor[0xc0/4]={0};descriptor[8/4]=1;descriptor[0x38/4]=1;descriptor[0x3c/4]=8;
+ descriptor[0x68/4]=1;descriptor[0x6c/4]=2;
+ uint16_t *dimensions=(void *)((uint8_t *)descriptor+0x70);dimensions[0]=g->h;dimensions[1]=g->v;dimensions[2]=g->region_w;dimensions[3]=g->region_h;
+ const unsigned slots[4]={0x40,0x50,0x48,0x4c},hist_slots[4]={0x9c,0xac,0xa4,0xa8};
+ for(unsigned c=0;c<4;++c){descriptor[slots[c]/4]=(uintptr_t)g->sum[c];descriptor[(slots[c]+20)/4]=(uintptr_t)g->count[c];descriptor[hist_slots[c]/4]=(uintptr_t)q->histogram[c];}
+ descriptor[0x94/4]=1;descriptor[0x98/4]=256;descriptor[0xb0/4]=1;
+ uintptr_t s=e->statistics;
+ FN(f3,0x493368)(s,(uintptr_t)descriptor,0); /* void; r0 is scratch */
+ if(FN(f3,0x493a2c)(s,(uintptr_t)descriptor,0)!=1)return 8;
+ *(uint32_t *)(s+0x48)=q->exposure_us;*(uint32_t *)(s+0x4c)=q->analog_q8;*(uint32_t *)(s+0x50)=q->digital_q8;
+ return 0;
+}
+static int original_awb_frame(struct original_awb_engine *e,const struct talkman_awb_request *q,struct talkman_awb_reply *r){
+ int status=original_awb_statistics(e,q);if(status)return status;
+ const struct talkman_awb_grid *g=&q->grid;uintptr_t s=e->statistics;
+ uint64_t effective=(uint64_t)q->exposure_us*q->analog_q8*q->digital_q8/65536u;
+ uint32_t exposure[2]={0,(uint32_t)effective},controls[4]={q->preview_control,0,0,0};
+ uintptr_t input=FN(f1,0x4942ac)(s);
+ /* Original settings ABI: AWB mode at+ac, Kelvin at+b0. Modes1..5
+  * execute the original factory preset responses. Mode6 original
+  * Kelvin interpolation uses protocol3; only proven padding is canonicalized.
+  * AUTO0 remains identical to protocol1. */
+ *(uint32_t *)(e->settings+0xac)=q->windows_mode;*(uint32_t *)(e->settings+0xb0)=q->kelvin;
+ FN(awb_f8,0x4977b8)(e->adapter,input,e->settings+0xac,(uintptr_t)exposure,(uintptr_t)controls,e->tuning+0x9c,e->tuning+0x2f4,q->gain_cap_q8);
+ memcpy(r->original_output,(const void *)(e->adapter+8),sizeof(r->original_output));
+ /* Original496768 leaves local result5a/5b as padding;499524 copies it
+  * to reply94/95. Do not export unrelated stack bytes for mode6. All110
+  * defined bytes are independently compared with the original PE. */
+ if(q->windows_mode==6){r->original_output[94]=0;r->original_output[95]=0;}
+ uint32_t hash=2166136261u;
+ for(unsigned c=0;c<4;++c){unsigned off=c==3?0x138:0x110+c*4;const uint8_t *p=*(const uint8_t **)(s+off);for(unsigned i=0;i<g->h*g->v;++i)hash=(hash^p[i])*16777619u;}
+ r->grid_fnv=hash;return 0;
+}
+#endif

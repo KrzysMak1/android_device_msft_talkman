@@ -1,0 +1,13 @@
+service talkman-icarosd /vendor/bin/talkman-icarosd
+    class late_start
+    user camera
+    group camera
+    seclabel u:r:camera:s0
+    disabled
+    restart_period 5
+
+on property:persist.camera.talkman.windowsarc=1
+    start talkman-icarosd
+
+on property:persist.camera.talkman.windowsarc=0
+    stop talkman-icarosd

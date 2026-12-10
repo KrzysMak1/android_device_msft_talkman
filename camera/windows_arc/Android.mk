@@ -1,0 +1,88 @@
+LOCAL_PATH := $(call my-dir)
+
+# The GPU tool is pinned to the binary the return kit (Aparat 9643, android-return-20261121/install.py) installs on the
+# phone: camera-parity-20261113/full-plan/arc-service-9641-20261122/candidate,
+# built by its build.py from the service and GPU harness sources.
+# The fallback harness talkman-icaros-arc is the R02 binary already on the phone
+# (r02-arc-20261118/awb-live/svc/candidate). See rom-current-20261124/REPORT.md.
+
+include $(CLEAR_VARS)
+LOCAL_MODULE := talkman-icarosd
+LOCAL_SRC_FILES := talkman_icarosd.c
+LOCAL_CFLAGS := -Os -Wall -Wextra -Werror
+LOCAL_SHARED_LIBRARIES := libdl liblog libm
+LOCAL_VENDOR_MODULE := true
+LOCAL_MULTILIB := 32
+LOCAL_INIT_RC := talkman-icarosd.rc
+LOCAL_REQUIRED_MODULES := talkman-icaros-stock
+ifneq ($(wildcard $(LOCAL_PATH)/rom/talkman-icaros-temp-gpu),)
+LOCAL_REQUIRED_MODULES += talkman-icaros-temp-gpu
+endif
+LOCAL_REQUIRED_MODULES += talkman-icaros-hdr-pair
+include $(BUILD_EXECUTABLE)
+
+# Keep the deployed v19 service executable on the property-off path.
+include $(CLEAR_VARS)
+LOCAL_MODULE := talkman-icaros-stock
+LOCAL_MODULE_CLASS := EXECUTABLES
+LOCAL_SRC_FILES := rom/talkman-icarosd
+LOCAL_VENDOR_MODULE := true
+LOCAL_MULTILIB := 32
+LOCAL_STRIP_MODULE := false
+LOCAL_CHECK_ELF_FILES := false
+include $(BUILD_PREBUILT)
+
+# Local ARM32 harness built from the pinned ARC source by the temperature kit.
+ifneq ($(wildcard $(LOCAL_PATH)/rom/talkman-icaros-temp-gpu),)
+include $(CLEAR_VARS)
+LOCAL_MODULE := talkman-icaros-temp-gpu
+LOCAL_MODULE_CLASS := EXECUTABLES
+LOCAL_SRC_FILES := rom/talkman-icaros-temp-gpu
+LOCAL_VENDOR_MODULE := true
+LOCAL_MULTILIB := 32
+LOCAL_STRIP_MODULE := false
+LOCAL_CHECK_ELF_FILES := false
+LOCAL_MODULE_SYMLINKS := talkman-icaros-temp-analyzer talkman-icaros-temp-fnf talkman-icaros-temp-hdr
+include $(BUILD_PREBUILT)
+endif
+
+include $(CLEAR_VARS)
+LOCAL_MODULE := talkman-icaros-gpu
+LOCAL_MODULE_CLASS := EXECUTABLES
+LOCAL_SRC_FILES := rom/talkman-icaros-gpu
+LOCAL_VENDOR_MODULE := true
+LOCAL_MULTILIB := 32
+LOCAL_STRIP_MODULE := false
+LOCAL_CHECK_ELF_FILES := false
+LOCAL_MODULE_SYMLINKS := talkman-icaros-analyzer talkman-icaros-fnf talkman-icaros-hdr
+include $(BUILD_PREBUILT)
+
+include $(CLEAR_VARS)
+LOCAL_MODULE := talkman-icaros-dng
+LOCAL_SRC_FILES := talkman_icaros_dng.c
+LOCAL_CFLAGS := -Wall -Wextra -Werror
+LOCAL_SHARED_LIBRARIES := liblog
+LOCAL_VENDOR_MODULE := true
+LOCAL_MULTILIB := 32
+include $(BUILD_EXECUTABLE)
+
+include $(CLEAR_VARS)
+LOCAL_MODULE := talkman-icaros-arc
+LOCAL_MODULE_CLASS := EXECUTABLES
+LOCAL_SRC_FILES := rom/talkman-icaros-arc
+LOCAL_VENDOR_MODULE := true
+LOCAL_MULTILIB := 32
+LOCAL_STRIP_MODULE := false
+LOCAL_CHECK_ELF_FILES := false
+include $(BUILD_PREBUILT)
+
+# Produced by known-fixes/tests/build-hdr-worker.sh from the pinned temp2 harness.
+include $(CLEAR_VARS)
+LOCAL_MODULE := talkman-icaros-hdr-pair
+LOCAL_MODULE_CLASS := EXECUTABLES
+LOCAL_SRC_FILES := rom/talkman-icaros-hdr-pair
+LOCAL_VENDOR_MODULE := true
+LOCAL_MULTILIB := 32
+LOCAL_STRIP_MODULE := false
+LOCAL_CHECK_ELF_FILES := false
+include $(BUILD_PREBUILT)

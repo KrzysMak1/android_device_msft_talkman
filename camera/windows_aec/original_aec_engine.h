@@ -1,0 +1,191 @@
+#ifndef TALKMAN_ORIGINAL_AEC_ENGINE_H
+#define TALKMAN_ORIGINAL_AEC_ENGINE_H
+#include "front_face.h"
+#include <fcntl.h>
+#include <time.h>
+#include <sys/system_properties.h>
+#include "physical_timing.h"
+#include "original_tone_shadow.h"
+/* Run the unchanged ordinary BG/BHIST Windows frame dispatcher. Each client
+ * owns its actual original objects; no camera/device entry point is called. */
+struct original_aec_engine {
+ struct original_awb_engine wb;
+ uintptr_t aec,config,results,commands,caps,hardware;
+ struct talkman_aec_limits limits;
+ uint32_t factory_iso,configured;
+ unsigned face_active;
+ struct tone_shadow *tone_shadow;
+ /* Windows Nips3A bracketing (CNips3A::Run3A tail): frame info object, applied
+  * TMultiframeMode (1 = OFF as after the original constructor). */
+ uintptr_t frameinfo;uint32_t bracket_mode,bracket_frames;uint8_t *bracket_tuning;
+};
+static uint32_t ae_u32(uintptr_t p,unsigned o){uint32_t v;memcpy(&v,(void *)(p+o),4);return v;}
+static void ae_w32(uintptr_t p,unsigned o,uint32_t v){memcpy((void *)(p+o),&v,4);}
+static uint16_t ae_u16(uintptr_t p,unsigned o){uint16_t v;memcpy(&v,(void *)(p+o),2);return v;}
+static void ae_w8(uintptr_t p,unsigned o,uint8_t v){memcpy((void *)(p+o),&v,1);}
+static void original_aec_release(struct original_aec_engine *e){
+ free(e->tone_shadow);e->tone_shadow=NULL;
+ /* Verified scalar deleting destructors, flags0: destroy inner allocations
+  * without freeing the outer pool object. Never infer a vtable ABI at runtime. */
+ if(e->aec){FN(f3,0x488778)(e->aec,0,0);pool_free((void *)e->aec);}
+ if(e->results){FN(f3,0x48e9b4)(e->results,0,0);pool_free((void *)e->results);}
+ if(e->config){FN(f3,0x44047c)(e->config,0,0);pool_free((void *)e->config);}
+ if(e->configured&&e->wb.settings){FN(f3,0x48bf5c)(e->wb.settings,0,0);memset((void *)e->wb.settings,0,0x3ac);FN(f1,0x48c71c)(e->wb.settings);}
+ free((void *)e->commands);free((void *)e->caps);free((void *)e->hardware);if(e->frameinfo)pool_free((void *)e->frameinfo);e->frameinfo=0;free(e->bracket_tuning);e->bracket_tuning=NULL;
+ e->aec=e->results=e->config=e->commands=e->caps=e->hardware=0;e->configured=0;e->face_active=0;
+}
+static int original_bracketing_enabled(void){char v[PROP_VALUE_MAX]={0};__system_property_get("persist.camera.talkman.bracketing",v);return v[0]=='1';}
+static int original_aec_limits_valid(const struct talkman_aec_limits *l){
+ if(l->version!=1||l->profile>1||!l->min_exposure_us||l->min_exposure_us>l->max_exposure_us||
+    l->max_exposure_us>1000000u||l->max_analog_q8!=(l->profile?4096u:2048u)||
+    l->max_digital_q8<256||l->max_digital_q8>4057||l->max_total_q8<256||l->max_total_q8>32456||
+    l->min_fps_q8<256||l->min_fps_q8>l->max_fps_q8||l->max_fps_q8>120u*256u)return 0;
+ return talkman_timing_mode_valid(l->profile,l->line_length,l->vt_clock,l->nominal_fll);
+}
+static int original_aec_construct(struct original_aec_engine *e,const struct talkman_aec_limits *l){
+ if(!original_aec_limits_valid(l)||l->profile!=(unsigned)front_mode)return 1;
+ if(e->wb.tuning){if(original_awb_reset(&e->wb))return 1;}
+ else if(original_awb_construct(&e->wb))return 1;
+ uintptr_t t=e->wb.tuning,s=e->wb.settings;
+ /* The full original parser's named iBaseISO field: block6/component478,
+  * serializer461aec, typed u16 load461bfc/+1e. Not raw AF block21. */
+ uintptr_t iq=tuning_iq;uint32_t iso=ae_u16(iq,0x496);
+ if(iso!=(front_mode?110u:80u))return 2;e->factory_iso=iso;
+ e->caps=(uintptr_t)calloc(1,32);e->hardware=(uintptr_t)calloc(1,0x600);
+ e->commands=(uintptr_t)calloc(1,0xf8);if(!e->caps||!e->hardware||!e->commands)return 3;
+ uint32_t *cap=(void *)e->caps;cap[1]=l->min_exposure_us;cap[2]=l->max_exposure_us;
+ uint16_t *cg=(void *)(e->caps+12);cg[0]=256;cg[1]=l->max_analog_q8;cg[2]=256;cg[3]=l->max_digital_q8;
+ cap[7]=iso;
+ /* Invariant factory HW fields read by48bf84 and48ec0c, proved for all6
+  * original supported platforms. Other HW fields are not consumed here. */
+ uint32_t dg_bits=0x407f5c29u;memcpy((void *)(e->hardware+0x14),&dg_bits,4);
+ if(FN(awb_f8,0x48bf84)(s,e->caps,e->caps,e->caps,ae_u32(t,0x4f4),e->hardware,t+4,0))return 4;
+ e->configured=1;
+ e->aec=FN(f3,0x488524)(t+4,iso,0);if(!e->aec)return 5;
+ e->config=FN(f1,0x495e10)(*(uint8_t *)(t+0x1f8));if(!e->config)return 6;
+ uint32_t cfg[16]={0};((uint16_t *)cfg)[6]=64;((uint16_t *)cfg)[7]=48;
+ e->results=FN(f3,0x48e878)(e->caps,(uintptr_t)cfg,e->hardware);if(!e->results)return 7;
+ /* CBracketing ctor exactly as CNips3A init451f52/499aa4: (this, results, settings,
+  * AEC+0x120, AEC+0x258, AEC+0x194, frame info object). */
+ e->frameinfo=(uintptr_t)pool_alloc(0x200,0x14,0x33414e);if(!e->frameinfo)return 9;
+ memset((void *)e->frameinfo,0,0x14);ae_w32(e->frameinfo,0,0x5e9454);{uint16_t v=*(uint8_t *)(t+0x1fa);memcpy((void *)(e->frameinfo+4),&v,2);}
+ {uint16_t v=0xffff;memcpy((void *)(e->frameinfo+0x10),&v,2);}
+ FN(awb_f8,0x499be0)(e->commands,e->results,s,e->aec+0x120,e->aec+0x258,e->aec+0x194,e->frameinfo,0);
+ e->bracket_mode=1;
+ if(original_bracketing_enabled()){
+  /* 499aa4: CBracketingProcedure_AEC::New -> +0x6c, tuning stash pool -> +0x84,
+   * filled with the factory FE9D settings (Nips3A.Bracketing.*) via ImportBinary. */
+  uintptr_t proc=FN(f0,0x4be638)(),pool=FN(f0,0x45a040)();if(!proc||!pool)return 10;
+  ae_w32(e->commands,0x6c,proc);ae_w32(e->commands,0x84,pool);
+  FILE *f=fopen(front_mode?"/vendor/etc/camera/windows-factory-front.bin":"/vendor/etc/camera/windows-factory-rear.bin","rb");long n=0;
+  if(f&&!fseek(f,0,SEEK_END)&&(n=ftell(f))>0&&n<1000000&&!fseek(f,0,SEEK_SET)&&(e->bracket_tuning=malloc(n))&&fread(e->bracket_tuning,n,1,f)==1){
+   uint32_t st=FN(f5,ae_u32(ae_u32(pool,0),0x60))(pool,(uintptr_t)e->bracket_tuning,(uintptr_t)n,0,0);
+   fprintf(stderr,"ORIGINAL_BRACKETING_TUNING import=%#x bytes=%ld\n",st,n);
+  }
+  if(f)fclose(f);
+ }
+ /* Actual Android maximum total gain constrains the original ISO limiter;
+  * this preserves the original physical AG/DG ranges and factory ISP cap. */
+ int32_t bounds[5]={0,-1,-1,-1,(int32_t)((uint64_t)iso*l->max_total_q8/256u)};
+ if(FN(f3,0x48e490)(s,(uintptr_t)bounds,0))return 8;
+ FN(f3,0x48cc5c)(s,0,0);e->limits=*l;e->configured=1;return 0;
+}
+/* NokiaElfsPlugIn::EnableAutomaticAECBracketing53e550 for mode 0 (Auto) and 1 (OFF),
+ * Windows MFT arguments: TAECBracketingMode 1, ints -1 (the constructor defaults). */
+static int original_bracketing_set_mode(struct original_aec_engine *e,uint32_t mode){
+ uintptr_t b=e->commands,p=ae_u32(b,0x6c);int status=0;if(!p)return 1;
+ if(mode==1){FN(f1,0x44b97c)(b+0x20);status=(int)FN(f1,0x44bf6c)(b+0xc);
+  if(!status){ae_w32(p,4,0);ae_w32(b,0x28,0);ae_w32(p,8,1);ae_w32(p,0xc,1);ae_w32(p,0x10,0);ae_w32(p,0x14,0);ae_w32(b,0x24,0);}
+  ae_w32(b,0x88,1);}
+ else if(mode==0)status=(int)FN(f1,0x49a50c)(b);
+ /* 53e5c2: explicit mode -> CBracketingProcedure_AEC config4bf360(proc, ctx, pool, mode, int, bracketing mode, int) */
+ else if(mode>=2&&mode<=9)status=(int)FN(awb_f8,0x4bf360)(p,b+0xc,ae_u32(b,0x84),mode,0xffffffffu,1,0xffffffffu,0);
+ else return 2;
+ if(status)return 3;
+ ae_w32(b,0x78,1);ae_w32(b,0x7c,0xffffffffu);ae_w32(b,0x80,0xffffffffu);ae_w32(b,0x88,mode);ae_w32(b,0xa4,mode);
+ FN(f3,ae_u32(ae_u32(p,0),8))(p,b,b+0xc);FN(f1,0x49a3e4)(b);e->bracket_mode=mode;return 0;
+}
+/* CNips3A::Run3A tail452c3c..452cc8 after AE: frame info, decision, procedures. */
+static void original_bracketing_frame(struct original_aec_engine *e){
+ uintptr_t b=e->commands,d=e->config,s=e->wb.settings,st=e->wb.statistics,r=e->results,fi=e->frameinfo;
+ ae_w32(fi,8,ae_u32(d,0x3c));ae_w32(fi,0xc,ae_u32(s,0x350));{uint16_t v=(uint16_t)ae_u32(FN(f1,0x4943e8)(st),0x44);memcpy((void *)(fi+0x10),&v,2);}
+ ae_w8(r,0x2b,(uint8_t)FN(f1,0x490408)(fi));
+ uint32_t stage=ae_u32(d,0x3c);if(stage>4)return;
+ FN(f3,0x499d00)(b,stage,e->aec+0x31c);
+ uint32_t m=ae_u32(b,0x88);if((m==0||m==10)&&FN(f1,0x49a50c)(b))return;
+ for(unsigned i=0;i<3;i++){uintptr_t p=ae_u32(b,0x6c+4*i);if(p)FN(f3,ae_u32(ae_u32(p,0),8))(p,b,b+0xc);}
+ FN(f1,0x49a3e4)(b);
+}
+/* Raw original state for the camera app: CBracketing (0xf8) and its AEC procedure. */
+struct talkman_bracketing_live{uint32_t magic,version,profile,frame,mode,scene,state,seq;uint64_t time_us;uint8_t bracketing[0xf8],procedure[0x44],aec_bracketing[0xa68],ctx_a[0x100],ctx_b[0x370];};
+static void original_bracketing_publish(struct original_aec_engine *e,uint32_t frame){
+ static uint32_t seq;struct talkman_bracketing_live l;memset(&l,0,sizeof l);uintptr_t b=e->commands,p=ae_u32(b,0x6c);
+ l.magic=0x4b524254;l.version=2;l.profile=front_mode;l.frame=frame;l.mode=ae_u32(b,0x88);l.scene=ae_u32(b,0x8c);l.state=ae_u32(b,0x14);l.seq=++seq;
+ struct timespec ts;clock_gettime(CLOCK_MONOTONIC,&ts);l.time_us=(uint64_t)ts.tv_sec*1000000u+ts.tv_nsec/1000;
+ memcpy(l.bracketing,(void *)b,0xf8);if(p)memcpy(l.procedure,(void *)p,0x44);
+ /* Run3A452ce6: the AEC bracketing results Windows hands out = *(AEC+8)+0x6a4, 0xa68 bytes */
+ memcpy(l.aec_bracketing,(void *)(ae_u32(e->aec,8)+0x6a4),0xa68);
+ {uintptr_t x=ae_u32(b,0x1c),y=ae_u32(b,0x30);if(x)memcpy(l.ctx_a,(void *)x,0x100);if(y)memcpy(l.ctx_b,(void *)y,0x370);}
+ const char *path=front_mode?"/data/vendor/camera/windows-bracketing-front.bin":"/data/vendor/camera/windows-bracketing-rear.bin";
+ int fd=open(path,O_WRONLY|O_CREAT|O_CLOEXEC,0640);if(fd>=0){if(pwrite(fd,&l,sizeof l,0)!=(ssize_t)sizeof l){}close(fd);}
+}
+/* Requested TMultiframeMode written by talkman-icarosd for the camera app: "0" Auto, else OFF. */
+static uint32_t original_bracketing_requested(void){
+ char v[8]={0};int fd=open("/data/vendor/camera/windows-bracketing-mode",O_RDONLY|O_CLOEXEC);if(fd<0)return 1;
+ ssize_t n=read(fd,v,sizeof v-1);close(fd);if(n<=0)return 1;unsigned m=(unsigned)atoi(v);return m<=9?m:1;
+}
+static int original_aec_frame(struct original_aec_engine *e,const struct talkman_aec_request *q,struct talkman_aec_reply *reply){
+ const unsigned face_active=q->version==TALKMAN_AEC_FACE_VERSION;
+ struct talkman_windows_face_roi face={0};
+ if(q->magic!=TALKMAN_AEC_MAGIC||(!face_active&&q->version!=TALKMAN_AEC_VERSION)||q->profile>1||
+    q->profile!=(unsigned)front_mode||q->limits.profile!=q->profile||q->statistics.sequence!=q->sequence||!q->epoch||
+    !q->start_us||q->queued_us<q->start_us||q->locked>1||
+    (face_active?(!talkman_windows_face_input(q,&face)||q->locked):(q->reserved[0]||q->reserved[1]))||
+    q->tail_reserved||q->ev_sixths< -18||q->ev_sixths>18)return 1;
+ if(!e->configured){int status=original_aec_construct(e,&q->limits);if(status)return 10+status;}
+ if(memcmp(&e->limits,&q->limits,sizeof(e->limits)))return 2;
+ if(face_active||e->face_active){
+  uintptr_t s=e->wb.settings;
+  /* SetAWB/AECRoICoordinates. Override the one-shot setting guard so each
+   * frame uses the current FD input. Zero count clears both solver views. */
+  FN(f4,0x48d970)(s,face_active,(uintptr_t)&face,1);
+  FN(f4,0x48deb4)(s,face_active,(uintptr_t)&face,1);
+  /* The AWB adapter treats count zero as no update. Its signed-negative
+   * path clears the persistent packed ROI count without reading a rectangle. */
+  if(!face_active)
+   FN(f3,0x499478)(e->wb.adapter,UINT32_MAX,0);
+  e->face_active=face_active;
+ }
+ struct talkman_awb_reply wb={0};int status=original_awb_frame(&e->wb,&q->statistics,&wb);if(status)return 100+status;
+ uintptr_t d=e->config,r=e->results,s=e->wb.settings,st=e->wb.statistics;
+ /* Original ConfigExposureCompensation443894 stores this float at the three
+  * settings offsets4438dc/e0/e4; native input is the measured n/6 control. */
+ float ev=(float)q->ev_sixths/6.f;memcpy((void *)(s+0x10),&ev,4);memcpy((void *)(s+0x1a0),&ev,4);memcpy((void *)(s+0x150),&ev,4);
+ ae_w8(d,0xaa,1);ae_w8(d,0xab,1);ae_w8(d,0xac,0);
+ const unsigned counters[]={0x54,0x58,0x90,0x94};for(unsigned i=0;i<4;++i)ae_w32(d,counters[i],ae_u32(d,counters[i])+1);
+ FN(f3,0x4960f0)(d,r+8,0);FN(f3,0x48efa4)(r,e->wb.adapter+8,0);
+ uint8_t skip=*(uint8_t *)(e->wb.adapter+0x78);ae_w8(d,0xb7,skip);
+ if(!skip){ae_w32(d,0x74,ae_u32(d,0x74)+1);ae_w32(d,0x90,0);ae_w8(d,0xb4,0);}
+ FN(f3,0x4960f0)(d,r+8,0);
+ if(*(uint8_t *)(d+0xa4)&&ae_u32(d,0x4c)!=5&&!q->locked){
+  FN(f3,0x48cc5c)(s,ae_u32(d,0x3c),0);
+  ae_w8(st,0x163,0);ae_w8(st,0x164,0);ae_w8(st,0x2e6,1);ae_w8(st,0x2e5,1);
+  FN(f3,0x4953ec)(st,r,ae_u32(d,0x3c));uintptr_t input=FN(f1,0x494104)(st),previous=FN(f1,0x48eca8)(r);
+  ae_w32(d,0xc,ae_u32(d,0x3c));uint32_t stage=ae_u32(d,0x4c);ae_w8(d,0x15,stage==3||stage==4||stage==5);
+  if(*(uint8_t *)(d+0xb5))ae_w8(d,0x14,1);
+  FN(f6,0x4891b0)(e->aec,input,s+4,previous,d+8,e->commands+0xa4);
+  uint32_t cap=ae_u32(s,*(uint8_t *)(s+0x328)?0x394:0x38c);
+  FN(f3,0x48ee84)(r,e->aec+0x120,cap);ae_w32(d,0x5c,ae_u32(d,0x5c)+1);ae_w8(d,0xae,0);
+ }
+ if(ae_u32(ae_u32(e->aec,8),4))return 3;
+ if(ae_u32(e->commands,0x6c)){
+  uint32_t want=original_bracketing_requested();
+  if(want!=e->bracket_mode){int st=original_bracketing_set_mode(e,want);fprintf(stderr,"ORIGINAL_BRACKETING_MODE %u status=%d\n",want,st);}
+  original_bracketing_frame(e);
+  if(++e->bracket_frames%2==0||ae_u32(e->commands,0x88)==0)original_bracketing_publish(e,q->statistics.frame);
+ }
+ memcpy(reply->original_AE,(void *)(e->aec+0x120),sizeof(reply->original_AE));
+ memcpy(reply->original_WB,wb.original_output,sizeof(reply->original_WB));reply->grid_fnv=wb.grid_fnv;reply->factory_base_iso=e->factory_iso;
+ reply->split_gain_q8[0]=ae_u16(r,0x20);reply->split_gain_q8[1]=ae_u16(r,0x24);return 0;
+}
+#endif

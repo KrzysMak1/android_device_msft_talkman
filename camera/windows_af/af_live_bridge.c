@@ -1,0 +1,577 @@
+/* Original single and continuous autofocus. Same-frame histogram and BG
+ * feed original Windows math. PDAF metadata can be examined in the worker. */
+#define _GNU_SOURCE
+#include <stdint.h>
+#include <stddef.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <dlfcn.h>
+#include <pthread.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <sys/uio.h>
+#include <sys/time.h>
+#include <time.h>
+#include <sys/system_properties.h>
+#include <android/log.h>
+#include <linux/videodev2.h>
+#include "af_protocol.h"
+#include "af_geometry.h"
+#include "af_regions.h"
+#include "af_pdaf_wire.h"
+#include "af_lens_command.h"
+#include "af_lens_frame.h"
+#include "af_bf_hpf.h"
+#include "af_measure_cache.h"
+#include "af_rgb_cache.h"
+#include "original_af_ae.h"
+#include "talkman_ois_mode.h"
+#ifndef AF_SOCKET
+#define AF_SOCKET "/data/vendor/camera/windows-af.sock"
+#endif
+#define LOG(...) __android_log_print(4,"TalkmanWindowsAF",__VA_ARGS__)
+typedef int (*set_fn)(void *,void *,void *);
+typedef void (*process_fn)(void *,void *,void *);
+static pthread_mutex_t guard=PTHREAD_RECURSIVE_MUTEX_INITIALIZER_NP;
+struct af_live {
+ uint8_t *object;int fd,owned,full,roi_ok,roi_active,phase;struct af_region roi;uint32_t physical,sequence,last_frame,frames,invalid_frames,last_status;
+ uint64_t settling,deadline,search_deadline,sensor_start;struct af_geometry geometry;uint8_t backup[0xf8];
+ unsigned analysis_reports,analysis_missing,ae_reports,lux_reports;struct af_native_aec aec;
+ struct af_rgb_request *rgb_wire;unsigned rgb_reports;
+ /* Continuous AF (native mode3): original NIPS mode1, controls0 preview /4
+  * video run mode (native type22 value2). caf_terminal is the last original
+  * terminal state (4 focused /5 failed) for monitor state6 and locks. */
+ struct af_lens_frame lens_frame;
+ int frame_gate,windows_hpf,pd_motor,physical_ack,native_pdaf,native_modes,legacy_pdaf;uint32_t pending_terminal;
+ struct af_region viewport;int cropped,roi_extended;
+ int caf,caf_locked;uint32_t runmode,caf_terminal;uint64_t caf_hold;
+};
+static struct af_live slots[4];
+static void (*pack)(void *,void *);static void (*focus_status)(void *,int,int);
+static uint32_t get32(const void *p,unsigned o){uint32_t v;memcpy(&v,(const uint8_t *)p+o,4);return v;}
+static void put32(void *p,unsigned o,uint32_t v){memcpy((uint8_t *)p+o,&v,4);}
+static uint64_t now_us(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (uint64_t)t.tv_sec*1000000u+t.tv_nsec/1000u;}
+#include "af_measure_event.h"
+static int enabled(void){char v[PROP_VALUE_MAX]={0};__system_property_get("persist.camera.talkman.windowsaf",v);return v[0]=='1'&&!v[1];}
+/* Original continuous AF; persist.camera.talkman.windowscaf=0 keeps native
+ * CAF (A/B for optical tests) while single AF stays original. */
+static int caf_enabled(void){char v[PROP_VALUE_MAX]={0};__system_property_get("persist.camera.talkman.windowscaf",v);return strcmp(v,"0")!=0;}
+static int af_opt_in(const char *property){
+ char value[PROP_VALUE_MAX]={0};__system_property_get(property,value);
+ return value[0]=='1'&&!value[1];
+}
+static int af_regions_enabled(void){return af_opt_in("persist.camera.talkman.afregions");}
+static int af_video_enabled(void){return af_opt_in("persist.camera.talkman.afvideocaf");}
+#define OIS_RUNTIME "/sys/module/msm_actuator/parameters/talkman_eaca_ois_runtime"
+static int windows_ois_enabled(void){return af_opt_in("persist.camera.talkman.winois");}
+static int windows_ois_send(char command){
+ int fd=open(OIS_RUNTIME,O_WRONLY|O_CLOEXEC);
+ if(fd<0){
+  int rc=-errno;
+  LOG("WINOIS_RUNTIME command=%c open_error=%d",command,rc);
+  return rc;
+ }
+ ssize_t n=write(fd,&command,1);
+ int rc=n==1?0:(n<0?-errno:-EIO);
+ close(fd);
+ LOG("WINOIS_RUNTIME command=%c result=%d",command,rc);
+ return rc;
+}
+static void windows_ois_apply(const struct af_live *s,uint32_t mode){
+ if(!s->owned||mode<1||mode>3)return;
+ int rc=talkman_ois_request(mode,windows_ois_send);
+ LOG("WINOIS_REQUEST runmode=%u use=%s result=%d",mode,
+      mode==1?"viewfinder":mode==2?"video":"still",rc);
+}
+static int af_roi_supported(const struct af_live *s){
+ return s->roi_ok&&(!s->roi_extended||af_regions_enabled());
+}
+static int af_view_supported(const struct af_live *s){return s->full||(s->cropped&&af_regions_enabled());}
+static struct af_region af_sensor_view(const struct af_live *s){
+ return (struct af_region){0,0,get32(s->object,0x3b64),get32(s->object,0x3b60)};
+}
+static struct af_live *find(void *obj,int create){
+ for(unsigned i=0;i<4;++i)if(slots[i].object==obj)return slots+i;
+ if(create)for(unsigned i=0;i<4;++i)if(!slots[i].object){slots[i].object=obj;slots[i].fd=-1;return slots+i;}
+ return NULL;
+}
+static int utilities(void){
+ if(pack&&focus_status)return 1;
+ void *h=dlopen("libmmcamera2_q3a_core.so",RTLD_NOW|RTLD_LOCAL|RTLD_NOLOAD);if(!h)return 0;
+ pack=dlsym(h,"af_util_pack_output");focus_status=dlsym(h,"af_util_update_focus_status");dlclose(h);
+ return pack&&focus_status;
+}
+static void disconnect_worker(struct af_live *s){if(s->fd>=0)close(s->fd);s->fd=-1;}
+static void native_gain_snapshot(struct talkman_gain_snapshot *snapshot){
+ memset(snapshot,0,sizeof(*snapshot));
+ void *h=dlopen("/vendor/lib/libmmcamera_mot_imx230_longexp.so",RTLD_NOW|RTLD_LOCAL|RTLD_NOLOAD);if(!h)return;
+ int (*get)(struct talkman_gain_snapshot *)=dlsym(h,"talkman_sensor_gain_snapshot_v1");
+ if(get&&get(snapshot))memset(snapshot,0,sizeof(*snapshot));dlclose(h);
+}
+static int native_sensor_flag(const char *symbol)
+{
+ void *h=dlopen("/vendor/lib/libmmcamera_mot_imx230_longexp.so",RTLD_NOW|RTLD_LOCAL|RTLD_NOLOAD);
+ if(!h)return 0;
+ int (*enabled)(void)=dlsym(h,symbol);
+ const int installed=enabled&&enabled();
+ dlclose(h);
+ return installed;
+}
+static int exchange(struct af_live *s,struct af_request *q,struct af_reply *r){
+ if(s->fd<0){
+  int fd=socket(AF_UNIX,SOCK_SEQPACKET|SOCK_CLOEXEC,0);if(fd<0)return -1;
+  struct timeval t={0,100000};setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&t,sizeof(t));setsockopt(fd,SOL_SOCKET,SO_SNDTIMEO,&t,sizeof(t));
+  struct sockaddr_un a={.sun_family=AF_UNIX};strcpy(a.sun_path,AF_SOCKET);
+  struct ucred peer;socklen_t length=sizeof(peer);
+  if(connect(fd,(void *)&a,sizeof(a))||getsockopt(fd,SOL_SOCKET,SO_PEERCRED,&peer,&length)||peer.uid!=1006){close(fd);return -2;}
+  s->fd=fd;
+ }
+ q->magic=TALKMAN_AF_MAGIC;q->version=TALKMAN_AF_VERSION;q->sequence=++s->sequence;
+ q->physical=s->physical;q->viewport[2]=q->viewport[3]=1;q->zoom=1;
+ if(s->owned){
+  struct talkman_gain_snapshot gain;native_gain_snapshot(&gain);
+  uint64_t now=now_us();struct talkman_aec_timing timing={0};
+  int physical=!talkman_aec_timing_v1(0,s->sensor_start,now,gain.lines,&timing);
+  int physical_used=0;struct original_af_ae ae;unsigned mask=af_native_aec_pack_physical(&s->aec,s->sensor_start,now,&gain,physical?&timing:NULL,&ae,&physical_used);
+  if(mask){
+   q->flags|=4;memcpy(q->ae,&ae,sizeof(ae));
+   if(mask==7u&&(q->flags&32u)){
+    /* Same integer/fixed-point domain as original4522ea..452332. This is
+     * latest AEC/register-program association, not an applied-frame tag.
+     */
+    uint64_t effective=(uint64_t)ae.exposure_us*gain.analog_q8*gain.digital_q8/65536u;
+    if(effective&&effective<=0x7fffffffu){q->flags|=64u;q->reserved[0]=(uint32_t)effective;}
+   }
+   if(q->command==2&&s->ae_reports<8){
+    LOG("ORIGINAL_AF_AEC frame=%u fields=%u exposureUs=%u analogQ8=%u converged=%u nativeTotalQ8=%u requestedQ8=%u componentsQ8=%u/%u source=%s luxDistanceFlash=original-defaults",q->frame,mask,ae.exposure_us,ae.analog_gain_q8,ae.converged,s->aec.total_gain_q8,gain.requested_q8,gain.analog_q8,gain.digital_q8,physical_used?"fresh-native-mode-and-matching-register-program":"latest-native-AEC-and-register-program");++s->ae_reports;
+   }
+  }
+ }
+ struct af_region sensor=af_sensor_view(s),view=sensor;
+ if(s->cropped&&af_regions_enabled()){
+  view=s->viewport;
+  if(!af_region_inside(view,sensor.width,sensor.height))return -4;
+  af_region_normalize(q->viewport,view,sensor);
+  q->zoom=1.0f/fmaxf(q->viewport[2],q->viewport[3]);
+ }
+ if(s->roi_active){
+  struct af_region roi=af_region_clip(s->roi,view);
+  if(roi.width&&roi.height){
+   q->flags|=1;
+   af_region_normalize(q->roi,roi,view);
+  }
+ }
+ const void *wire=q;size_t wire_bytes=sizeof(*q),reply_bytes=sizeof(*r);struct af_rgb_reply full={0};void *reply=r;
+ int rgb=q->command==2&&s->rgb_wire&&s->rgb_wire->rgb.frame==q->frame;
+ if(rgb){s->rgb_wire->base=*q;s->rgb_wire->base.version=TALKMAN_AF_RGB_VERSION;wire=s->rgb_wire;wire_bytes=sizeof(*s->rgb_wire);reply=&full;reply_bytes=sizeof(full);}
+ struct af_pd_sample phase;
+ ssize_t sent;
+ const int rdi=q->command==2&&af_pd_rdi_enabled();
+ const unsigned width=get32(s->object,0x3b64),height=get32(s->object,0x3b60);
+ enum af_pd_layout layout=af_pd_rdi_layout(width,height);
+ if(rdi){
+  if(s->native_pdaf)
+   layout=af_pd_native_rdi_layout(width,height);
+  else if(s->legacy_pdaf&&width==4992&&height==3744)
+   layout=AF_PD_LAYOUT_FULL; /* v25 mode 0, AF sees the cropped CAMIF view. */
+ }
+ if(q->command==2&&(layout==AF_PD_LAYOUT_WIDE||(rdi&&layout!=AF_PD_LAYOUT_LEGACY))&&
+    af_pd_enabled()&&af_measure_attach_pd(s,q->frame,rdi?layout:AF_PD_LAYOUT_LEGACY,&phase)){
+  /* The normalized Clark position is only a contrast AF seed. An
+   * acknowledged DAC plus the existing frame gate is required for phase. */
+  phase.motor=s->pd_motor&&s->frame_gate&&s->physical_ack;
+  struct iovec iov[]={{(void *)wire,wire_bytes},{&phase,sizeof(phase)}};
+  struct msghdr message={.msg_iov=iov,.msg_iovlen=2};
+  sent=sendmsg(s->fd,&message,MSG_NOSIGNAL);
+  wire_bytes+=sizeof(phase);
+ }else{
+  sent=send(s->fd,wire,wire_bytes,MSG_NOSIGNAL);
+ }
+ if(sent!=(ssize_t)wire_bytes||recv(s->fd,reply,reply_bytes,MSG_TRUNC)!=(ssize_t)reply_bytes){disconnect_worker(s);return -3;}
+ if(rgb){*r=full.base;
+  if(full.version!=TALKMAN_AF_RGB_VERSION||full.source_frame!=q->frame||full.identity!=s->rgb_wire->rgb.identity||full.h!=64||full.v!=48){disconnect_worker(s);return -6;}
+  if(s->rgb_reports++<8)LOG("ORIGINAL_AF_RGB frame=%u sourceFrame=%u identity=%08x grid=%ux%u normalizedFnv=%08x producer=completed-ISP44-BG converter=original493368 sameFrame=true",q->frame,full.source_frame,full.identity,full.h,full.v,full.normalized_fnv);
+ }
+ if(r->magic!=q->magic||r->sequence!=q->sequence||r->frame!=q->frame){
+  disconnect_worker(s);return -3;
+ }
+ if(r->status){disconnect_worker(s);return r->status==TALKMAN_AF_POSTURE_LOST?-7:-3;}
+ if((q->flags&64u)&&r->lux_valid!=1u){disconnect_worker(s);return -5;}
+ if(r->lux_valid&&s->lux_reports<8){
+  LOG("ORIGINAL_AF_LUX frame=%u lux=%u exposureGainUs=%u histogram=exact-BF-frame exposure=latest-AEC-register-program math=original-Windows-global-AWB",q->frame,r->lux_level,q->reserved[0]);++s->lux_reports;
+ }
+ return 0;
+}
+static void clear_output(struct af_live *s,void *out,uint32_t frame){memset(s->object+0x4cb0,0,0xc90);memset(out,0,0xc90);put32(s->object,0x1c,frame);}
+static void config_output(struct af_live *s){
+ memcpy(s->object+0x54ec,s->object+0x3c18,0xf8);
+ if(s->phase!=2&&s->windows_hpf)af_bf_windows_hpf(s->object+0x54ec);
+ put32(s->object,0x4cb8,get32(s->object,0x4cb8)|256);put32(s->object,0x4cb4,1);
+}
+static void publish(struct af_live *s,void *out,int status){
+ /* Native callers own the current/previous status cache; the utility only
+  * writes the outgoing status structure. Maintain both native domains.
+  */
+ put32(s->object,0xc,(uint32_t)status);focus_status(s->object,status,1);put32(s->object,0x10,(uint32_t)status);pack(s->object,out);
+}
+static void restore(struct af_live *s,void *out,const char *reason,uint32_t frame){
+ if(s->caf){s->caf_hold=now_us()+2000000u;s->caf=0;s->caf_locked=0;s->caf_terminal=0;}
+ s->pending_terminal=0;
+ disconnect_worker(s);s->physical_ack=0;s->phase=2;s->frames=s->invalid_frames=0;clear_output(s,out,frame);
+ memcpy(s->object+0x3c18,s->backup,0xf8);uint32_t gen=frame?frame:1;put32(s->object,0x3c18,gen);
+ config_output(s);publish(s,out,2);LOG("RESTORE_NATIVE frame=%u reason=%s generation=%u",frame,reason,gen);
+}
+static int move(struct af_live *s,const struct af_reply *r,uint32_t frame){
+ uint32_t action=r->original_result[1],target=r->original_result[2],delay=r->original_result[3];
+ if(!action||target==0xffffffffu||
+    (target==s->physical&&(!s->pd_motor||s->physical_ack||
+      !(s->native_pdaf||s->legacy_pdaf))))return 0;
+ if(action!=2||!talkman_af_dac_in_range(target)||delay>50)return -1;
+ talkman_native_move_cb cb=(talkman_native_move_cb)(uintptr_t)get32(s->object,0x596c);
+ uint32_t index=get32(s->object,0x10d4);if(index>999)return -2;
+ uint32_t sof=get32(s->object,0x5984);
+ if(talkman_af_send_physical(cb,(int32_t)get32(s->object,0x5968),get32(s->object,0x8794),frame,index,target,delay))return -3;
+ /* ACK is the real MCT actuator return. Keep exact physical DAC separately;
+  * the native compatibility cache remains in its own0..999 index domain.
+  */
+ s->physical=target;s->physical_ack=1;int mapped=talkman_af_range_index_from_dac_legacy(target);if(mapped<0)mapped=0;if(mapped>999)mapped=999;
+ if(s->native_modes)mapped=talkman_af_index_from_dac(target);
+ put32(s->object,0x10d4,(uint32_t)mapped);s->settling=now_us()+(uint64_t)delay*1000u;
+ if(s->frame_gate)af_lens_frame_arm(&s->lens_frame,sof,frame);
+ LOG("ORIGINAL_LENS_ACK frame=%u physical=%u settling_ms=%u native_index=%d",frame,target,delay,mapped);return 0;
+}
+static void publish_result(struct af_live *s,void *out,uint32_t frame,uint32_t state){
+ int status=state==4?1:(state==5?2:3);
+ if(s->caf){
+  if(state==4||state==5)s->caf_terminal=state;
+  if(s->last_status==6&&(state==1||state==2)&&s->native_modes)
+   LOG("NATIVE_CAF_RETRIGGER frame=%u state=%u physical=%u source=NIPS",frame,state,s->physical);
+  if(state==6)status=s->caf_terminal==4?1:(s->caf_terminal==5?2:3);
+  if(s->caf_locked&&(state==4||state==5||(state==6&&s->caf_terminal))){s->phase=3;s->last_status=s->caf_terminal;}
+ }else if(state==4||state==5){s->deadline=0;s->phase=3;}
+ if(state!=s->last_status){LOG("ORIGINAL_AF_STATE mode=%s frame=%u state=%u physical=%u inputAccepted=1 generation=%u",s->caf?"continuous":"single",frame,state,s->physical,s->geometry.generation);s->last_status=state;}
+ publish(s,out,status);
+}
+static int begin(struct af_live *s,void *out,int caf){
+ /* The lens range is this module's own calibration (kernel-verified NVM). */
+ static uint32_t range_logged;
+ static int range_failed_logged;
+ if(talkman_af_range_refresh_from_kernel()==0){
+  const uint32_t max=talkman_af_lens_max();
+  if(range_logged!=max){
+   range_logged=max;range_failed_logged=0;
+   LOG("LENS_RANGE min=%u max=%u source=kernel_nvm",talkman_af_lens_min(),max);
+  }
+ }else if(!range_failed_logged){
+  range_failed_logged=1;
+  LOG("LENS_RANGE kernel range unavailable (errno=%d); keeping min=%u max=%u",errno,talkman_af_lens_min(),talkman_af_lens_max());
+ }
+ if(!utilities()||!s->owned||!af_view_supported(s)||!af_roi_supported(s)||get32(s->object,0x3d5c)!=(caf?3u:2u))return 0;
+ uint32_t index=get32(s->object,0x10d4);if(index>999)return 0;
+ s->native_modes=af_pd_property(TALKMAN_NATIVE_MODES_PROP)&&
+     native_sensor_flag("talkman_sensor_native_modes_v1");
+ s->native_pdaf=s->native_modes&&native_sensor_flag("talkman_sensor_native_pdaf_v1");
+ s->legacy_pdaf=!af_pd_property(TALKMAN_NATIVE_MODES_PROP)&&af_pd_property(TALKMAN_NATIVE_PDAF_PROP);
+ if(!s->physical||(s->native_modes&&!s->physical_ack))
+  s->physical=s->native_modes?
+      talkman_af_dac_from_index(index):talkman_af_range_dac_from_index_legacy(index);
+ struct af_request q={.command=1,.mode=caf?1u:0u,
+  .controls=caf&&s->runmode==2&&af_video_enabled()?4u:0u};struct af_reply r={0};q.frame=get32(s->object,0x5984);
+ if(exchange(s,&q,&r))return 0;
+ struct af_geometry g;
+ /* Config IDs are the requesting SOF, not arbitrary generation numbers.
+  * The real AF port also uses this field as skip-until-frame scheduling.
+  */
+ if(af_geometry_make(&g,&r,get32(s->object,0x3b64),get32(s->object,0x3b60),q.frame?q.frame:1)){disconnect_worker(s);return 0;}
+ if(!s->phase||s->phase==2)memcpy(s->backup,s->object+0x3c18,0xf8);
+ s->geometry=g;s->phase=1;s->frames=s->invalid_frames=0;s->last_frame=0;s->last_status=~0u;
+ uint64_t start=now_us();s->deadline=start+6000000u;s->search_deadline=caf?0:start+20000000u;
+ s->caf=caf;s->caf_locked=0;s->caf_terminal=0;
+ char frame_gate[PROP_VALUE_MAX]={0};__system_property_get("persist.camera.talkman.afframe",frame_gate);
+ s->frame_gate=!strcmp(frame_gate,"1");s->pending_terminal=0;
+ s->pd_motor=s->frame_gate&&af_pd_motor_enabled();
+ s->lens_frame=(struct af_lens_frame){0};
+ char hpf[PROP_VALUE_MAX]={0};__system_property_get("persist.camera.talkman.afhpf",hpf);
+ s->windows_hpf=!strcmp(hpf,"1");
+ if(s->windows_hpf)LOG("ORIGINAL_AF_BF_HPF generation=%u windows22=1 donorThresholds=1",g.generation);
+ clear_output(s,out,q.frame);af_geometry_config(&g,s->object+0x3c18);config_output(s);
+ if(move(s,&r,q.frame)){restore(s,out,"initial-actuator-ACK",q.frame);return 1;}
+ publish(s,out,3);
+ if(s->roi_extended)LOG("ORIGINAL_AF_EXTENDED_ROI crop=%d rect=%u/%u/%u/%u",s->cropped,s->roi.x,s->roi.y,s->roi.width,s->roi.height);
+ LOG("ORIGINAL_AF_BEGIN mode=%s controls=%u frame=%u physical=%u ROI=%u/%u/%u/%u grid=%ux%u pixels=%u generation=%u touch=%d requested=%u/%u/%u/%u aux=measured-global-histogram-when-matched",caf?"continuous":"single",caf?(s->runmode==2?4u:0u):1u,q.frame,s->physical,g.left,g.top,g.width,g.height,g.h,g.v,g.pixels,g.generation,s->roi_active,s->roi.x,s->roi.y,s->roi.width,s->roi.height);return 1;
+}
+__attribute__((visibility("default")))
+int talkman_af_set(void *parameter,void *out,void *obj,set_fn original){
+ if(!parameter||!out||!obj)return original(parameter,out,obj);
+ pthread_mutex_lock(&guard);struct af_live *s=find(obj,1);unsigned type=get32(parameter,0);
+ {
+  /* Diagnostic only (persist.camera.talkman.afdiag=1): native AF parameter
+   * stream, to map public CAF picture/video/trigger/cancel onto this pinned
+   * core. Bounded; never changes behaviour. SOF(27)/stats-like spam skipped. */
+  static unsigned diag_count;char v[PROP_VALUE_MAX]={0};
+  __system_property_get("persist.camera.talkman.afdiag",v);
+  if(v[0]=='1'&&!v[1]&&type!=27&&diag_count<400){++diag_count;
+   LOG("AF_DIAG_SET type=%u w2=%u w3=%u w4=%u w5=%u w6=%u mode3d5c=%u status=%u phase=%d",type,get32(parameter,8),get32(parameter,12),get32(parameter,16),get32(parameter,20),get32(parameter,24),get32(obj,0x3d5c),get32(obj,0xc),s?s->phase:-1);}
+  if(!(v[0]=='1'&&!v[1]))diag_count=0;
+ }
+ if(s&&type==2){
+  int previously_owned=s->owned;
+  Dl_info info={0};const void *p=(void *)(uintptr_t)get32(parameter,16);
+  s->owned=p&&dladdr(p,&info)&&info.dli_fname&&strstr(info.dli_fname,"libactuator_talkman_bu24210_")!=NULL;
+  s->roi_ok=1;s->physical_ack=0;
+  if(!previously_owned&&windows_ois_enabled())windows_ois_apply(s,s->runmode);
+ }
+ if(s&&type==13){
+  /* The pinned core copies 0x4c bytes at parameter+8. Rectangles start
+   * at +24, stride 8, with space for up to ten before the struct ends. */
+  uint32_t kind=get32(parameter,12),count=get32(parameter,20);
+  struct af_region sensor=af_sensor_view(s),view=sensor,roi={0};
+  int expanded=af_regions_enabled()&&s->owned;
+  int ok=(expanded?kind<=2:(kind==0||kind==2))&&count<=(expanded?5u:1u);
+  if(s->cropped&&expanded)view=s->viewport;
+  if(ok&&count){
+   if(expanded){
+    struct af_region candidates[5];memcpy(candidates,(const uint8_t *)parameter+24,count*sizeof(roi));
+    roi=af_region_choose(candidates,count,view,sensor);
+    if(s->roi_active&&(kind==1||count>1)&&roi.width&&
+       af_region_inside(s->roi,sensor.width,sensor.height)&&af_region_close(roi,s->roi,view))
+     roi=s->roi;
+   }else{
+    memcpy(&roi,(const uint8_t *)parameter+24,sizeof(roi));
+   }
+   ok=af_region_inside(roi,sensor.width,sensor.height);
+  }
+  int active=ok&&count!=0;
+  if((s->phase==1||s->phase==3)&&(!ok||active!=s->roi_active||
+     (active&&memcmp(&roi,&s->roi,sizeof(roi)))))
+   restore(s,out,"ROI-change",get32(obj,0x5984));
+  s->roi_ok=ok;s->roi_active=active;s->roi=roi;
+  s->roi_extended=expanded&&(kind==1||count>1);
+ }
+ if(s&&type==21){
+  /* VFE map precedes PP crop. Include a cropped viewport when its VFE
+   * rectangle is in CAMIF and PP requests no extra crop. */
+  struct af_region sensor=af_sensor_view(s);
+  uint32_t x=get32(parameter,8),y=get32(parameter,12);
+  uint32_t w=get32(parameter,16),h=get32(parameter,20);
+  uint32_t ppw=get32(parameter,32),pph=get32(parameter,36);
+  int pp_origin_zero=!get32(parameter,24)&&!get32(parameter,28);
+  int full=sensor.width&&sensor.height&&!x&&!y&&w<=sensor.width&&h<=sensor.height&&
+    sensor.width-w<=8&&sensor.height-h<=8&&pp_origin_zero;
+  int cropped=!full&&s->owned&&af_regions_enabled()&&pp_origin_zero&&
+    ((!ppw&&!pph)||(ppw&&pph&&ppw==get32(parameter,40)&&pph==get32(parameter,44)))&&
+    x<=sensor.width&&y<=sensor.height&&w<=sensor.width-x&&h<=sensor.height-y&&
+    w>=64&&h>=64&&((w*16>=sensor.width)||(h*16>=sensor.height));
+  struct af_region viewport=cropped?(struct af_region){x,y,w,h}:sensor;
+  if(full!=s->full)LOG("AF_VIEWPORT full=%d viewport=%ux%u sensor=%ux%u",full,w,h,sensor.width,sensor.height);
+  if(cropped!=s->cropped||(cropped&&memcmp(&viewport,&s->viewport,sizeof(viewport)))){
+   LOG("ORIGINAL_AF_CROP enabled=%d crop=%u/%u/%u/%u",cropped,x,y,w,h);
+   if(s->phase==1||s->phase==3)restore(s,out,"crop-change",get32(obj,0x5984));
+  }
+  s->full=full;s->cropped=cropped;s->viewport=viewport;
+ }
+ /* Actual pinned enum:11=CANCEL,12=BESTSHOT,13=ROI,14=no-op. Public
+  * headers from other Qualcomm versions insert STOP and shift these values.
+  * Camera2 repeats unchanged mode/scene settings with its preview requests.
+  */
+ if(s&&(s->phase==1||s->phase==3)&&(!enabled()||(type==9&&get32(parameter,8)!=get32(obj,0x3d5c))||type==10||type==11||(type==12&&get32(parameter,8)!=get32(obj,0x4824))||(type==21&&!af_view_supported(s)))){
+  LOG("ORIGINAL_AF_CONTROL type=%u value=%u mode=%u fullViewport=%d",type,get32(parameter,8),get32(obj,0x3d5c),s->full);
+  restore(s,out,"control-or-mode-change",get32(obj,0x5984));
+ }
+ if(s&&type==22){
+  /* R05: Windows runs the rear OIS in its video block (0x0521=6) while in
+   * video run mode and in the viewfinder/still block (0x0521=2) otherwise
+   * (DCC 0AEACA05 blocks 21-23). The kernel applies it live to the open
+   * BU24210 and ignores it when OIS is disabled. */
+  uint32_t mode=get32(parameter,8);
+  if(mode!=s->runmode){
+   if(af_video_enabled()&&s->caf&&(s->phase==1||s->phase==3)&&(mode==2||s->runmode==2)){
+    LOG("ORIGINAL_CAF_RUNMODE from=%u to=%u",s->runmode,mode);
+    restore(s,out,"CAF-runmode-change",get32(obj,0x5984));
+   }
+   if(windows_ois_enabled())windows_ois_apply(s,mode);
+   else {
+    int fd=open(OIS_RUNTIME,O_WRONLY|O_CLOEXEC);
+    if(fd>=0){const char *v=mode==2?"2":"1";ssize_t n=write(fd,v,1);close(fd);
+     LOG("WINDOWS_OIS_RUNMODE runmode=%u ois=%s result=%zd",mode,mode==2?"video":"viewfinder-still",n);}
+   }
+  }
+  s->runmode=mode;
+ }
+ if(s&&type==15&&s->caf&&(s->phase==1||s->phase==3)){
+  /* Android CAF trigger: lock after the current original decision; unlock
+   * resumes the same original state machine (no reconstruction). */
+  int lock=get32(parameter,8)!=0;
+  if(!lock&&s->phase==3){s->phase=1;s->deadline=now_us()+6000000u;s->last_status=~0u;}
+  if(lock!=s->caf_locked)LOG("ORIGINAL_CAF_LOCK value=%d terminal=%u phase=%d",lock,s->caf_terminal,s->phase);
+  s->caf_locked=lock;
+ }
+ if(s&&type==6&&s->caf&&(s->phase==1||s->phase==3)){
+  /* Camera1 autoFocus() in continuous mode: lock after the current original
+   * decision, like the Camera2 CAF trigger; cancel(11) returns to native. */
+  if(!s->caf_locked)LOG("ORIGINAL_CAF_LOCK value=1 source=autoFocus terminal=%u phase=%d",s->caf_terminal,s->phase);
+  s->caf_locked=1;
+ }
+ if(s&&type==6&&!s->caf&&enabled()&&begin(s,out,0)){pthread_mutex_unlock(&guard);return 1;}
+ if(s&&type==6&&enabled())LOG("NATIVE_AF_REQUEST mode=%u owner=%d fullViewport=%d sensor=%ux%u crop=%u/%u/%u/%u pp=%u/%u/%u/%u out=%u/%u",get32(obj,0x3d5c),s->owned,s->full,get32(obj,0x3b64),get32(obj,0x3b60),get32(obj,0x5940),get32(obj,0x5944),get32(obj,0x5948),get32(obj,0x594c),get32(obj,0x5950),get32(obj,0x5954),get32(obj,0x5958),get32(obj,0x595c),get32(obj,0x5960),get32(obj,0x5964));
+ unsigned old_width=type==3?get32(obj,0x3b64):0,old_height=type==3?get32(obj,0x3b60):0;
+ int result=original(parameter,out,obj);
+ if(s&&type==3){
+  s->physical_ack=0;memset(&s->aec,0,sizeof(s->aec));s->sensor_start=now_us();
+  if(s->owned&&s->native_modes){
+   unsigned width=get32(obj,0x3b64),height=get32(obj,0x3b60);
+   if(width!=old_width||height!=old_height){
+    LOG("NATIVE_AF_READOUT from=%ux%u to=%ux%u mode=%u",
+        old_width,old_height,width,height,get32(obj,0x3d5c));
+    if(s->phase==1||s->phase==3){
+     /* The saved BF ROI belongs to the old CAMIF. Publish the new
+      * donor configuration before requesting another Windows grid. */
+     memcpy(s->backup,s->object+0x3c18,sizeof(s->backup));
+     restore(s,out,"sensor-readout-change",get32(obj,0x5984));
+    }
+   }
+  }
+ }
+ if(s&&s->owned&&type==17&&result){
+  float seconds,gain;memcpy(&seconds,(const uint8_t *)parameter+36,4);memcpy(&gain,(const uint8_t *)parameter+28,4);
+  af_native_aec_update(&s->aec,get32(parameter,8),seconds,gain,now_us());
+ }
+ if(s&&s->owned){if(!s->rgb_wire)s->rgb_wire=calloc(1,sizeof(*s->rgb_wire));af_measure_install(s);}
+ /* SOF controls still arrive if the port withholds missing/synchronizing
+  * statistic buffers; a frame-count-only timeout cannot recover that case.
+  */
+ if(s&&s->phase==1&&type==27){
+  if(s->frame_gate)af_lens_frame_sof(&s->lens_frame,get32(obj,0x5984));
+  uint64_t now=now_us();
+  if(s->search_deadline&&now>s->search_deadline)restore(s,out,"whole-search-watchdog",get32(obj,0x5984));
+  else if(s->deadline&&now>s->deadline)restore(s,out,"SOF-no-progress-watchdog",get32(obj,0x5984));
+ }
+ pthread_mutex_unlock(&guard);return result;
+}
+__attribute__((visibility("default")))
+void talkman_af_process_live(void *stats,void *out,void *obj,process_fn original){
+ if(!stats||!out||!obj){original(stats,out,obj);return;}
+ pthread_mutex_lock(&guard);struct af_live *s=find(obj,0);
+ if(s&&!s->phase&&enabled()&&caf_enabled()&&get32(obj,0x3d5c)==3&&now_us()>=s->caf_hold&&begin(s,out,1)){pthread_mutex_unlock(&guard);return;}
+ if(!s||!s->phase){pthread_mutex_unlock(&guard);original(stats,out,obj);return;}
+ uint32_t frame=get32(stats,4);const struct talkman_bf_frame *bf=(const void *)(uintptr_t)get32(stats,0x14);
+ if(s->phase==2){
+  if((get32(stats,0)&4)&&bf&&bf->config_id==get32(obj,0x3c18)){s->phase=0;pthread_mutex_unlock(&guard);original(stats,out,obj);return;}
+  clear_output(s,out,frame);config_output(s);publish(s,out,2);pthread_mutex_unlock(&guard);return;
+ }
+ if(!enabled()||!af_view_supported(s)||!af_roi_supported(s)||(s->caf&&!caf_enabled())){restore(s,out,"disabled",frame);pthread_mutex_unlock(&guard);return;}
+ if(s->phase==3){
+  /* Keep the real terminal state without re-announcing completion on every
+   * BF frame. The donor forces its done flag for statuses1/2 even when its
+   * third argument is zero. Repeated old completions can be paired with a
+   * newly queued trigger ID before the AF worker processes that trigger.
+   */
+  clear_output(s,out,frame);uint32_t status=s->last_status==4?1:2;
+  put32(s->object,0xc,status);put32(s->object,0x10,status);pack(s->object,out);
+  pthread_mutex_unlock(&guard);return;
+ }
+ clear_output(s,out,frame);++s->frames;
+ const int have_bf=(get32(stats,0)&4)&&bf;
+ const int window_ready=have_bf&&af_geometry_accept(&s->geometry,bf);
+ const int motor_ready=now_us()>=s->settling&&
+     (!s->frame_gate||af_lens_frame_accept(&s->lens_frame,frame));
+ const int new_frame=!s->last_frame||(int32_t)(frame-s->last_frame)>0;
+ if(!window_ready||!motor_ready||!new_frame){
+  if(++s->invalid_frames>90)restore(s,out,"configuration-or-statistics-timeout",frame);
+  else{
+   if((s->frames<=3||s->frames%30==0)&&have_bf){
+    const int native=s->native_modes;
+    if(!native||!window_ready)
+     LOG("WAIT_ORIGINAL_WINDOW frame=%u generation=%u expected=%u grid=%ux%u expectedGrid=%ux%u count=%u expectedCount=%u",frame,bf->config_id,s->geometry.generation,bf->h,bf->v,s->geometry.h,s->geometry.v,bf->count[0][0],s->geometry.pixels/4);
+    else
+     LOG("NATIVE_AF_WAIT_FRAME frame=%u generation=%u motor_ready=%d new_frame=%d",
+         frame,bf->config_id,motor_ready,new_frame);
+   }
+   if(s->frames<=3)config_output(s);
+   else if(!window_ready&&s->frames%15==0&&s->native_modes){
+    LOG("NATIVE_AF_BF_RETRY frame=%u generation=%u expected=%ux%u",
+        frame,s->geometry.generation,s->geometry.h,s->geometry.v);
+    config_output(s);
+   }
+   publish(s,out,3);
+  }
+  pthread_mutex_unlock(&guard);return;
+ }
+ s->last_frame=frame;
+ if(s->pending_terminal){
+  uint32_t state=s->pending_terminal;s->pending_terminal=0;
+  s->invalid_frames=0;s->deadline=now_us()+6000000u;
+  LOG("ORIGINAL_AF_SETTLED frame=%u discardedThrough=%u physical=%u",
+      frame,s->lens_frame.discard_through,s->physical);
+  publish_result(s,out,frame,state);pthread_mutex_unlock(&guard);return;
+ }
+ struct af_request q={.command=2,.frame=frame,.pixels=s->geometry.pixels,.controls=1};struct af_reply r={0};
+ memcpy(&q.bf,bf,sizeof(q.bf));
+ if(s->caf){q.mode=1;q.controls=s->runmode==2?4u:0u;}
+ if(af_measure_attach_hist(s,&q)<0){pthread_mutex_unlock(&guard);return;}
+ if(s->caf&&(!s->rgb_wire||s->rgb_wire->rgb.frame!=frame)){
+  /* Original CAF scene/stability logic needs the same-frame RGB grid. */
+  if(++s->invalid_frames>90)restore(s,out,"CAF-scene-grid-timeout",frame);else publish(s,out,s->caf_terminal==4?1:(s->caf_terminal==5?2:3));
+  pthread_mutex_unlock(&guard);return;
+ }
+ int exchanged=exchange(s,&q,&r);
+ if(exchanged||!r.input_accepted){
+  restore(s,out,exchanged==-7?"posture-source-lost":"original-worker-input",frame);
+  pthread_mutex_unlock(&guard);return;
+ }
+ /* A valid original input is forward progress. Slow real exposure plus a
+  * complete calibrated lens scan can exceed six seconds. Bound missing
+  * input separately from the total search, without forcing a focus success.
+  */
+ s->invalid_frames=0;s->deadline=now_us()+6000000u;
+ if(q.flags&32u){
+  if(!r.reserved){restore(s,out,"original-analysis-result",frame);pthread_mutex_unlock(&guard);return;}
+  if(s->analysis_reports<8){LOG("ORIGINAL_AF_BRIGHTNESS frame=%u bfFrame=%u WBQ8=%u/%u analysisFnv=%08x source=real-global-BHIST wb=latest-measured-session-update",frame,q.frame,q.histogram.response_red,q.histogram.response_blue,r.reserved);++s->analysis_reports;}
+ }else if(s->analysis_missing<3){LOG("ORIGINAL_AF_BRIGHTNESS_UNAVAILABLE frame=%u auxiliary=original-constructor-defaults",frame);++s->analysis_missing;}
+ struct af_geometry next;
+ if(af_geometry_make(&next,&r,get32(obj,0x3b64),get32(obj,0x3b60),s->geometry.generation)){
+  restore(s,out,"original-window",frame);pthread_mutex_unlock(&guard);return;
+ }
+ if(memcmp(&next,&s->geometry,sizeof(next))){next.generation=frame?frame:1;s->geometry=next;af_geometry_config(&next,s->object+0x3c18);config_output(s);LOG("ORIGINAL_AF_WINDOW frame=%u ROI=%u/%u/%u/%u grid=%ux%u pixels=%u generation=%u",frame,next.left,next.top,next.width,next.height,next.h,next.v,next.pixels,next.generation);}
+ if(move(s,&r,frame)){restore(s,out,"actuator-ACK",frame);pthread_mutex_unlock(&guard);return;}
+ uint32_t state=r.original_result[0];
+ if(s->frame_gate&&s->lens_frame.waiting_for_sof&&(state==4||state==5)){
+  s->pending_terminal=state;publish(s,out,3);
+ }else publish_result(s,out,frame,state);
+ pthread_mutex_unlock(&guard);
+}
+__attribute__((visibility("default")))
+void talkman_af_done(void *obj,int success,void (*original)(void *,int)){
+ if(!obj){original(obj,success);return;}
+ pthread_mutex_lock(&guard);uint32_t dac=get32(obj,0x3500),physical=get32(obj,0x3504);original(obj,success);
+ struct af_live *s=find(obj,0);
+ if(s){
+  s->physical_ack=success&&dac&&talkman_af_dac_in_range(physical);
+  if(success){
+   uint32_t index=get32(obj,0x10d4);
+   if(s->physical_ack)s->physical=physical;
+   else if(index<=999)s->physical=s->native_modes?
+       talkman_af_dac_from_index(index):talkman_af_range_dac_from_index_legacy(index);
+  }
+ }
+ pthread_mutex_unlock(&guard);
+}
+__attribute__((visibility("default")))
+void talkman_af_roi(void *obj,void *unused,void (*original)(void *)){
+ (void)unused;original(obj);pthread_mutex_lock(&guard);struct af_live *s=find(obj,0);
+ if(s){
+  if(s->phase==1||s->phase==3){
+   if(!af_roi_supported(s))restore(s,s->object+0x4cb0,"unsupported-ROI",get32(obj,0x5984));
+   else{af_geometry_config(&s->geometry,s->object+0x3c18);config_output(s);}
+  }
+ }
+ pthread_mutex_unlock(&guard);
+}
+__attribute__((visibility("default")))
+void talkman_af_destroy(void *obj,void *unused,void (*original)(void *)){
+ (void)unused;pthread_mutex_lock(&guard);struct af_live *s=find(obj,0);if(s){af_measure_remove(s);disconnect_worker(s);free(s->rgb_wire);memset(s,0,sizeof(*s));}
+ pthread_mutex_unlock(&guard);original(obj);
+}
