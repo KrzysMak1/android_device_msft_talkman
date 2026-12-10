@@ -2,7 +2,8 @@
 #
 # Check proprietary-files.txt dests against PRODUCT_COPY_FILES in
 # vendor/msft/talkman/talkman-{vendor,dsp,ois,camera-xml}.mk.
-# Does not rewrite those mks (hand-maintained COPY_FILES + comments).
+# Does not rewrite those mks (hand-maintained COPY_FILES + comments). They are published in
+# extract/vendor-tree/ and installed to vendor/msft/talkman/ by extract/extract-all.sh.
 #
 # SPDX-License-Identifier: Apache-2.0
 
@@ -15,12 +16,13 @@ MY_DIR="$(cd "${MY_DIR}" && pwd)"
 ANDROID_ROOT="$(cd "${MY_DIR}/../../.." && pwd)"
 VENDOR_MK_DIR="${ANDROID_ROOT}/vendor/msft/talkman"
 if [[ ! -d "${VENDOR_MK_DIR}" ]]; then
-  VENDOR_MK_DIR="$(cd "${MY_DIR}/../android_vendor_msft_talkman" && pwd)"
+  # No vendor tree yet: check the published copy of the makefiles (extract/vendor-tree/).
+  VENDOR_MK_DIR="${MY_DIR}/extract/vendor-tree"
 fi
 LIST="${MY_DIR}/proprietary-files.txt"
 
 if [[ ! -d "${VENDOR_MK_DIR}" ]]; then
-  echo "vendor tree missing (tried AOSP vendor/msft/talkman and mirrors/android_vendor_msft_talkman)" >&2
+  echo "vendor tree missing (tried AOSP vendor/msft/talkman and extract/vendor-tree)" >&2
   exit 1
 fi
 

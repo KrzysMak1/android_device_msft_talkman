@@ -159,6 +159,13 @@ Skrypt:
 * kopiuje każdy plik do `vendor/msft/talkman/proprietary/` (tam szuka budowa),
 * sprawdza każdy plik według `extract/sha256-manifest.txt`,
 * instaluje tylko pliki z poprawną sumą,
+* kopiuje nasze własne makefile (`extract/vendor-tree/`, bez blobów) do `vendor/msft/talkman/`, więc
+  całe drzewo `vendor/msft/talkman` można odtworzyć z tego repozytorium i Twoich źródeł,
+* z pliku Nexusa 5X buduje załatany plugin Widevine (`drm/prebuilt/vendor/lib*/mediadrm/libwvdrmengine.so`),
+  gdy podasz `--bullhead`,
+* wycina `windows-factory-{rear,front}.bin` z plików `.dcc` aparatu Twojego telefonu oraz, jeśli wśród
+  źródeł `--lumia` jest partycja `PROGRAMS` (`CommonFiles\Xaps\displaysettings.appx`), cztery obrazy
+  profilu kolorów do `extract/out/` (używa ich `patches/apply.sh`),
 * można go uruchamiać ponownie w dowolnej chwili. Pliki, które są już dobre, są pomijane.
 
 Dla obrazu Nexusa potrzebuje około 4 GB miejsca tymczasowego (w `extract/.work`, na końcu jest usuwane).

@@ -24,6 +24,7 @@ import winfw  # noqa: E402
 DEVICE = os.path.dirname(HERE)
 ANDROID_ROOT = os.path.abspath(os.path.join(DEVICE, '..', '..', '..'))
 IMS_INPUT = os.path.join(HERE, 'out', 'ims-input', 'ims.apk')
+DEVICE_DIR = [DEVICE]    # --device-dir may replace it (used to verify against another tree)
 DEFAULT_OUT = os.path.join(ANDROID_ROOT, 'vendor', 'msft', 'talkman', 'proprietary')
 IMS_INPUT_SHA256 = '528f9d913aa5ca70cf8c64265ead893990d43fc41b8b386ffb6e6fbc4670936f'
 BULLHEAD_ZIP_SHA256 = '79f532473db66f4a494229198d967601e104a4a2f7acbfa246ce512c43926f29'
@@ -36,12 +37,15 @@ GROUPS = {
     'clark-patched': ('--clark <TheMuppets/proprietary_vendor_motorola checkout>', True),
     'community': ('--community <Android4Lumia950/android_vendor_msft_talkman checkout>', True),
     'lumia': ('--lumia <folder or image with the files of your own Lumia 950>', True),
+    'lumia-appx': ('--lumia <folder or PROGRAMS partition holding CommonFiles/Xaps/displaysettings.appx> (only the Settings colour-profile pictures)', True),
     'wifi': ('--wifi <firmware-6.bin from linux-firmware, see sources.md>', True),
     'generated': ('--wifi <firmware-6.bin from linux-firmware, see sources.md>', True),
     'device': ('(copied from this device tree)', True),
     'ims-derived': ('--bullhead (video libs); ims.apk: see docs/EXTRACT.md "IMS"', True),
     'camera-modified': ('--clark <TheMuppets/proprietary_vendor_motorola checkout> (patchers/ rebuild the camera changes)', True),
     'unknown': ('bundled in extract/bundled/ (community ROM, see bundled/README.md)', True),
+    'vendor-tree': ('(makefiles copied from extract/vendor-tree/)', True),
+    'widevine-patched': ('--bullhead (the Widevine plugin is patched from the extracted file)', True),
     'stale': ('not needed', False),
 }
 
@@ -55,7 +59,10 @@ class Row:
 
     def target(self, out):
         if self.path.startswith('@device/'):
-            return os.path.join(DEVICE, self.path[8:])
+            return os.path.join(DEVICE_DIR[0], self.path[8:])
+        if self.path.startswith('@vendor/'):
+            # makefiles of vendor/msft/talkman/ (the folder that holds proprietary/)
+            return os.path.join(os.path.dirname(os.path.abspath(out)), self.path[8:])
         if self.path.startswith('@extract/'):
             return os.path.join(HERE, self.path[9:])
         return os.path.join(out, self.path)
@@ -348,7 +355,7 @@ def stage_bundled(ctx):
 
 
 def stage_lumia(ctx, paths, fwrepo):
-    rows = ctx.todo('lumia')
+    rows = ctx.todo('lumia', 'lumia-appx')
     if not rows:
         print('[lumia] nothing to do')
         return
@@ -358,7 +365,7 @@ def stage_lumia(ctx, paths, fwrepo):
     for r in rows:
         k = r.source.split(':')
         if k[0] == 'win':
-            wanted.add(k[2])
+            wanted.update(k[2].split('|'))
     wanted.update(['104541*.dcc'] if any(r.source.startswith('win:ois') for r in rows) else [])
     for p in paths:
         p = os.path.abspath(p)
@@ -389,6 +396,26 @@ def stage_lumia(ctx, paths, fwrepo):
         elif k[1] == 'copy':
             f = ws.find(k[2], r.sha)
             data = open(f, 'rb').read() if f else None
+        elif k[1] == 'slice':
+            # win:slice:<file>|<fallback file>:<offset>:<length> - a block of a Windows file
+            for name in k[2].split('|'):
+                f = ws.find(name)
+                if not f:
+                    continue
+                raw = open(f, 'rb').read()
+                cand = raw[int(k[3]):int(k[3]) + int(k[4])]
+                if hashlib.sha256(cand).hexdigest() == r.sha:
+                    data = cand
+                    break
+        elif k[1] == 'appx':
+            # win:appx:<package>:<path inside the package> - the .appx is a zip file
+            f = ws.find(k[2])
+            if f and zipfile.is_zipfile(f):
+                with zipfile.ZipFile(f) as zf:
+                    try:
+                        data = zf.read(k[3])
+                    except KeyError:
+                        data = None
         elif k[1] == 'split':
             f = ws.find(k[2])
             if f:
@@ -443,6 +470,52 @@ def stage_wifi(ctx, pkg):
             ctx.install(r, data=parts[os.path.basename(r.path)])
         else:
             ctx.install(r, data=winfw.wifi_provenance_json(parts))
+
+
+# ---------------------------------------------------------------- vendor tree
+
+
+def stage_vendor_tree(ctx):
+    """Makefiles of vendor/msft/talkman/ (no blobs), shipped in extract/vendor-tree/."""
+    for r in ctx.todo('vendor-tree'):
+        f = os.path.join(HERE, r.source)
+        if os.path.isfile(f):
+            ctx.install(r, src_path=f)
+
+
+# ------------------------------------------------------------------ widevine
+
+WV_OLD = b'libprotobuf-cpp-lite.so\x00'
+WV_NEW = b'libprotobuf-cpp-lv29.so\x00'
+
+
+def stage_widevine(ctx):
+    """Oreo libwvdrmengine.so (extracted from the bullhead image) -> the 12L copy.
+
+    Same recipe as drm/patch_widevine.py: the one DT_NEEDED string "libprotobuf-cpp-lite.so" in
+    .dynstr becomes "libprotobuf-cpp-lv29.so" (same length, nothing else moves), so the plugin
+    loads its own protobuf-lite 3.0 copy (drm/prebuilt/vendor/lib*/libprotobuf-cpp-lv29.so).
+    The input must be the pristine bullhead file (hash from the manifest) and the result has to
+    match the manifest hash, otherwise nothing is installed.
+    """
+    rows = ctx.todo('widevine-patched')
+    if not rows:
+        print('[widevine] nothing to do')
+        return
+    by_path = {r.path: r for r in ctx.rows}
+    for r in rows:
+        base_path = r.source.split('+')[0].split(':', 1)[1]          # vendor/lib/mediadrm/libwvdrmengine.so
+        base = by_path.get(base_path)
+        if base is None or status_of(base, ctx.out) != 'ok':
+            ctx.note('widevine: %s must be extracted first (--bullhead)' % base_path)
+            continue
+        with open(base.target(ctx.out), 'rb') as f:
+            data = f.read()
+        if data.count(WV_OLD) != 1:
+            ctx.note('widevine: %s does not contain the expected string exactly once' % base_path)
+            continue
+        i = data.find(WV_OLD)
+        ctx.install(r, data=data[:i] + WV_NEW + data[i + len(WV_OLD):])
 
 
 # -------------------------------------------------------------- device / ims
@@ -548,6 +621,8 @@ def main(argv=None):
     ap.add_argument('--community', metavar='DIR', help='checkout of Android4Lumia950/android_vendor_msft_talkman (lineage-18.1-julian)')
     ap.add_argument('--fwrepo', metavar='DIR', help='checkout of Android4Lumia950/firmware-microsoft-talkman (optional extra place to look)')
     ap.add_argument('--wifi', metavar='FILE', help='linux-firmware ath10k/QCA6174/hw3.0/firmware-6.bin (pinned revision)')
+    ap.add_argument('--device-dir', metavar='DIR', help='device/msft/talkman folder that receives the @device/ files '
+                    '(default: the folder this script belongs to)')
     ap.add_argument('--out', default=DEFAULT_OUT, help='destination (default: vendor/msft/talkman/proprietary)')
     ap.add_argument('--manifest', default=os.path.join(HERE, 'sha256-manifest.txt'))
     ap.add_argument('--verify-only', action='store_true', help='do not extract, only check the files in --out')
@@ -558,6 +633,8 @@ def main(argv=None):
     ap.add_argument('--report', default=os.path.join(HERE, 'last-report.txt'))
     args = ap.parse_args(argv)
 
+    if args.device_dir:
+        DEVICE_DIR[0] = os.path.abspath(args.device_dir)
     rows = load_manifest(args.manifest)
     ctx = Ctx(args, rows)
     print('Target folder: %s' % ctx.out)
@@ -579,6 +656,8 @@ def main(argv=None):
             if args.wifi:
                 stage_wifi(ctx, args.wifi)
             stage_bundled(ctx)
+            stage_vendor_tree(ctx)
+            stage_widevine(ctx)
             stage_device(ctx)
             stage_ims(ctx)
         finally:

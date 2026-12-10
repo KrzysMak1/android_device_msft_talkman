@@ -159,6 +159,13 @@ The script:
 * copies each file to `vendor/msft/talkman/proprietary/` (the place the build looks in),
 * checks every file against `extract/sha256-manifest.txt`,
 * installs only files whose hash is correct,
+* copies our own makefiles (`extract/vendor-tree/`, no blobs) to `vendor/msft/talkman/`, so the
+  whole `vendor/msft/talkman` tree can be recreated from this repository plus your sources,
+* builds the patched Widevine plugin (`drm/prebuilt/vendor/lib*/mediadrm/libwvdrmengine.so`)
+  from the Nexus 5X file when you give `--bullhead`,
+* cuts `windows-factory-{rear,front}.bin` out of your phone's camera `.dcc` files and, if the
+  `PROGRAMS` partition (`CommonFiles\Xaps\displaysettings.appx`) is among the `--lumia`
+  sources, the four colour-profile pictures into `extract/out/` (used by `patches/apply.sh`),
 * can be run again at any time. Files that are already right are skipped.
 
 It needs about 4 GB of temporary space for the Nexus image (inside `extract/.work`, deleted at the end).
@@ -214,7 +221,7 @@ one level above your source root.) Then run
 ### What is NOT extracted
 
 Every Lumia 950 has its own camera calibration (lens shading, white balance, autofocus, the NVM/OTP chip
-data) and its own modem calibration. The ROM reads these from **your phone at run time**.
+data), its own display factory calibration (DPP) and its own modem calibration. The ROM reads these from **your phone at run time**.
 They are never copied, never stored in this tree and never published. You do not need to do anything.
 
 ---

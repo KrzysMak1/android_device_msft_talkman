@@ -1,7 +1,7 @@
 # Where every proprietary file comes from
 
 This table is the technical companion of `docs/EXTRACT.md`. The numbers match
-`sha256-manifest.txt` (515 files; the two `stale` ones are optional). A hash in the manifest is a fact about a file, not
+`sha256-manifest.txt` (535 rows; the two `stale` ones are optional). A hash in the manifest is a fact about a file, not
 the file itself, so the manifest can be published.
 
 How the origin was proven: each file of the working tree was compared by SHA-256 with
@@ -16,7 +16,10 @@ repositories (see the audit file `vendor-provenance.json` kept by the maintainer
 | `clark` | 137 | 12.5 MB | Motorola Moto X Style / Pure Edition ("clark"), LineageOS 17.1 vendor blobs: `mm-camera` ISP/3A modules, `mot_imx230` sensor and chromatix libs, IMX230 PDAF, LC898212 actuator libs, `thermal-engine` (+ conf), BT `nvm_tlv_3.2.bin` / `rampatch_tlv_3.2.tlv`, `libacdb*`/`libaudcal`/`libadiertac` (32+64 bit), `libaptX*`, `libOpenCL`. | Repository `TheMuppets/proprietary_vendor_motorola`, branch `lineage-17.1`, commit `e7d7ee73da86b24f2cf626fc7438491bb7dc15b2`. Files are under `clark/proprietary/`. | `--clark` |
 | `clark-patched` | 1 | 112 KB | Clark `vendor/lib/liboemcamera.so`, then the 1-byte change done by `camera/compat/patch_getparm_dispatch.py` (the script pins the input hash). | same commit | `--clark` |
 | `community` | 14 | 14 MB | Files that only exist in the community talkman vendor repository: `cnd`, `msm_irqbalance`, `libril-qc-qmi-1.so` (8 bytes different from the bullhead one), NFC (`nfc_nci.msm8992.so`, NFC HAL impl), `bluetooth.default.so`, `libslimclient`, `libperipheral_client`, `thermal-engine-8992.conf`, `rcsservice.xml`, `qcrilhook.jar`, `ice40.bin`. Their upstream build (not bullhead OPM3, not Clark) is not documented. | Repository `Android4Lumia950/android_vendor_msft_talkman`, branch `lineage-18.1-julian` (tree `4bc7a01f54695440487332583fab8974f6be174d`). Files are under `proprietary/`. | `--community` |
-| `lumia` | 78 | 70 MB | The Lumia 950 itself (Windows 10 Mobile), see below. | Phone RM-1104 (board 4VM_08r), Windows 10 Mobile 1511, build 10586, FFU `RM1104_1078.0053.10586.13169.15218.034DB1_retail_prod_signed.ffu`. Other models or builds give other hashes. | `--lumia` (and `--fwrepo`) |
+| `lumia` | 80 | 70 MB | The Lumia 950 itself (Windows 10 Mobile), see below. | Phone RM-1104 (board 4VM_08r), Windows 10 Mobile 1511, build 10586, FFU `RM1104_1078.0053.10586.13169.15218.034DB1_retail_prod_signed.ffu`. Other models or builds give other hashes. | `--lumia` (and `--fwrepo`) |
+| `lumia-appx` | 4 | 0.6 MB | Four sample pictures of the Windows "Color profile" page (`Assets/Images/{1..4}_WXGA_Color.jpg` inside `displaysettings.appx`, a zip). Needed only by the Settings colour-profile page of the 19.1 patch set (`patches/packages_apps_Settings/`); they are written to `extract/out/` and `patches/apply.sh` copies them into the Settings tree. | Same phone and build. The package is on the `PROGRAMS` partition, `CommonFiles/Xaps/displaysettings.appx`. | `--lumia` (also a folder or the mounted `PROGRAMS` partition) |
+| `widevine-patched` | 2 | 4.5 MB | `vendor/{lib,lib64}/mediadrm/libwvdrmengine.so` (bullhead, above) with one same-length string changed in `.dynstr` (`libprotobuf-cpp-lite.so` to `libprotobuf-cpp-lv29.so`), so the Oreo Widevine plugin loads its own protobuf-lite 3.0 copy (`drm/prebuilt/vendor/lib*/libprotobuf-cpp-lv29.so`, shipped, from AOSP VNDK v29). Same recipe as `drm/patch_widevine.py`; the script refuses any input whose hash is not the pristine one. Written to `device/msft/talkman/drm/prebuilt/vendor/lib*/mediadrm/`. | same as `bullhead` | produced by `--bullhead` |
+| `vendor-tree` | 12 | 80 KB | Our own makefiles of `vendor/msft/talkman/` (`Android.mk`, `talkman-*.mk`, `BoardConfigVendor.mk`, `modem-firmware-files.txt`) and the two chromatix wrapper sources `talkman_{cpp,ltm}_chromatix.c` with their `*_data.S`. No blobs: the `.S` files pull the Clark chromatix block in at build time with `.incbin` from the extracted `proprietary/vendor/lib/libchromatix_mot_imx230_*.so`. Original code, published in `extract/vendor-tree/`. | this repository | always (copied to `vendor/msft/talkman/`) |
 | `wifi` + `generated` | 3 | 0.7 MB | `qwlan30.bin`, `otp30.bin` cut from the public linux-firmware file `ath10k/QCA6174/hw3.0/firmware-6.bin`; `wlan-firmware-provenance.json` is written from it. | `firmware-6.bin` SHA-256 `04d3bad5efa3f9fbe3ba53fd3e25fa9b0585ed227eea8111303b4e08861f979d` (firmware version `WLAN.RM.4.4.1-00309-`). Find the linux-firmware revision whose file has this hash. | `--wifi` |
 | `stale` | 2 | 6 KB | `etc/camera/mot_imx230_chromatix.xml` and `msm8992_camera.xml` in the vendor tree. They are our own text files, and `camera/Android.mk` already installs them from `camera/`. Not needed; ignored by the check. | - | - |
 | `ims-derived` | 5 | 1.1 MB | Patched IMS video libraries and the ported IMS app. See "IMS" below. | input hashes in `ims/*-report.md` | `--bullhead`, then manual step |
@@ -37,6 +40,8 @@ does not matter.
 | `Windows\System32\Drivers\Data.msc`, `SynaFWVendor1.img`, `rampatch_tlv_3.2.tlv`, `nvm_tlv_3.2.bin` | touch firmware, Bluetooth firmware | `Data.msc`, `SynaFWVendor1.img`, `btfw32.tlv`, `btnv32.bin` |
 | `Windows\System32\Drivers\104541*.dcc` | DCC camera files that hold the OIS (optical stabiliser) firmware in block 17 | the four `bu242*.kar` files |
 | `Windows\System32\Drivers\0AEACA05.dcc`, `0A214000.dcc` | Windows camera tuning (rear, front) | `vendor/etc/camera/windows-rear.dcc`, `windows-front.dcc` |
+| `0AEACA05.dcc` again, and `104541*.dcc` (see OIS row) | "factory FE9D" camera settings read by the original-code AEC bracketing and the ARC analyzer | `etc/camera/windows-factory-rear.bin` (bytes 169752..172461 of `0AEACA05.dcc`) and `windows-factory-front.bin` (bytes 211685..214676 of `10454104.dcc`, or the same block of `10454105.dcc`) |
+| `CommonFiles\Xaps\displaysettings.appx` (partition `PROGRAMS`) | pictures of the Windows colour-profile page | `extract/out/lumia_color_preview_{1..4}.jpg` |
 | `Windows\System32\Drivers\qccamcore8992.sys`, `Windows\System32\Icaros.dll`, `msvcr120.dll` | memory-mapped copies used by the camera code | `windows-iq-mapped.bin`, `windows-icaros-mapped.bin`, `windows-crt-mapped.bin` |
 
 `--fwrepo` accepts a checkout of `Android4Lumia950/firmware-microsoft-talkman` (branch `main`,
@@ -72,11 +77,19 @@ no vendor code).
 
 ## Per-unit data (never extracted at build time)
 
-Camera NVM/OTP (lens-shading, white balance, autofocus calibration), factory camera settings
-and the modem EFS/NV data are different in every phone. The ROM reads them from the phone
-at runtime. Two files of this kind sat in the maintainers' working tree
-(`etc/camera/windows-factory-front.bin`, `windows-factory-rear.bin`); they are
-deliberately NOT in the manifest and must not be published.
+Camera NVM/OTP (lens-shading, white balance, autofocus calibration), the display factory
+calibration (`linearDispCalProd.bin` from the phone's DPP partition) and the modem EFS/NV data
+are different in every phone. The ROM reads them from the phone at runtime and no script here
+copies them.
+
+`etc/camera/windows-factory-{front,rear}.bin` were once treated as per-unit data. They are not:
+each is a verbatim block of a Windows `.dcc` file (rear: `0AEACA05.dcc` at 169752, 2709 bytes;
+front: `10454104.dcc` at 211685, 2991 bytes), the serialized "FE9D" factory settings that the
+Windows camera stack imports. Every phone with the same Windows build holds the same bytes.
+They are read by `camera/windows_aec/original_aec_engine.h` (the AEC bracketing tuning; a
+missing file only skips the import) and passed to `talkman-icaros-analyzer` by
+`camera/windows_arc/talkman_icarosd.c`. `extract-all.sh` therefore cuts them out of your own
+phone's `.dcc` files and checks the hash like any other file; they are not published.
 
 ## Known gaps (honest list)
 

@@ -2,9 +2,8 @@
 # Hashes are not copyrighted content. This file lets extract-all.sh check what you extracted.
 # columns (TAB separated): sha256  size  group  path  source
 # path is relative to vendor/msft/talkman/proprietary/ ; "@device/" = relative to device/msft/talkman/
-# groups: bullhead=256, bullhead-patched=1, camera-modified=12, clark=137, clark-patched=1, community=14, generated=1, ims-derived=5, lumia=78, stale=2, unknown=6, wifi=2
-# per-unit, deliberately NOT listed (read from the phone at runtime): etc/camera/windows-factory-front.bin
-# per-unit, deliberately NOT listed (read from the phone at runtime): etc/camera/windows-factory-rear.bin
+# groups: bullhead=256, bullhead-patched=1, camera-modified=12, clark=137, clark-patched=1, community=14, generated=1, ims-derived=5, lumia=80, lumia-appx=4, stale=2, unknown=6, vendor-tree=12, widevine-patched=2, wifi=2
+# "@vendor/" = relative to vendor/msft/talkman/ (makefiles, from extract/vendor-tree/); "@extract/" = relative to extract/
 ca9d33e01df3b21e5a0308448b2d9d257122fa04345b0738e9cb1cad0ef0ad34	35152	bullhead	bin/ATFWD-daemon	system.img:/bin/ATFWD-daemon
 a5635032f2a995042176edd575a0bdbffeab4f094e16c371b9e559e54172d937	11296	bullhead	bin/btnvtool	system.img:/bin/btnvtool
 5dff79113939b1386d2fdc40a51e26f4fdf02ef362731634f2c556782d99ad00	10264	community	bin/cnd	proprietary/bin/cnd
@@ -520,3 +519,23 @@ d43458f691ea1e1f5559acb7c227d164be56ec78ab92a23c580ec9fb3483dce2	637001	bullhead
 bff92afb515e461729508f7cd4df4655995d3cb762a24cb02b6c0802b2228ea8	25572	ims-derived	@device/ims/prebuilt/vendor/lib/libimsmedia_jni.so	ims-port:video
 23d0d593d2c88adf802d5890d54f7d30ddea1c0a550cb701e78e61e0692d4af4	501608	ims-derived	@device/ims/prebuilt/vendor/lib64/lib-imsvt.so	ims-port:video
 754dff41013dd8e46f87a97fb4b6778755840c2390e2f83b374860c7937c8787	24448	ims-derived	@device/ims/prebuilt/vendor/lib64/libimsmedia_jni.so	ims-port:video
+774bfef301afb67c8342af14eaca97f50b64642fb46123bf058c9b34d8f62cd4	20	vendor-tree	@vendor/Android.bp	vendor-tree/Android.bp
+756987d0bf241fa3c01f8856d5776300aa90073ccaa08ad30d25aff3baff3925	6709	vendor-tree	@vendor/Android.mk	vendor-tree/Android.mk
+fbc7a8973b681eb9cdb103d7cffdb720bb7911a97da59e3b87d4b89535181e07	207	vendor-tree	@vendor/BoardConfigVendor.mk	vendor-tree/BoardConfigVendor.mk
+a943c0c6d74b69825c55574798831653fbd5005443e3efd5def844af2978f872	190	vendor-tree	@vendor/modem-firmware-files.txt	vendor-tree/modem-firmware-files.txt
+9fd5f6a80b0a202e8bb489b0d4b82e1f5dbf83b52f182ab27923f3ebe1cce3de	21026	vendor-tree	@vendor/talkman-camera-xml.mk	vendor-tree/talkman-camera-xml.mk
+28f823c3ad5a19b1a04b93cb2b5d83362c68fba5526eb7feefa1fd37c623d7b8	3994	vendor-tree	@vendor/talkman-dsp.mk	vendor-tree/talkman-dsp.mk
+3025608e214692581c12b72824ab751279f6cbc86543f64bc46f405a7309a895	1043	vendor-tree	@vendor/talkman-ois.mk	vendor-tree/talkman-ois.mk
+86b6ebaaa0845344f799e566e6010ac2ba0953ce0d4bc26cc1799a92dddd90c6	35075	vendor-tree	@vendor/talkman-vendor.mk	vendor-tree/talkman-vendor.mk
+57d3d129d94f48f86f63c1ed6fbaa96cd9abd14ac643f03d463ff1bb3c11d8d6	10766	vendor-tree	@vendor/talkman_cpp_chromatix.c	vendor-tree/talkman_cpp_chromatix.c
+08a2c16c7c11978c7f97925948c96f553f6a08f38aa1bd11b805063d9d9875c2	659	vendor-tree	@vendor/talkman_cpp_chromatix_data.S	vendor-tree/talkman_cpp_chromatix_data.S
+fff84ef30c37d7b607e069b244d02d6e3d4e50f4445b7acde80ec4c9112220e3	1521	vendor-tree	@vendor/talkman_ltm_chromatix.c	vendor-tree/talkman_ltm_chromatix.c
+eabe73c68831d5844617b5dfd184d548570cb061387bd68abe5f9246bb978117	663	vendor-tree	@vendor/talkman_ltm_chromatix_data.S	vendor-tree/talkman_ltm_chromatix_data.S
+c536be9c357a0286d1daee65e5c2550db89467d264712617d43f22874a7f95cd	2709	lumia	etc/camera/windows-factory-rear.bin	win:slice:0AEACA05.dcc:169752:2709
+42d3c6f1954378b6e36cec87195c192aac9789ee58bd9ec780027ccfd6e4903f	2991	lumia	etc/camera/windows-factory-front.bin	win:slice:10454104.dcc|10454105.dcc:211685:2991
+c594a88f59978f64de0bb38e7052663b3544d63feba0fee360ae5ddc9a1d1a91	1917188	widevine-patched	@device/drm/prebuilt/vendor/lib/mediadrm/libwvdrmengine.so	file:vendor/lib/mediadrm/libwvdrmengine.so+script:widevine
+bade74a2ce65e81aaab0fd80c378086f779c3651b72d3b88c0b8dd1b1ca0af3e	2647192	widevine-patched	@device/drm/prebuilt/vendor/lib64/mediadrm/libwvdrmengine.so	file:vendor/lib64/mediadrm/libwvdrmengine.so+script:widevine
+3ebb44a378706b2719f68e073f6a9dc16d20ebe9996c5865bbe9ab274303ffb7	171618	lumia-appx	@extract/out/lumia_color_preview_1.jpg	win:appx:displaysettings.appx:Assets/Images/1_WXGA_Color.jpg
+1909f5c4c16554d8c6f8e6749670613fea2563e0bf20b4c9af90c1bf755f8e03	109447	lumia-appx	@extract/out/lumia_color_preview_2.jpg	win:appx:displaysettings.appx:Assets/Images/2_WXGA_Color.jpg
+dde8a6d2882f503d733806953b9bfe32c4d3e6fc950bade5ff196a9d34416ae3	238881	lumia-appx	@extract/out/lumia_color_preview_3.jpg	win:appx:displaysettings.appx:Assets/Images/3_WXGA_Color.jpg
+52d34aa73ec68281ea1dd8e0994c93679ce69e9a4002bd03ab12884f74c573c4	123717	lumia-appx	@extract/out/lumia_color_preview_4.jpg	win:appx:displaysettings.appx:Assets/Images/4_WXGA_Color.jpg
