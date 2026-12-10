@@ -9,7 +9,7 @@ Userspace I²C HAL for the buses enabled in
 | Magnetometer | AK09912 @ `0x0c` | `/dev/i2c-4` |
 | Pressure / die temp | ZPA2326 @ `0x5c` | `/dev/i2c-4` |
 | Proximity / light | QPDS-T900 (APDS-9930) @ `0x39` | `/dev/i2c-7` |
-| Hall (front / back) | GPIO 42 / 75 | sysfs |
+| Hall (front / back) | GPIO 42 / 75, active-low | kernel EV_SW input |
 
 `ro.hardware=talkman`, so this builds as `sensors.talkman.so`.
 VINTF already lists `android.hardware.sensors@1.0` as passthrough;
@@ -21,3 +21,64 @@ is inventory only (same chips as this HAL). No nanohub, no FPC.
 Gravity, linear acceleration, rotation vector, and the other
 fusion types are produced by Android from accel + gyro + mag.
 They are not extra chips.
+
+## Compatibility boot integration and device calibration (2026-11-01)
+
+The selected compatibility DTB previously omitted both AP sensor controllers,
+despite this HAL being installed. The verified compatibility snapshot now
+includes BLSP1 QUP5 (alias i2c4, GPIO23/24), BLSP2 QUP1 (alias i2c7,
+GPIO43/44), the corresponding pinctrl, and the existing LVS2 rail's always-on
+vote. No camera, SDHC, modem, memory reservation or unrelated property changes
+are part of this import. Reproduction and semantic manifest are preserved in
+`<workspace>/archiwum/sprzet/accelerometer-fix-20261101` relative to the main workspace. Do not replace
+the working compatibility snapshot with the full source-built DTB.
+
+IMU detection requires this phone's actual WHO=0xAB, configuration readback and
+a real sample transfer. A power-on register value or a gravity-sized vector
+alone cannot identify the part. The exact commercial subvariant is not proven
+by that ID; the ICM-20648 datasheet's production WHO value is different. No
+MPU6500 register map is used for this measured banked part.
+
+The +/-2g configuration is reported with a matching maximum range. Optional
+per-device static-bias calibration is read from
+`/data/misc/sensors/talkman-accel-offset-v1.txt`:
+
+```
+1 offset_x_m_s2 offset_y_m_s2 offset_z_m_s2
+```
+
+Offsets must come from real stationary samples in multiple orientations. The
+file belongs to the particular handset, remains outside the ROM, and must be
+backed up separately before any intentional userdata reset. Missing/invalid
+calibration leaves real raw measurements available with UNRELIABLE accuracy;
+it never substitutes a constant gravity vector. The driver subtracts a fixed
+measured bias, without per-sample normalization, gain fitting or writes to
+factory trim/NVM. Valid calibration has MEDIUM accuracy, not a claim of a
+complete factory or temperature calibration.
+
+## Hall switches and internal temperature (2026-11-01)
+
+Physical magnet tests on this handset verified both GPIO42 and GPIO75: raw 1
+without a magnet, 0 when triggered, 1 after removal. The compatibility DTB adds
+only a gpio-keys node named `Talkman Hall switches`, with debounced EV_SW events:
+GPIO42 = SW_LID (wakeup enabled), GPIO75 = SW_MACHINE_COVER (no automatic sleep).
+The old GPIO sysfs exports must not compete with that kernel driver. Android's
+standard lid policy sleeps on closure and wakes on opening; the one-shot init
+helper defaults `lid_behavior` to SLEEP only if the setting does not yet exist.
+An existing policy is preserved. No simulated input events are used.
+
+HAL OEM ABI v1 exposes `com.microsoft.sensor.hall_front_magnet` (65537) and
+`com.microsoft.sensor.hall_rear_magnet` (65538) as binary ON_CHANGE sensors:
+data[0] is 0 for magnet absent, 1 for magnet detected. These are not azimuth or
+TYPE_ORIENTATION. State comes from EVIOCGSW on the real input device (verified
+name, capabilities and readable state); a real active-low sysfs fallback is
+kept for older boot images but cannot provide kernel lid wakeup.
+
+`com.murata.sensor.zpa2326_die_temperature` (65539) is a CONTINUOUS OEM sensor,
+not ambient air temperature. data[0] is degrees C; data[1] is the unsigned
+16-bit raw code, with C = raw * 0.00649 - 176.83, matching mainline ZPA2326 IIO.
+No ambient_temperature feature is declared. WHOAMI must match, one-shot
+completion is polled without blocking the IMU, and payload is read only after
+the device clears the busy bit. Values outside the documented -40..85 C range
+are rejected, never substituted. Absolute accuracy and thermal response still
+require reference measurements. Pressure remains standard TYPE_PRESSURE.

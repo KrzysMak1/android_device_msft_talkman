@@ -16,9 +16,11 @@
 #define LOG_TAG "TalkmanSensors"
 
 #include <errno.h>
+#include <dirent.h>
 #include <fcntl.h>
 #include <linux/i2c.h>
 #include <linux/i2c-dev.h>
+#include <linux/input.h>
 #include <log/log.h>
 #include <math.h>
 #include <pthread.h>
@@ -51,6 +53,17 @@
 #define HANDLE_TEMP 9
 #define N_SENSORS 9
 
+/* OEM measurements: binary Hall state and internal die temperature. */
+#define TYPE_HALL_FRONT (SENSOR_TYPE_DEVICE_PRIVATE_BASE + 1)
+#define TYPE_HALL_BACK (SENSOR_TYPE_DEVICE_PRIVATE_BASE + 2)
+#define TYPE_DIE_TEMP (SENSOR_TYPE_DEVICE_PRIVATE_BASE + 3)
+#define HALL_INPUT_NAME "Talkman Hall switches"
+/* Stable Linux input ABI, unnamed in these older Android/kernel headers.
+ * Both headers already reserve SW_MAX=0x20, so code 0x10 fits their bitmap. */
+#ifndef SW_MACHINE_COVER
+#define SW_MACHINE_COVER 0x10
+#endif
+
 #define IMU_NONE 0
 #define IMU_ICM 1
 
@@ -66,6 +79,8 @@
 #define ICM_BANK0 0x00
 #define ICM_BANK2 0x20
 #define ICM_WHO_TALKMAN 0xab
+#define ACCEL_SCALE_MS2 (9.80665f / 16384.0f)
+#define ACCEL_OFFSET_PATH "/data/misc/sensors/talkman-accel-offset-v1.txt"
 
 #define HALL_FRONT_GPIO 42
 #define HALL_BACK_GPIO 75
@@ -188,52 +203,52 @@ static const struct sensor_t k_list[] = {
         .flags = SENSOR_FLAG_CONTINUOUS_MODE,
     },
     {
-        .name = "Hall front / lid",
-        .vendor = "GPIO",
+        .name = "Lumia Hall front magnet",
+        .vendor = "Microsoft Mobile",
         .version = 1,
         .handle = HANDLE_HALL_FRONT,
-        .type = SENSOR_TYPE_ORIENTATION,
-        .maxRange = 360.0f,
-        .resolution = 180.0f,
+        .type = TYPE_HALL_FRONT,
+        .maxRange = 1.0f,
+        .resolution = 1.0f,
         .power = 0.001f,
         .minDelay = 0,
         .fifoReservedEventCount = 0,
         .fifoMaxEventCount = 0,
-        .stringType = SENSOR_STRING_TYPE_ORIENTATION,
+        .stringType = "com.microsoft.sensor.hall_front_magnet",
         .requiredPermission = "",
         .maxDelay = 0,
         .flags = SENSOR_FLAG_ON_CHANGE_MODE,
     },
     {
-        .name = "Hall back cover",
-        .vendor = "GPIO",
+        .name = "Lumia Hall rear magnet",
+        .vendor = "Microsoft Mobile",
         .version = 1,
         .handle = HANDLE_HALL_BACK,
-        .type = SENSOR_TYPE_ORIENTATION,
-        .maxRange = 360.0f,
-        .resolution = 180.0f,
+        .type = TYPE_HALL_BACK,
+        .maxRange = 1.0f,
+        .resolution = 1.0f,
         .power = 0.001f,
         .minDelay = 0,
         .fifoReservedEventCount = 0,
         .fifoMaxEventCount = 0,
-        .stringType = SENSOR_STRING_TYPE_ORIENTATION,
+        .stringType = "com.microsoft.sensor.hall_rear_magnet",
         .requiredPermission = "",
         .maxDelay = 0,
         .flags = SENSOR_FLAG_ON_CHANGE_MODE,
     },
     {
-        .name = "ZPA2326 Temperature",
+        .name = "ZPA2326 Die Temperature",
         .vendor = "Murata",
         .version = 1,
         .handle = HANDLE_TEMP,
-        .type = SENSOR_TYPE_AMBIENT_TEMPERATURE,
+        .type = TYPE_DIE_TEMP,
         .maxRange = 85.0f,
         .resolution = 0.00649f,
         .power = 0.1f,
         .minDelay = 200000,
         .fifoReservedEventCount = 0,
         .fifoMaxEventCount = 0,
-        .stringType = SENSOR_STRING_TYPE_AMBIENT_TEMPERATURE,
+        .stringType = "com.murata.sensor.zpa2326_die_temperature",
         .requiredPermission = "",
         .maxDelay = 1000000,
         .flags = SENSOR_FLAG_CONTINUOUS_MODE,
@@ -246,7 +261,8 @@ static const struct sensor_t k_accel = {
     .version = 1,
     .handle = HANDLE_ACCEL,
     .type = SENSOR_TYPE_ACCELEROMETER,
-    .maxRange = 39.2266f,
+    /* ACCEL_CONFIG FS_SEL=0: +/-2 g, also confirmed by measured saturation. */
+    .maxRange = 19.6133f,
     .resolution = 0.0012f,
     .power = 0.5f,
     .minDelay = 5000,
@@ -292,8 +308,17 @@ static float g_last_hall_back;
 static int g_zpa_busy;
 static int g_zpa_saw_busy;
 static int64_t g_zpa_start_ns;
+static int64_t g_zpa_poll_ns;
+static int g_zpa_available;
+static int g_zpa_probed;
+static int g_hall_fd = -1;
+static int g_hall_probed;
+static int g_hall_available;
 static int g_imu_kind;
 static int g_imu_probed;
+static float g_accel_offset[3];
+static int g_accel_calibrated;
+static int g_accel_calibration_loaded;
 static struct sensor_t g_list[N_SENSORS];
 static int g_list_n;
 
@@ -478,10 +503,11 @@ static int zpa_init(void)
     uint8_t who = 0;
     if (i2c_read_regs(g_i2c4, ZPA_ADDR, (uint8_t)(ZPA_WHOAMI | 0x80), &who, 1) != 0)
         return -1;
-    if (who != ZPA_WHOAMI_VAL)
-        ALOGW("ZPA2326 WHOAMI %02x (Linux expects B9)", who);
-    else
-        ALOGI("ZPA2326 WHOAMI ok");
+    if (who != ZPA_WHOAMI_VAL) {
+        ALOGE("Refusing unknown pressure/temperature device WHOAMI=%02x", who);
+        return -1;
+    }
+    ALOGI("ZPA2326 WHOAMI ok");
     /* Reset is only legal after ENABLE. */
     if (i2c_write_reg(g_i2c4, ZPA_ADDR, ZPA_CTRL0, ZPA_ENABLE) != 0)
         return -1;
@@ -520,7 +546,7 @@ static float zpa_temp_c(uint16_t raw)
 
 static int zpa_temp_sane(float c)
 {
-    return (c > -20.0f && c < 85.0f);
+    return isfinite(c) && c >= -40.0f && c <= 85.0f;
 }
 
 static void zpa_finish_locked(int64_t t, int32_t press, uint16_t traw)
@@ -537,9 +563,9 @@ static void zpa_finish_locked(int64_t t, int32_t press, uint16_t traw)
     if (g_enabled & (1 << HANDLE_TEMP)) {
         c = zpa_temp_c(traw);
         if (zpa_temp_sane(c)) {
-            fill_common(&ev, HANDLE_TEMP, SENSOR_TYPE_AMBIENT_TEMPERATURE);
-            ev.temperature = c;
+            fill_common(&ev, HANDLE_TEMP, TYPE_DIE_TEMP);
             ev.data[0] = c;
+            ev.data[1] = traw; /* OEM ABI v1: raw unsigned temperature code. */
             enqueue_locked(&ev);
         }
     }
@@ -564,6 +590,8 @@ static void zpa_sample_locked(int64_t t)
     uint16_t traw = 0;
     uint8_t ctrl0 = 0, status = 0;
 
+    if (!g_zpa_available)
+        return;
     if (!g_zpa_busy) {
         if (!want)
             return;
@@ -575,9 +603,15 @@ static void zpa_sample_locked(int64_t t)
         g_zpa_busy = 1;
         g_zpa_saw_busy = 0;
         g_zpa_start_ns = t;
+        g_zpa_poll_ns = t + 10000000LL;
+        g_next_ns[HANDLE_PRESS] = t + g_period_ns[HANDLE_PRESS];
+        g_next_ns[HANDLE_TEMP] = t + g_period_ns[HANDLE_TEMP];
         return;
     }
-    if (zpa_read_sample(&press, &traw, &ctrl0, &status) != 0) {
+    if (t < g_zpa_poll_ns)
+        return;
+    g_zpa_poll_ns = t + 10000000LL;
+    if (i2c_read_regs(g_i2c4, ZPA_ADDR, (uint8_t)(ZPA_CTRL0 | 0x80), &ctrl0, 1) != 0) {
         g_zpa_busy = 0;
         return;
     }
@@ -593,6 +627,11 @@ static void zpa_sample_locked(int64_t t)
     }
     if (!g_zpa_saw_busy && t - g_zpa_start_ns < 20000000LL)
         return;
+    /* Do not pop the pressure FIFO or reuse temperature while conversion is busy. */
+    if (zpa_read_sample(&press, &traw, &ctrl0, &status) != 0) {
+        g_zpa_busy = 0;
+        return;
+    }
     ALOGD("ZPA oneshot raw=%d hPa=%.2f temp=%d C=%.1f CTRL0=%02x STATUS=%02x",
           press, press / ZPA_HPA_DIV, traw, zpa_temp_c(traw), ctrl0, status);
     zpa_finish_locked(t, press, traw);
@@ -610,45 +649,89 @@ static int hall_gpio_raw(const char *path)
     if (n <= 0)
         return -1;
     buf[n] = 0;
-    return (buf[0] == '0') ? 0 : 1;
+    return buf[0] == '0' ? 0 : (buf[0] == '1' ? 1 : -1);
 }
 
-/*
- * Idle (no magnet) is 1 on this phone. Treat 1 as open / 180 deg,
- * 0 as magnet present / closed. Matches a typical hall + pull-up.
- */
+static void probe_hall_input(void)
+{
+    DIR *dir;
+    struct dirent *entry;
+    if (g_hall_probed)
+        return;
+    g_hall_probed = 1;
+    dir = opendir("/dev/input");
+    if (dir) {
+        while ((entry = readdir(dir))) {
+            char path[128], name[128] = {0};
+            int fd;
+            if (strncmp(entry->d_name, "event", 5) != 0)
+                continue;
+            if (snprintf(path, sizeof(path), "/dev/input/%s", entry->d_name) >= (int)sizeof(path))
+                continue;
+            fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+            if (fd < 0)
+                continue;
+            unsigned long caps[(SW_MAX / (8 * sizeof(unsigned long))) + 1] = {0};
+            unsigned long state[(SW_MAX / (8 * sizeof(unsigned long))) + 1] = {0};
+            if (ioctl(fd, EVIOCGNAME(sizeof(name)), name) >= 0 && strcmp(name, HALL_INPUT_NAME) == 0 &&
+                ioctl(fd, EVIOCGBIT(EV_SW, sizeof(caps)), caps) >= 0 &&
+                (caps[SW_LID / (8 * sizeof(unsigned long))] & (1UL << (SW_LID % (8 * sizeof(unsigned long))))) &&
+                (caps[SW_MACHINE_COVER / (8 * sizeof(unsigned long))] & (1UL << (SW_MACHINE_COVER % (8 * sizeof(unsigned long))))) &&
+                ioctl(fd, EVIOCGSW(sizeof(state)), state) >= 0) {
+                g_hall_fd = fd;
+                g_hall_available = 3;
+                ALOGI("Hall state from real kernel input switches: %s", path);
+                break;
+            }
+            close(fd);
+        }
+        closedir(dir);
+    }
+    /* Real GPIO fallback for an older boot, without claiming kernel wakeup. */
+    if (g_hall_fd < 0) {
+        if (hall_gpio_raw(HALL_FRONT_PATH) >= 0) g_hall_available |= 1;
+        if (hall_gpio_raw(HALL_BACK_PATH) >= 0) g_hall_available |= 2;
+    }
+}
+
+static int hall_magnet_state(int handle)
+{
+    if (g_hall_fd >= 0) {
+        unsigned long switches[(SW_MAX / (8 * sizeof(unsigned long))) + 1];
+        int code = handle == HANDLE_HALL_FRONT ? SW_LID : SW_MACHINE_COVER;
+        memset(switches, 0, sizeof(switches));
+        if (ioctl(g_hall_fd, EVIOCGSW(sizeof(switches)), switches) < 0)
+            return -1;
+        return !!(switches[code / (8 * sizeof(unsigned long))] &
+                  (1UL << (code % (8 * sizeof(unsigned long)))));
+    }
+    int raw = hall_gpio_raw(handle == HANDLE_HALL_FRONT ? HALL_FRONT_PATH : HALL_BACK_PATH);
+    return raw < 0 ? -1 : !raw;
+}
+
+/* Measured polarity on both switches: 0=magnet absent, 1=magnet detected. */
 static int hall_read(int handle, sensors_event_t *ev)
 {
     int raw;
     float value;
     int *have;
     float *last;
-    const char *path;
 
     if (handle == HANDLE_HALL_FRONT) {
-        path = HALL_FRONT_PATH;
         have = &g_have_hall_front;
         last = &g_last_hall_front;
     } else {
-        path = HALL_BACK_PATH;
         have = &g_have_hall_back;
         last = &g_last_hall_back;
     }
-    raw = hall_gpio_raw(path);
+    raw = hall_magnet_state(handle);
     if (raw < 0)
         return -1;
-    /* Idle is 1. Report azimuth 180 = open / no magnet, 0 = magnet.
-     * TYPE_ORIENTATION is HIDL 1.0-safe and CPU Info formats it as
-     * degrees. Private types 65537/65538 stay blank or show as °C.
-     */
-    value = raw ? 180.0f : 0.0f;
+    value = raw ? 1.0f : 0.0f;
     if (*have && value == *last)
         return 0;
-    fill_common(ev, handle, SENSOR_TYPE_ORIENTATION);
-    ev->orientation.azimuth = value;
-    ev->orientation.pitch = 0.0f;
-    ev->orientation.roll = 0.0f;
-    ev->orientation.status = SENSOR_STATUS_ACCURACY_MEDIUM;
+    fill_common(ev, handle, handle == HANDLE_HALL_FRONT ? TYPE_HALL_FRONT : TYPE_HALL_BACK);
+    ev->data[0] = value;
     *last = value;
     *have = 1;
     return 1;
@@ -732,10 +815,35 @@ static int apds_read_both(int *got_prox, sensors_event_t *prox,
     return 0;
 }
 
-static int accel_looks_like_gravity(float ax, float ay, float az)
+static void load_accel_calibration(void)
 {
-    float m = sqrtf(ax * ax + ay * ay + az * az);
-    return (m > 6.0f && m < 14.0f);
+    int version = 0;
+    float x, y, z;
+    char extra;
+    FILE *fp;
+    if (g_accel_calibration_loaded)
+        return;
+    g_accel_calibration_loaded = 1;
+    fp = fopen(ACCEL_OFFSET_PATH, "r");
+    if (!fp) {
+        ALOGI("No device-specific accel offset; reporting uncalibrated measurements");
+        return;
+    }
+    /* The optional file contains a measured static bias, not scale fitting or
+     * normalization to gravity. No factory registers or NVM are modified.
+     */
+    int fields = fscanf(fp, "%d %f %f %f %c", &version, &x, &y, &z, &extra);
+    fclose(fp);
+    if (fields != 4 || version != 1 || !isfinite(x) || !isfinite(y) || !isfinite(z)
+            || fabsf(x) > 5.0f || fabsf(y) > 5.0f || fabsf(z) > 5.0f) {
+        ALOGE("Invalid device-specific accel offset; refusing calibration");
+        return;
+    }
+    g_accel_offset[0] = x;
+    g_accel_offset[1] = y;
+    g_accel_offset[2] = z;
+    g_accel_calibrated = 1;
+    ALOGI("Loaded measured accel offset %.6f %.6f %.6f m/s2", x, y, z);
 }
 
 static int16_t be16(const uint8_t *p)
@@ -755,35 +863,45 @@ static int imu_icm_wake(void)
     if (i2c_write_reg(g_i2c4, IMU_ADDR, ICM_REG_PWR_MGMT_1, 0x01) != 0)
         return 0;
     usleep(100000);
-    i2c_write_reg(g_i2c4, IMU_ADDR, ICM_REG_PWR_MGMT_2, 0x00);
-    i2c_write_reg(g_i2c4, IMU_ADDR, ICM_REG_LP_CONFIG, 0x00);
+    if (i2c_write_reg(g_i2c4, IMU_ADDR, ICM_REG_PWR_MGMT_2, 0x00) != 0
+            || i2c_write_reg(g_i2c4, IMU_ADDR, ICM_REG_LP_CONFIG, 0x00) != 0)
+        return 0;
     if (!imu_icm_bank(ICM_BANK2))
         return 0;
-    i2c_write_reg(g_i2c4, IMU_ADDR, ICM_REG_GYRO_CONFIG_1, 0x01);
-    i2c_write_reg(g_i2c4, IMU_ADDR, ICM_REG_ACCEL_CONFIG, 0x01);
-    return imu_icm_bank(ICM_BANK0);
+    int gyro_rc = i2c_write_reg(g_i2c4, IMU_ADDR, ICM_REG_GYRO_CONFIG_1, 0x01);
+    int accel_rc = i2c_write_reg(g_i2c4, IMU_ADDR, ICM_REG_ACCEL_CONFIG, 0x01);
+    uint8_t config = 0;
+    int read_rc = i2c_read_regs(g_i2c4, IMU_ADDR, ICM_REG_ACCEL_CONFIG, &config, 1);
+    int bank_ok = imu_icm_bank(ICM_BANK0);
+    return gyro_rc == 0 && accel_rc == 0 && read_rc == 0 && config == 0x01 && bank_ok;
 }
 
 static int imu_try_icm(float *ax, float *ay, float *az)
 {
-    uint8_t who = 0, pwr1 = 0, raw[6];
+    uint8_t who = 0, raw[6];
 
     if (!imu_icm_bank(ICM_BANK0))
         return 0;
     if (i2c_read_regs(g_i2c4, IMU_ADDR, ICM_REG_WHO, &who, 1) != 0)
         return 0;
-    i2c_read_regs(g_i2c4, IMU_ADDR, ICM_REG_PWR_MGMT_1, &pwr1, 1);
-    if (who != ICM_WHO_TALKMAN && pwr1 != 0x41)
+    /* Identify this board's actual 0xAB part. A power-register value alone
+     * must never identify a different IMU as this device.
+     */
+    if (who != ICM_WHO_TALKMAN)
         return 0;
     if (!imu_icm_wake())
         return 0;
     usleep(50000);
     if (i2c_read_regs(g_i2c4, IMU_ADDR, ICM_REG_ACCEL_XOUT_H, raw, 6) != 0)
         return 0;
-    *ax = be16(raw) * (9.80665f / 16384.0f);
-    *ay = be16(raw + 2) * (9.80665f / 16384.0f);
-    *az = be16(raw + 4) * (9.80665f / 16384.0f);
-    return accel_looks_like_gravity(*ax, *ay, *az);
+    *ax = be16(raw) * ACCEL_SCALE_MS2 - g_accel_offset[0];
+    *ay = be16(raw + 2) * ACCEL_SCALE_MS2 - g_accel_offset[1];
+    *az = be16(raw + 4) * ACCEL_SCALE_MS2 - g_accel_offset[2];
+    /* Presence is verified by identity, configuration readback and a real
+     * transfer. Do not permanently hide the sensor if the phone happens to
+     * be moving/free-falling during its one-time initialization.
+     */
+    return 1;
 }
 
 static int imu_probe(void)
@@ -800,7 +918,7 @@ static int imu_probe(void)
         ALOGI("IMU map=ICM206xx accel=%.2f %.2f %.2f", ax, ay, az);
         return IMU_ICM;
     }
-    ALOGW("IMU 0x68 not published (no ICM-206xx gravity-sized sample)");
+    ALOGW("IMU 0x68 not published (identity/configuration/sample transfer failed)");
     return IMU_NONE;
 }
 
@@ -821,14 +939,15 @@ static int imu_read_accel(sensors_event_t *ev)
         return -1;
     if (i2c_read_regs(g_i2c4, IMU_ADDR, ICM_REG_ACCEL_XOUT_H, raw, 6) != 0)
         return -1;
-    ax = be16(raw) * (9.80665f / 16384.0f);
-    ay = be16(raw + 2) * (9.80665f / 16384.0f);
-    az = be16(raw + 4) * (9.80665f / 16384.0f);
+    ax = be16(raw) * ACCEL_SCALE_MS2 - g_accel_offset[0];
+    ay = be16(raw + 2) * ACCEL_SCALE_MS2 - g_accel_offset[1];
+    az = be16(raw + 4) * ACCEL_SCALE_MS2 - g_accel_offset[2];
     fill_common(ev, HANDLE_ACCEL, SENSOR_TYPE_ACCELEROMETER);
     ev->acceleration.x = ax;
     ev->acceleration.y = ay;
     ev->acceleration.z = az;
-    ev->acceleration.status = SENSOR_STATUS_ACCURACY_MEDIUM;
+    ev->acceleration.status = g_accel_calibrated
+        ? SENSOR_STATUS_ACCURACY_MEDIUM : SENSOR_STATUS_UNRELIABLE;
     return 1;
 }
 
@@ -857,6 +976,7 @@ static int imu_read_gyro(sensors_event_t *ev)
 
 static void ensure_sensor_list(void)
 {
+    load_accel_calibration();
     if (g_imu_probed)
         return;
     if (open_buses() != 0) {
@@ -866,8 +986,19 @@ static void ensure_sensor_list(void)
     }
     g_imu_kind = imu_probe();
     g_imu_probed = 1;
-    memcpy(g_list, k_list, sizeof(k_list));
-    g_list_n = (int)(sizeof(k_list) / sizeof(k_list[0]));
+    probe_hall_input();
+    if (!g_zpa_probed) {
+        g_zpa_available = zpa_init() == 0;
+        g_zpa_probed = 1;
+    }
+    g_list_n = 0;
+    for (unsigned i = 0; i < sizeof(k_list) / sizeof(k_list[0]); i++) {
+        int handle = k_list[i].handle;
+        if (handle == HANDLE_HALL_FRONT && !(g_hall_available & 1)) continue;
+        if (handle == HANDLE_HALL_BACK && !(g_hall_available & 2)) continue;
+        if ((handle == HANDLE_TEMP || handle == HANDLE_PRESS) && !g_zpa_available) continue;
+        g_list[g_list_n++] = k_list[i];
+    }
     if (g_imu_kind != IMU_NONE) {
         g_list[g_list_n++] = k_accel;
         g_list[g_list_n++] = k_gyro;
@@ -1044,6 +1175,8 @@ static int poll_events(struct sensors_poll_device_t *dev,
                     delta = d;
             }
         }
+        if (g_zpa_busy && g_zpa_poll_ns - now < delta)
+            delta = g_zpa_poll_ns - now;
         if (delta < 2000000LL)
             delta = 2000000LL;
         wake = mono_ns() + delta;
@@ -1136,7 +1269,6 @@ static int open_sensors(const struct hw_module_t *module, const char *id,
     if (err != 0)
         return err;
     ak_init();
-    zpa_init();
     apds_init();
     ensure_sensor_list();
     memset(&g_device, 0, sizeof(g_device));
