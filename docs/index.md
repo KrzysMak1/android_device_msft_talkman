@@ -1,19 +1,25 @@
-# Talkman LineageOS 18.1 (personal)
+# LineageOS 19.1 for the Lumia 950 (talkman) - work in progress
 
-This Pages site is the **archienz** device-tree documentation. It is not the Android4Lumia950 community site.
+Device tree for the Microsoft Lumia 950 (`talkman`, RM-1104, board 4VM_08r, MSM8992) running
+LineageOS 19.1 (Android 12L). Branch `lineage-19.1` of
+https://github.com/KrzysMak1/android_device_msft_talkman.
+
+**Status: work in progress. No release, no public ROM zip, tested on one RM-1104.** Back up your
+phone before you try anything. This is not an official LineageOS product.
 
 | Page | What it is |
 |---|---|
-| [Repository README](https://github.com/archienz/android_device_msft_talkman) | Purpose, Progress, differences compared to the community repository |
-| [Changes](https://github.com/archienz/android_device_msft_talkman/blob/lineage-18.1-talkman-hw/changes.md) | Tree description (not a procedure) |
-| [Install procedure](INSTALL.md) | One physical RM-1104 install (2026-09-02): steps that worked, failures, how to reproduce, how to update this site |
-| [Camera ident notes](CAMERA-IDENT.md) | CCI notes. Rear IMX230 write 0x20 / chip 0x0230. Front Ducati module 0x2140 / die 0x03BB (not a CameraId) |
+| [README](../README.md) | Purpose, what works and what does not, how to build |
+| [Install guide (19.1, WIP)](INSTALL.md) | What you need and the outline of an install |
+| [Extracting the proprietary files](EXTRACT.md) ([PL](EXTRACT.pl.md)) | No blobs are shipped; one script collects and checks them |
+| [AOSP patches](../patches/README.md) | Changes to `frameworks/base`, `hardware/qcom/*`, `system/netd`, ... as patch series |
+| [Credits and licences](../CREDITS.md) | Every source, author and licence |
+| [Changes](../changes.md) | Tree description (written for 18.1, still describes most hardware work) |
+| [Camera ident notes](CAMERA-IDENT.md) | CCI notes: rear IMX230 write 0x20 / chip 0x0230; front module 0x2140 / die 0x03BB |
+| [Install procedure for 18.1 (historical)](INSTALL-18.1-historical.md) | One RM-1104 install of the 18.1 build: boot flow, partitions, failures |
 
-On this telephone (2026-09-05): home screen, display 1440×2560, Wi-Fi, loudspeaker (TAS 11 dB), QS flashlight, live battery percent, USB cable charge. HAL lists CameraId 0 (`mot_imx230`): Snap live preview and stills. Front is measured, not listed. GPSTest empty. Bluetooth pairs; media stays on the speaker. Dual SIM RM-1118 is not this product.
+Related repositories: `android_kernel_mmo_msm8994` (kernel, branch `lineage-19.1`) and
+`talkman_camera_app` ("Aparat Lumia", Open Camera fork), both under https://github.com/KrzysMak1.
 
-Do not download a public ROM from this page. The unofficial zip is local.
-
-Live URLs:
-
-- Hub: https://archienz.github.io/android_device_msft_talkman/
-- Install: https://archienz.github.io/android_device_msft_talkman/INSTALL.html
+Do not download or share a ROM zip from this page: none is published, and a built zip contains
+proprietary files.

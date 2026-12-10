@@ -14,7 +14,7 @@
   {
     "repository": "LineageOS/android_hardware_sony_timekeep",
     "target_path": "hardware/sony/timekeep",
-    "branch": "lineage-18.1",
+    "branch": "lineage-19.1",
     "remote": "github"
   }
 ]

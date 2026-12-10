@@ -65,12 +65,15 @@ work), per-component READMEs (`camera/*/README.md`, `power/README.md`, `telephon
 ### Known gaps in this repository
 
 * The tree needs changes in other repositories (`frameworks/base`, `hardware/interfaces`,
-  `hardware/qcom/*`, `lineage-sdk`, `system/*`). They are kept as patches and will be published in
-  `talkman-port-notes`. Until then a build from plain LineageOS 19.1 does not reproduce the ROM.
-* `extract-all.sh` does not yet regenerate everything: see "Known gaps" in `extract/sources.md`.
+  `hardware/qcom/*`, `lineage-sdk`, `system/*`, ...). They are in [patches/](patches/README.md) as one
+  series per project; `patches/apply.sh` applies them. They were applied and built together on one
+  tree only. `webview.apk` (a replaced Git-LFS binary) is not part of them.
+* `extract-all.sh` rebuilds all but a handful of the proprietary files and installs the vendor
+  makefiles; it does not yet regenerate everything: see "Known gaps" in `extract/sources.md`.
 * The prebuilt camera helpers under `camera/**/rom/` and the camera app APK
   (`apps/lumiacamera/AparatLumia.apk`) are binaries; sources are in this tree and in `talkman_camera_app`.
-* Some documents (`docs/INSTALL.md`, `docs/index.md`, `docs/xphone-*`) still describe the 18.1 branch.
+* Some documents (`changes.md`, `docs/xphone-*`) still describe the 18.1 branch; the 18.1 install
+  procedure is kept as `docs/INSTALL-18.1-historical.md`.
 * Camera constants measured on one unit (DNG matrices, noise model) are used as defaults for all units.
 
 ---
@@ -114,7 +117,11 @@ Linux, ext4 file system, at least 300 GB free, 16 GB RAM or more. Do not use NTF
    device/msft/talkman/microg/fetch-microg.sh
    ```
 
-5. Apply the patches for the other repositories (see "Known gaps"), then build:
+5. Apply the patches for the other repositories, then build:
+
+   ```
+   device/msft/talkman/patches/apply.sh
+   ```
 
    ```
    source build/envsetup.sh
@@ -122,9 +129,9 @@ Linux, ext4 file system, at least 300 GB free, 16 GB RAM or more. Do not use NTF
    m -j"$(nproc)" bacon
    ```
 
-6. Install: read [docs/INSTALL.md](docs/INSTALL.md) first. It is the procedure that was used for the
-   18.1 build (boot through LK2ND, TWRP); adapt it to your phone and **back up everything first**.
-   The 19.1 flashing tools will be in `talkman-port-notes`.
+6. Install: read [docs/INSTALL.md](docs/INSTALL.md) first (19.1, work in progress). The boot flow
+   (LK2ND, TWRP, partitions) is described in [docs/INSTALL-18.1-historical.md](docs/INSTALL-18.1-historical.md).
+   **Back up everything first.** The 19.1 flashing tools will be in `talkman-port-notes`.
 
 Set `ANDROID_SERIAL` to the adb serial of your phone before using the scripts in `vulkan/`;
 they no longer contain a default.
@@ -133,14 +140,15 @@ they no longer contain a default.
 
 ## Privacy: per-phone data stays on your phone
 
-Camera calibration (NVM/OTP), factory camera settings and modem EFS/NV are different in every phone.
-The ROM reads them at run time. Nothing of that kind is stored in this repository, and
+Camera calibration (NVM/OTP), the display factory calibration (DPP) and modem EFS/NV are different in
+every phone. The ROM reads them at run time. Nothing of that kind is stored in this repository, and
 `extract-all.sh` never copies it either. Do not publish such files from your own phone.
 
 ## Documents
 
 * [docs/EXTRACT.md](docs/EXTRACT.md): how to collect the proprietary files.
-* [docs/INSTALL.md](docs/INSTALL.md): installation procedure (written for the 18.1 build).
+* [docs/INSTALL.md](docs/INSTALL.md): installation outline for 19.1 (work in progress); [docs/INSTALL-18.1-historical.md](docs/INSTALL-18.1-historical.md): the 18.1 procedure.
+* [patches/README.md](patches/README.md): the AOSP / LineageOS patch series.
 * [CREDITS.md](CREDITS.md): all sources, authors and licences.
 * [changes.md](changes.md): description of the tree.
 * [extract/sources.md](extract/sources.md): technical table of every proprietary file and where it comes from.

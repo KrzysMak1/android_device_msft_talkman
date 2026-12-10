@@ -24,5 +24,5 @@
 
   <!-- Same as lineage.dependencies. -->
   <project name="android_hardware_sony_timekeep" path="hardware/sony/timekeep"
-           remote="github" revision="lineage-18.1" />
+           remote="github" revision="lineage-19.1" />
 </manifest>
