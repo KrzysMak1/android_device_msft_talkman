@@ -1,0 +1,7 @@
+// Development tool (not in PRODUCT_PACKAGES): speaker -> microphone loopback level check.
+cc_binary {
+    name: "talkman_audioloop",
+    srcs: ["audioloop.c"],
+    shared_libs: ["libaaudio"],
+    cflags: ["-Wall", "-Werror"],
+}

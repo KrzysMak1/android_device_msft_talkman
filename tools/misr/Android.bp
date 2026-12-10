@@ -1,0 +1,9 @@
+// Development tool (not in PRODUCT_PACKAGES): MDSS MISR CRC reader used to verify PCC
+// coefficient format (android-19-port/pcc-misr-20261127).
+cc_binary {
+    name: "talkman_misr",
+    srcs: ["misr.c"],
+    local_include_dirs: ["inc"],
+    vendor: true,
+    cflags: ["-Wall", "-Werror"],
+}

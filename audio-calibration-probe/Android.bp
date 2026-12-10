@@ -1,0 +1,9 @@
+cc_binary {
+    name: "talkman-acdb-probe",
+    vendor: true,
+    installable: false,
+    compile_multilib: "both",
+    srcs: ["acdb-probe.c"],
+    shared_libs: ["libdl"],
+    cflags: ["-Wall", "-Werror"],
+}

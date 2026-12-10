@@ -376,7 +376,7 @@
     <!-- TAS2553 loudspeaker on Quaternary MI2S. WCD9330 SPK DRV is not wired. -->
     <ctl name="TAS2552 Input Channel Mux" value="None" />
     <ctl name="TAS2552 Mute" value="1" />
-    <ctl name="TAS2552 Volume" value="22" />  <!-- PGA 0x16 = 15 dB (N - 7 dB); this control is the PGA register and overrides ti,pga-gain. Safe with the battery-tracking AGC in audio.dtsi. 18 was 11 dB. -->
+    <ctl name="TAS2552 Volume" value="18" />  <!-- PGA 11 dB; preserve the tested conservative amplifier gain. -->
     <ctl name="QUAT_MI2S_RX Audio Mixer MultiMedia1" value="0" />
     <ctl name="QUAT_MI2S_RX Audio Mixer MultiMedia2" value="0" />
     <ctl name="QUAT_MI2S_RX Audio Mixer MultiMedia3" value="0" />
@@ -1632,12 +1632,17 @@
         <ctl name="IIR1 INP1 MUX" value="DEC2" />
     </path>
 
+    <!-- Built-in digital microphones: +20 dB at the codec decimators.
+         Unity gain (84) left real capture below a useful recording level;
+         104 was verified as a 10x signal increase on this handset.
+         Wired-headset ADC paths keep their independent gain settings. -->
     <path name="dmic1">
         <ctl name="AIF1_CAP Mixer SLIM TX7" value="1"/>
         <ctl name="SLIM_0_TX Channels" value="One" />
         <ctl name="SLIM TX7 MUX" value="DEC7" />
         <ctl name="DEC7 MUX" value="DMIC1" />
         <ctl name="IIR1 INP1 MUX" value="DEC7" />
+        <ctl name="DEC7 Volume" value="104" />
     </path>
 
     <path name="dmic2">
@@ -1646,6 +1651,7 @@
         <ctl name="SLIM TX7 MUX" value="DEC8" />
         <ctl name="DEC8 MUX" value="DMIC2" />
         <ctl name="IIR1 INP1 MUX" value="DEC8" />
+        <ctl name="DEC8 Volume" value="104" />
     </path>
 
     <path name="dmic3">
@@ -1654,14 +1660,16 @@
         <ctl name="SLIM TX7 MUX" value="DEC10" />
         <ctl name="DEC10 MUX" value="DMIC3" />
         <ctl name="IIR1 INP1 MUX" value="DEC10" />
+        <ctl name="DEC10 Volume" value="104" />
     </path>
 
     <path name="dmic4">
         <ctl name="AIF1_CAP Mixer SLIM TX7" value="1"/>
         <ctl name="SLIM_0_TX Channels" value="One" />
-        <ctl name="SLIM TX7 MUX" value="DEC7" />
+        <ctl name="SLIM TX7 MUX" value="DEC9" />
         <ctl name="DEC9 MUX" value="DMIC4" />
         <ctl name="IIR1 INP1 MUX" value="DEC9" />
+        <ctl name="DEC9 Volume" value="104" />
     </path>
 
     <path name="dmic5">
@@ -1670,18 +1678,20 @@
         <ctl name="SLIM TX7 MUX" value="DEC5" />
         <ctl name="DEC5 MUX" value="DMIC5" />
         <ctl name="IIR1 INP1 MUX" value="DEC5" />
+        <ctl name="DEC5 Volume" value="104" />
     </path>
 
     <path name="dmic6">
-        <ctl name="AIF1_CAP Mixer SLIM TX10" value="1"/>
+        <ctl name="AIF1_CAP Mixer SLIM TX7" value="1"/>
         <ctl name="SLIM_0_TX Channels" value="One" />
-        <ctl name="SLIM TX10 MUX" value="DEC6" />
+        <ctl name="SLIM TX7 MUX" value="DEC6" />
         <ctl name="DEC6 MUX" value="DMIC6" />
         <ctl name="IIR1 INP1 MUX" value="DEC6" />
+        <ctl name="DEC6 Volume" value="104" />
     </path>
 
     <path name="spkr-gain-in-headphone-combo">
-        <ctl name="TAS2552 Volume" value="22" />  <!-- PGA 0x16 = 15 dB -->
+        <ctl name="TAS2552 Volume" value="18" />  <!-- PGA 11 dB; preserve the tested conservative amplifier gain. -->
     </path>
 
     <path name="spkr-gain-in-line-combo">
@@ -1689,13 +1699,13 @@
     </path>
 
     <path name="speaker-gain-default">
-        <ctl name="TAS2552 Volume" value="22" />  <!-- PGA 0x16 = 15 dB -->
+        <ctl name="TAS2552 Volume" value="18" />  <!-- PGA 11 dB; preserve the tested conservative amplifier gain. -->
     </path>
 
     <path name="speaker">
         <ctl name="TAS2552 Input Channel Mux" value="Mono" />
         <ctl name="TAS2552 Mute" value="0" />
-        <ctl name="TAS2552 Volume" value="22" />  <!-- PGA 0x16 = 15 dB -->
+        <ctl name="TAS2552 Volume" value="18" />  <!-- PGA 11 dB; preserve the tested conservative amplifier gain. -->
     </path>
 
     <path name="speaker-safe">
@@ -1774,8 +1784,9 @@
 
     <path name="handset-mic">
         <path name="dmic1" />
-        <ctl name="DEC7 Volume" value="84" />
+        <ctl name="DEC7 Volume" value="104" />
     </path>
+
 
     <path name="handset-mic-cdp">
         <path name="adc1" />
@@ -2072,7 +2083,7 @@
 
     <path name="camcorder-mic">
         <path name="dmic3" />
-        <ctl name="DEC10 Volume" value="84" />
+        <ctl name="DEC10 Volume" value="104" />
     </path>
 
     <path name="hdmi-tx">
@@ -2121,6 +2132,8 @@
         <ctl name="SLIM TX8 MUX" value="DEC10" />
         <ctl name="DEC10 MUX" value="DMIC3" />
         <ctl name="SLIM_0_TX Channels" value="Two" />
+        <ctl name="DEC7 Volume" value="104" />
+        <ctl name="DEC10 Volume" value="104" />
     </path>
 
     <path name="speaker-dmic-endfire">
@@ -2131,6 +2144,8 @@
         <ctl name="SLIM TX8 MUX" value="DEC7" />
         <ctl name="DEC7 MUX" value="DMIC1" />
         <ctl name="SLIM_0_TX Channels" value="Two" />
+        <ctl name="DEC7 Volume" value="104" />
+        <ctl name="DEC10 Volume" value="104" />
     </path>
 
     <path name="dmic-endfire">
@@ -2157,20 +2172,20 @@
 
     <path name="voice-dmic-ef">
         <path name="dmic-endfire" />
-        <ctl name="DEC7 Volume" value="84" />
-        <ctl name="DEC10 Volume" value="84" />
+        <ctl name="DEC7 Volume" value="104" />
+        <ctl name="DEC10 Volume" value="104" />
     </path>
 
     <path name="voice-dmic-ef-vzwusc">
         <path name="dmic-endfire" />
-        <ctl name="DEC7 Volume" value="84" />
-        <ctl name="DEC10 Volume" value="84" />
+        <ctl name="DEC7 Volume" value="104" />
+        <ctl name="DEC10 Volume" value="104" />
     </path>
 
     <path name="voice-speaker-dmic-ef">
         <path name="speaker-dmic-endfire" />
-        <ctl name="DEC10 Volume" value="84" />
-        <ctl name="DEC5 Volume" value="84" />
+        <ctl name="DEC10 Volume" value="104" />
+        <ctl name="DEC7 Volume" value="104" />
     </path>
 
     <path name="voice-rec-dmic-ef">
@@ -2471,4 +2486,17 @@
     </path>
     <!--  voip loopback -->
 
+    <!-- Windows RAW_TX; referenced input routes are defined above. -->
+    <path name="unprocessed-mic">
+        <path name="dmic1" />
+        <ctl name="DEC7 Volume" value="84" />
+    </path>
+    <path name="unprocessed-stereo-mic">
+        <path name="handset-stereo-dmic-ef" />
+        <ctl name="DEC7 Volume" value="84" />
+        <ctl name="DEC10 Volume" value="84" />
+    </path>
+    <path name="unprocessed-headset-mic">
+        <path name="headset-mic" />
+    </path>
 </mixer>
