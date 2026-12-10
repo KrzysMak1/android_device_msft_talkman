@@ -1,6 +1,6 @@
 # X Phone UI (talkman)
 
-One-page skin brief. Full inventory and mapping: `/home/deck/android/los-18.1/out/xphone-assets.md`. Informal name **X Phone**; tree product stays **talkman**. Not an X / xAI / SpaceX / Apple product.
+One-page skin brief. Full inventory and mapping: `out/xphone-assets.md` in the build tree. Informal name **X Phone**; tree product stays **talkman**. Not an X / xAI / SpaceX / Apple product.
 
 **Forbidden:** SF Pro, San Francisco, iOS icon packs, official X/Twitter/SpaceX/xAI/Tesla marks, stock iOS or launch-photo walls, Magisk modules that ship any of those.
 

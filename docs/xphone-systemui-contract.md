@@ -15,7 +15,7 @@ Lunch `lineage_talkman-userdebug`. Installed zip is **2026-09-01**. Do **not**
 Void `#000000` + white `#E8E8E8`. Hairline `#33ffffff`. Tight radii 4–6 dp.
 Gesture pill only. Type: Roboto / `sans-serif-thin` clock. All-caps tracked
 labels. Reference mockups (do not commit):
-`/home/deck/.cursor/projects/home-deck-android-los-18-1-device-msft-talkman/assets/xphone-v2-*.png`
+`xphone-v2-*.png` (kept outside the repository).
 
 ## Glass (LiquidGlassKit *technique*, not their code)
 Port: refraction (IOR), chromatic dispersion at **bevel only**, Fresnel rim,

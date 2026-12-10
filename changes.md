@@ -16,7 +16,7 @@ Purpose, Progress, and differences compared to the community repository stay in 
 ### Modem / MBA (2026-09-06, measured, MPSS not ONLINE)
 
 - Product is RM-1104 / 4VM_08r / MSM8992. Flash is boot-only on LK2ND `18D1:D00D`. Do not publish the Microsoft service schematic.
-- Stay-up `#26` (`out/qa-m26-live-20260906.txt`, serial `9523fa36`, `boot_completed=1`, ~20 min): MBA **DEBUG 7**, hash paddr **0x0CC00334** (packed+0x334, unaligned vs `p_align` 0x1000), `RMB_MBA_STATUS` **-3**, metadata mapped at **0x0CC00000** (mdt 11304 packed 8028 mapped 16384), `SHARE_MEMORY` rc **-22**. `subsys3` modem **OFFLINE**. Venus OFFLINE; AR6320 and ADSP ONLINE. `ril-daemon` running after `libaudioclient_shim`.
+- Stay-up `#26` (`out/qa-m26-live-20260906.txt`, `boot_completed=1`, ~20 min): MBA **DEBUG 7**, hash paddr **0x0CC00334** (packed+0x334, unaligned vs `p_align` 0x1000), `RMB_MBA_STATUS` **-3**, metadata mapped at **0x0CC00000** (mdt 11304 packed 8028 mapped 16384), `SHARE_MEMORY` rc **-22**. `subsys3` modem **OFFLINE**. Venus OFFLINE; AR6320 and ADSP ONLINE. `ril-daemon` running after `libaudioclient_shim`.
 - Lab **m35** ram-boot `#67` (`out/qa-m19-mba.txt`): `lab_identity=0`, win_hash kept PH01 `p_paddr=0x0CA00000`, `align_ok=1`, reloc **07000000 → 07400000**, MBA **STATUS=1 DEBUG=0** (MBA ready, pre-META). Preload segments 3–6; slice ended at seg 6 `0x075c0000`. No “ringing META” / “after META poll”. Kernel dies at about 7 s. MPSS still OFFLINE.
 - Lab **m36** sent `pil_msa.lab_load_before_auth=0` (META before the hive preload). After-META STATUS/DEBUG was not captured (`adb` / `logd`). Do not claim META=3.
 - Lab **m38** kernel `#70` (`pr_emerg` after-META): 4ee7 at about 8 s, `adb` authorizing, no shell. After-META not captured. MPSS ONLINE not claimed.
@@ -331,3 +331,163 @@ Kernel fuel-gauge and charger drivers live in `android_kernel_mmo_msm8994`, not 
 - Updater overlay leftover points at `Android4Lumia950/julian-ota` `talkman.json` and `changelog.txt`. Official `download.lineageos.org` bullhead/angler URLs are not used. Blocked-upgrade wiki is the personal device tree, not wiki.lineageos.org.
 - SELinux stays permissive for bring-up.
 - Protected Wi-Fi Display buffers are off.
+
+
+## 2026-11-06: original Windows single autofocus
+
+Installed a guarded, system-wide original NIPS rear single-AF path for central
+unzoomed preview, using the owner factory calibration and an isolated
+camera-UID worker. Actual ISP14x14 windows, SOF/configuration acknowledgement,
+full-region pixel counts and hardware lens acknowledgements are checked.
+Camera1 single/repeat/manual-auto, standard Camera2 preview+YUV autofocus and
+both sensors' public preview/calibration paths pass on the phone. Native
+continuous/touch/zoom and unknown-viewport paths remain; live auxiliary3A and
+motion still use original constructor defaults. This is not full Windows
+parity or an optical quality claim. Product modules, init configuration and
+system default are included in new built images; no images were flashed.
+
+### 2026-11-06 — original single-AF regions and public metadata
+
+Extend the live owner-calibrated NIPS AUTO path from the central window to a
+single ordinary/touch CAMIF region without zoom. Pass the actual requested
+rectangle to Windows, follow its14x14 window/config transitions, preserve
+unchanged locks and cancel on region changes/reset. Six independent original-PE
+geometry cases and real Camera1 left/right/reset plus four Camera2 regions pass.
+Preserve face/multiple/unknown viewport native fallback. Optical equivalence and
+Camera2 active-array mapping are not proven: RAW_DIMENSION still returns zero;
+a deferred-query trial was rolled back.
+
+Reject absent/malformed native RGB tone curves at the public HAL boundary;
+empty curves previously crashed Android TonemapCurve/result-key reads. Both
+public cameras now enumerate their live result keys and keep original color/LSC
+metadata. No invented curve, new photo, reboot, kernel/partition flash or main
+camera APK replacement. Full Windows AE/AWB, CAF, motion and image processing
+parity remain incomplete.
+
+
+### 2026-11-06 — real parameter GET and Windows crop coordinates
+
+Resolve the Clark GET14/kernel G_SESSION_ID14 collision with a pinned GET-only
+alias20 bridge; no kernel changes or placeholder sensor dimensions. Original
+native MCT dispatch/copyback tests pass, and real Camera2 reads4992x3744 rear
+and2592x1944 front. Extraction preserves the matching bridge and rejects
+unknown prebuilt hashes.
+
+Use real symmetric Windows unbinned readout windows for Camera2 coordinates,
+preserving sensor offset176 for4:3 and368 for16:9 instead of rescaling the
+whole RAW active array. Intersect out-of-window regions rather than shifting
+them inward. Four live public ROI rectangles map exactly; both side Windows BF
+windows match Camera1. Seventeen native geometry cases pass. Existing original
+AF/color/LSC calibration preserved; full optical/AE/AWB/CAF parity not claimed.
+
+
+One planned ordinary reboot verifies persistent deployment: init starts the
+original AF worker and both LSC workers as camera UID/domain without manual
+launch. Boot partition SHA remains unchanged. Seven camera regressions and
+five region sessions pass again after boot; both side BF windows still equal
+Camera1 and four Camera2 rectangles still map exactly. The16:9 preview works
+through native AF fallback where its viewport guard excludes original AF.
+
+### 2026-11-07 — original AF consumes measured frame brightness
+
+Feed original Windows global-histogram normalization, WB projection and
+196-byte brightness analysis from completed real ISP44 R/B/Gr/Gb histograms.
+Require the exact BF frame and AF object's MCT session, copy heap data before
+native ACK, freeze the latest measured session WB with each histogram, and
+reject stale/out-of-range inputs. The native event is never modified; its
+checked callback is restored when the AF object is destroyed. Protocol3
+endpoints are installed together; qcore hooks and all owner calibration stay
+unchanged. This does not implement a Windows AWB solver or spatial metering.
+
+Separate the six-second missing-input watchdog from a20-second whole-search
+limit, allowing a real slow-exposure lens sweep to finish. Count consecutive
+invalid frames independently of total bootstrap frames. Real success/failure
+states remain authoritative. Native original IPC matches61 independent PE
+frame calls/6344 bytes;1064 cache assertions and nine invalid packets pass.
+Isolated actual-library tests verify ACK failure and missing-input recovery
+without hardware. Diagnostic Camera1 waits for a genuine completion instead
+of prematurely advancing after3.5seconds; main camera app is unchanged.
+
+### 2026-11-07 — typed AF exposure inputs and fresh completion notifications
+
+Preserve the original20-byte AF AE input with its actual byte/uint16/int16
+types. Forward fresh real native exposure/converged inputs and analog gain
+only when a fresh sensor register-program snapshot has the same requested Q8
+gain. The snapshot retains the original calculator request and quantized
+components, matched to register pair and line count; no multiplication of
+rounded components is used to reconstruct the request. Sensor calculation and
+register-buffer comparisons cover256 cases,28672 unchanged register bytes,
+including232 requests whose quantized product differs from the original request.
+Existing color/LSC exports remain compatible. This is not proof of a hardware
+ACK or exact exposure-applied frame; original AWB-derived lux, target distance,
+flash state, motion and the full Windows AEC solver remain unported.
+
+Publish a terminal single-AF completion once and keep its real cached status.
+The donor utility forces completion even when its force argument is zero;
+repeating it allowed a later Camera1 trigger to receive an old outcome before
+the new search began. Real repeated-AF checks now correlate both callbacks
+with their own original start and terminal decision.370 typed AE fixtures and
+61 complete AF replies match independent original Windows machine execution.
+
+### 2026-11-07 — original global AWB lux feeds single autofocus
+
+Port the original AWB channel-histogram mean/lux subpath, retaining integer
+channel rounding, float32 averaging, original4be27c instructions and fixed
+aperture LUT from the actual original tuning (rear190/front240).152 isolated
+cases for both modules match independent original-PE execution. No physical
+lux is inferred from Qualcomm lux_idx. Full AWB/AEC solvers remain incomplete.
+
+Protocol4 couples measured same-BF-frame histogram with a fresh matching
+AEC/register-program gain request. Accepted original lux replaces only AE20's
+first word; unavailable association retains explicit default300. Exposure is
+latest requested/program data, not a proven sensor-applied frame. Helper and
+worker are updated as a checked pair; request size/geometry stay unchanged,
+reply appends availability/lux, version3 is rejected.61 original AF replies,
+60 histogram/lux analyses and6832 bytes match;13 malformed packets are rejected.
+
+### 2026-11-07 — original owner-calibrated AUTO AWB, both cameras
+
+Run the original64x48 Windows region/histogram normalization and full AUTO AWB
+adapter with actual rear/front owner NVM and DCC. Apply full RGB gains/CCT to
+supported native AWB events globally.80 independent original-PE/native full
+replies (10560 bytes) agree, including temporal outputs and curve weights for
+the supplied sequences. Real same-frame BG/BHIST is copied; exposure/gains
+remain latest AEC/register-program association, not proven applied-frame data.
+
+Keep native MCT delivery independent of the math socket: queue only the latest
+real frame and discard old session epochs. A synchronous first trial delayed
+some AF histogram joins; the asynchronous path preserves the existing20ms
+join and passes the unchanged strict real AF tests. Private paused-worker
+checks prove nonblocking forwarding and stale-reply rejection. Original AF,
+color/LSC, rear sensor and boot are unchanged. The front library adds only a
+snapshot;55 cases preserve its exposure calculation and all eight registers.
+
+Preserve manual modes and flash fallback, freeze actual applied original gains
+on AWB lock, and automatically start both math services after a normal boot.
+The inherited Camera2 AWB_LOCK/state reporting defect remains documented;
+held gains are verified independently. Full Windows AEC/flash/CAF and complete
+image processing are still incomplete; no optical1:1 claim is made.
+
+Actual Camera1 live controls have headerword+12=0, while cached initial and
+Camera2 controls have1. Accept both validated layouts for typed op/value16/20;
+a strict1-only guard incorrectly ignored Camera1 changes. Real native control
+logs and public readbacks now verify DAYLIGHT/AUTO/LOCK/UNLOCK in both cameras;
+software guard tests also cover a lagging native AUTO event after manual mode.
+
+## 2026-11-07: original AWB presets and full WB consumers
+
+Both sensors use the original owner-calibrated AUTO and four mapped preset branches globally. Protocol2 preserves existing AUTO results;528 complete replies compare bit-for-bit against independent original PE execution. Native Q3A mode/lock epochs gate live delivery; callbacks do not block on math sockets.
+
+Owner color processing now prefers the complete112-byte original AWB output and exact92-byte CResults WB layout, including original CCT, gains, lux and curve weights. LSC can consume original AWB CCT directly instead of reconstructing CCT from quantized final gains; original gain fallback and native geometry/packing remain. Private full-color and LSC math/transport tests precede real Camera1/Camera2 and RAM-JPEG validation. Full Windows optical/control/processing parity remains unproven. No NVM mutation or partition flashing.
+
+2026-11-07: Original Windows AF/AWB physical exposure inputs
+- Route only the pinned integrated Q3A core's undefined AIS import through a transparent observer; preserve all native code/relocation/AF addresses and native exposure decisions.
+- Derive original rear/front AWB integration time from matching current native sensor LL/VT/FLL and register-program lines, with fresh/session/mode guards and unchanged fallback. Do not classify active clocks from cropped image dimensions.
+- Revalidate fixed rear exposure programs against fresh native context for original single-AF input. Preserve actual timestamps; retain analog gain after200ms without inventing I2C/applied-frame feedback.
+- Validated8 genuine original-AWB PE/native exact replays,4 real public AF sessions and both-camera preview/control/full-resolution RAM-JPEG/metadata regression tests. Full Windows camera parity and long shifted-integration timing remain unproven; no NVM, system or boot writes.
+
+2026-11-08: Global original AWB during manual exposure and slow frames
+- Observe actual public AEC enable53 independently of native automatic callbacks; retain the original native controller and all callback values/returns. Track each live native sensor configuration until reconfiguration/destruction, using its unique real clock tuple.
+- Feed both cameras' original owner-calibrated AWB with actual manual register PROGRAM gains/integration. Preserve V1 snapshots and add optional V2 coarse/shift/FLL detail. Rear long-integration rounding is included; sensor gain calculations and every programmed register remain unchanged.
+- Derive slow-frame result validity from actual programmed FLL/shift and reject results when the current exposure/gain/frame program changes. Keep the short math deadline, nonblocking MCT, session/mode guards and original WB color/LSC transport.
+- Tests cover unchanged original register/gain calculations, public AUTO/manual/AUTO, rear0.8/1/2/4s and10ms return, front0.8s, independent original-PE/native AWB replay and both-camera public AF/JPEG/calibration regressions. Full Windows AEC actuation, processing and optical parity remain incomplete; no partition/NVM writes.

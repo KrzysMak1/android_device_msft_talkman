@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Example local manifest for building LineageOS 19.1 for the Lumia 950 (talkman).
+  Save as .repo/local_manifests/talkman.xml in your LineageOS 19.1 checkout, then `repo sync`.
+
+  There is NO vendor/msft/talkman repository: the proprietary files are collected on your
+  own machine by device/msft/talkman/extract/extract-all.sh (see docs/EXTRACT.md).
+-->
+<manifest>
+  <remote name="talkman" fetch="https://github.com/KrzysMak1" />
+  <remote name="a4l" fetch="https://github.com/Android4Lumia950" />
+
+  <!-- Device tree (this repository). -->
+  <project name="android_device_msft_talkman" path="device/msft/talkman"
+           remote="talkman" revision="lineage-19.1" />
+
+  <!-- Kernel 3.10 (CAF msm8994 family, GPL-2.0). -->
+  <project name="android_kernel_mmo_msm8994" path="kernel/mmo/msm8994"
+           remote="talkman" revision="lineage-19.1" />
+
+  <!-- Windows firmware files of the Lumia 950 (audio, DSP, touch), used by the fwrepo option of extract-all.sh. -->
+  <project name="firmware-microsoft-talkman" path="firmware/microsoft/talkman"
+           remote="a4l" revision="main" />
+
+  <!-- Same as lineage.dependencies. -->
+  <project name="android_hardware_sony_timekeep" path="hardware/sony/timekeep"
+           remote="github" revision="lineage-18.1" />
+</manifest>

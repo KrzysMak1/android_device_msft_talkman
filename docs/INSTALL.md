@@ -1,3 +1,9 @@
+> **Note for the 19.1 branch.** This procedure was written for the LineageOS 18.1 build and
+> records one install on one RM-1104. The boot flow (LK2ND, TWRP) is the same for 19.1, but the
+> file names, versions and some steps differ. Read it as background, back up your phone first,
+> and expect the 19.1 flashing tools (in `talkman-port-notes`) to replace parts of it.
+> Build instructions for 19.1 are in the [README](../README.md).
+
 # Install LineageOS 18.1 on talkman (physical telephone)
 
 This file is a **procedure**. It records one successful install of unofficial LineageOS 18.1 on a **Lumia 950 RM-1104** (`talkman`, board **4VM_08r**, MSM8992). Dual SIM RM-1118 / **4VM_08d** is not this product.
@@ -59,7 +65,7 @@ On-device patches in **On-device commands** die on a reflash of vendor or system
 
 ## Host files (this PC)
 
-Build the zip on **ext4** (SteamOS `/home/deck/android/los-18.1`). Do not `repo sync` onto NTFS.
+Build the zip on **ext4** (any Linux ext4 tree, for example `~/android/lineage`). Do not `repo sync` onto NTFS.
 
 | Item | Path on the Windows host used for this install |
 |---|---|
@@ -477,7 +483,7 @@ These patches die on reflash. The next zip must not need the VINTF deletes or Li
 
 ## Reproduce (next zip)
 
-Build host: SteamOS ext4 `/home/deck/android/los-18.1`. This Windows host cannot rebuild the kernel.
+Build host: Linux, ext4 tree (for example `~/android/lineage`). This Windows host cannot rebuild the kernel.
 
 1. Land kernel DT `talkman-camera.dtsi` (`qcom,sensor-name = "mot_imx230"`, no slave-id) in the **built** `Image.gz-dtb`. Confirm the DTB strings contain `mot_imx230` and talkman-cci-scan **before** flash.
 2. Keep `manifest.xml` without health / power / vibrator HAL blocks.

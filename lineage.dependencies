@@ -1,32 +1,20 @@
 [
   {
-    "repository"  : "Android4Lumia950/android_kernel_mmo_msm8994",
-    "target_path" : "kernel/mmo/msm8994",
-    "branch"      : "lineage-18.1-talkman",
-    "remote"      : "github"
+    "repository": "KrzysMak1/android_kernel_mmo_msm8994",
+    "target_path": "kernel/mmo/msm8994",
+    "branch": "lineage-19.1",
+    "remote": "github"
   },
   {
-    "repository"  : "Android4Lumia950/android_vendor_msft_talkman",
-    "target_path" : "vendor/msft/talkman",
-    "branch"      : "lineage-18.1-julian",
-    "remote"      : "github"
+    "repository": "Android4Lumia950/firmware-microsoft-talkman",
+    "target_path": "firmware/microsoft/talkman",
+    "branch": "main",
+    "remote": "github"
   },
   {
-    "repository"  : "Android4Lumia950/firmware-microsoft-talkman",
-    "target_path" : "firmware/microsoft/talkman",
-    "branch"      : "main",
-    "remote"      : "github"
-  },
-  {
-    "repository"  : "lakgarg/packages_apps_GoogleCamera",
-    "target_path" : "packages/apps/GoogleCamera",
-    "branch"      : "master",
-    "remote"      : "github"
-  },
-  {
-    "repository"  : "LineageOS/android_hardware_sony_timekeep",
-    "target_path" : "hardware/sony/timekeep",
-    "branch"      : "lineage-18.1",
-    "remote"      : "github"
+    "repository": "LineageOS/android_hardware_sony_timekeep",
+    "target_path": "hardware/sony/timekeep",
+    "branch": "lineage-18.1",
+    "remote": "github"
   }
 ]
