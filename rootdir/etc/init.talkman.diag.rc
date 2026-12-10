@@ -7,8 +7,10 @@ on post-fs-data
 on boot
     chmod 666 /dev/diag
 
+# cnss_diag is not shipped in this ROM; keep the definition for lab images that add it.
 service cnss_diag /vendor/bin/cnss_diag --q
     class late_start
+    disabled
     user root
     group root
     oneshot

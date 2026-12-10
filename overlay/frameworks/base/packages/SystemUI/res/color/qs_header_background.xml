@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- talkman SystemUI overlay — hairline wash instead of 5% on-theme text. -->
-<selector xmlns:android="http://schemas.android.com/apk/res/android">
-    <item android:color="#33ffffff" />
-</selector>

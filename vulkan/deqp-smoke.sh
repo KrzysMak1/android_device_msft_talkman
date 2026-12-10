@@ -8,11 +8,11 @@
 # Does not set ro.hwui.use_vulkan. Does not reboot.
 #
 # Usage: vulkan/deqp-smoke.sh
-# Serial: ANDROID_SERIAL or 9523fa36.
+# Serial: set ANDROID_SERIAL (required).
 
 set -eu
 
-SERIAL="${ANDROID_SERIAL:-9523fa36}"
+SERIAL="${ANDROID_SERIAL:?set ANDROID_SERIAL to the adb serial of your phone}"
 PKG="com.drawelements.deqp"
 INSTR="${PKG}/com.drawelements.deqp.testercore.DeqpInstrumentation"
 CASE="dEQP-VK.api.smoke.triangle"
@@ -20,7 +20,7 @@ CASE="dEQP-VK.api.smoke.triangle"
 QPA="/sdcard/TestLog.qpa"
 # deqp-vk args used by vulkancts README (Android) and A11 DeqpTestRunner.
 DEQP_CMDLINE="--deqp-case=${CASE} --deqp-log-images=disable --deqp-log-shader-sources=disable --deqp-watchdog=enable"
-TREE="/home/deck/android/los-18.1"
+TREE="${ANDROID_BUILD_TOP:?run lunch first (ANDROID_BUILD_TOP)}"
 APK_HINT="${TREE}/out/target/product/talkman/testcases/com.drawelements.deqp"
 
 adb_s() {

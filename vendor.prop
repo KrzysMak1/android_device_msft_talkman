@@ -4,8 +4,8 @@
 # (property_get("persist.camera....")). Do not invent sensor count or I2C.
 #
 
-# HAL1, not HAL3. QCamera2Factory default is "1" (HAL3) if this is absent.
-persist.camera.HAL3.enabled=0
+# Native Camera2 plus backward-compatible native Camera1, verified on both sensors.
+persist.camera.HAL3.enabled=1
 
 # HAL1 DIS/EIS type (QCameraParameters default "4" = IS_TYPE_EIS_2_0).
 persist.camera.is_type=4
@@ -14,10 +14,104 @@ persist.camera.is_type=4
 persist.camera.tnr.preview=0
 persist.camera.tnr.video=0
 
-# HAL3 EIS flag; unused when HAL3.enabled=0. Kept so a future HAL3
-# path does not silently drop EIS. Not a sensor-count or CCI address.
+# HAL3 EIS switch. Optical parity/stabilization efficacy remain unverified.
+# This is not a sensor-count or CCI address.
 persist.camera.eis.enable=1
 
 # Vulkan HAL discovery (same as system.prop). ICD is vulkan.msm8992.so.
 # Do not set ro.hwui.use_vulkan=true: ICD enumerates 0 devices (black screen).
 ro.hardware.vulkan=msm8992
+
+# Verified stock rear/front base CCM; full Windows 3A/IQ is still in progress.
+persist.camera.talkman.wincolor=1
+
+# Prefer separately installed per-unit stock color; generic tables remain fallback.
+persist.camera.talkman.ownercolor=1
+
+# Route legacy Camera1 calls to the real published HAL1, retain native Camera2.
+persist.camera.talkman.nativehal1=1
+persist.camera.talkman.windowsgeometry=1
+persist.camera.talkman.fullraw=1
+persist.camera.talkman.winlinear=1
+persist.camera.talkman.winlsc=1
+# Original single autofocus, authenticated isolated Windows controller.
+persist.camera.talkman.windowsaf=1
+# Owner-calibrated original AUTO AWB; manual/flash/unsupported input stay native.
+persist.camera.talkman.windowsawb=1
+persist.camera.talkman.winfrontlsc=1
+persist.camera.talkman.lscdiag=0
+
+# Original Windows AEC for actual sensor AUTO exposure, native flash/manual fallback
+persist.camera.talkman.windowsae=2
+
+# Owner-NVM original temporal gamma, guarded ordinary AUTO; native special/manual fallback.
+persist.camera.talkman.wingamma=1
+persist.camera.talkman.gammadiag=0
+persist.camera.talkman.gammacap=0
+
+# init reads vendor/build.prop after system/build.prop. Preserve the
+# early root adbd used during modem bring-up without two ro.secure
+# assignments in one partition's build.prop.
+ro.secure=0
+
+# Android 12 rild reads the vendor property.
+vendor.rild.libpath=/vendor/lib64/libril-qc-qmi-1.so
+# Test release: route qcril voice parameters through the primary Audio HAL.
+persist.vendor.talkman.ril.audio_hal=1
+
+# ROM v21 (4.12.2026, owner decision): TEST RELEASE with every camera variant ON.
+# Includes known side effects: flash_guard/winflash (no auto-flash still when the HAL
+# does not report PRECAPTURE), hdr_artistic (HDR ~35 s), pdafbottom/pdaf.enable (lab
+# PDAF sensor path). cppreproc stays 0 (stalls every HAL3 JPEG). Sharpening: winasf+winwnr
+# (detail/sharpeniso are alternatives of the same filter). Diagnostics stay off.
+# Persisted values already on the phone win over these defaults.
+persist.camera.talkman.windowscaf=1
+persist.camera.talkman.afhpf=1
+persist.camera.talkman.afframe=1
+persist.camera.talkman.afregions=1
+persist.camera.talkman.afvideocaf=1
+persist.camera.talkman.afposture=1
+persist.camera.talkman.winasf=2
+persist.camera.talkman.winwnr=2
+persist.camera.talkman.detail=0
+persist.camera.talkman.sharpeniso=0
+persist.camera.talkman.cppreproc=0
+persist.camera.talkman.wingammaauto=1
+persist.camera.talkman.winltm=1
+persist.camera.talkman.winltmalgo=1
+persist.camera.talkman.winsat=1
+persist.camera.talkman.winlscgain=1
+persist.camera.talkman.winfrontgain=1
+persist.camera.talkman.wingainsplit=1
+persist.camera.talkman.arc_inputs=1
+persist.camera.talkman.winois=1
+persist.camera.talkman.ois=1
+persist.camera.talkman.winflash=1
+persist.camera.talkman.pdaf=1
+persist.camera.talkman.pdafprobe=1
+persist.camera.talkman.pdafbottom=1
+persist.camera.talkman.pdafmotor=1
+persist.camera.talkman.sensortemp=1
+persist.camera.talkman.wineis=1
+persist.camera.talkman.winfrontface=1
+persist.camera.pdaf.enable=1
+# ROM v22 (6.12.2026, owner decision): test release, every camera option ON (re8–re11).
+# Not here: Hill flash (separate boot image), kernel temperature sampler (off), cppreproc (0).
+persist.camera.talkman.wineiswarp=1
+persist.camera.talkman.wineisclark=1
+persist.camera.talkman.wincolourdiag=1
+persist.camera.talkman.wingainstats=1
+persist.camera.talkman.ispgaincap=1
+persist.camera.talkman.pdafdiag=1
+persist.camera.talkman.pdafall=1
+persist.camera.talkman.flashnative=1
+persist.camera.talkman.flashtrace=1
+persist.camera.talkman.wintoneidx=1
+persist.camera.talkman.wintoneidxdiag=1
+persist.camera.talkman.winfrontcolour=1
+persist.camera.talkman.winmodes=1
+persist.camera.talkman.winblack=1
+persist.camera.talkman.winsrgb=1
+persist.camera.talkman.arcfast=2
+persist.camera.talkman.ownernoise=1
+persist.camera.talkman.arc_dng=1

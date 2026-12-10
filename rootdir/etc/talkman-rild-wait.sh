@@ -13,13 +13,13 @@
 # not skip UIM / does not force ABSENT. Never airplane. Never echo 2.
 # Timeouts: do not loop forever (display/HWC must still work).
 # m340: recover userdata qcril.db after /data, before rild (not odm).
-# m345: after ONLINE start real ril-daemon (/vendor/bin/hw/rild) so
+# m345: after ONLINE start real vendor.ril-daemon (/vendor/bin/hw/rild) so
 # hwservicemanager gets android.hardware.radio@1.1::IRadio/slot1
 # (also 1.0).
 # m346: this file is MS_BIND onto /vendor/bin/dumpstate_board.sh so it
 # survives SwitchRoot/FreeRamdisk. Stock telephony-common.jar (no
 # overlay bind — m345/m347 Phone SIGSEGV).
-# m349: after ONLINE start ril-daemon ONLY. Do not start Phone yet.
+# m349: after ONLINE start vendor.ril-daemon ONLY. Do not start Phone yet.
 # Call IRadio setRadioPower(true) via talkman-iradio-on (HIDL, not
 # QMI). Then start com.android.phone.
 # m350: set no_wait_for_card=1 + adb_log_on=1 before rild.
@@ -93,7 +93,7 @@
 #   rild dsds → logcat -b radio -d | grep -q CARDSTATE_PRESENT
 #   (m392 pipe, no logcat-in-var) → SET_UICC once (helper own
 #   callbacks, m387 path) → GW 0x0 or 8s cap.
-# Phase2 IMMEDIATELY: persist=ss then stop/start ril-daemon so NEW
+# Phase2 IMMEDIATELY: persist=ss then stop/start vendor.ril-daemon so NEW
 #   process first property_get caches num_rilds=1. Do NOT wipe
 #   provision. THEN pm enable Phone. Quiet getprop gsm.* / 50502.
 # One rild only. No UIM2. No second radio. Author archienz.
@@ -113,7 +113,7 @@
 #   logcat -b radio -d | grep -q CARDSTATE_PRESENT  (~5s, no var)
 #   then /vendor/bin/qmakernote-xtract setuicc ONCE (own callbacks)
 #   then GW 0x0 short cap (3s) then immediately persist ss + stop/start
-#   ril-daemon (same phase2 as m396). rm leftover talkman-iradio-on.
+#   vendor.ril-daemon (same phase2 as m396). rm leftover talkman-iradio-on.
 # Do not steal IRadio after Phone bind. No dumpsys. Author archienz.
 # m413: on-phone KEYCODE_WAKEUP (input keyevent 224) so SCREEN_STATE
 # enable=1 can be true before RADIO_POWER / DMS ONLINE. m406 consider
@@ -136,7 +136,7 @@
 # USB death after ONLINE is non-HLOS PS_HOLD (m267–m272, m409);
 # do not invent RFCLK. This pack does not fix TZ. Author archienz.
 # m439: PRESENT timeout / SET_UICC fail / ABSENT still phase2 ss
-# (setprop persist.radio.multisim.config=ss + stop/start ril-daemon).
+# (setprop persist.radio.multisim.config=ss + stop/start vendor.ril-daemon).
 # m438 SIM-out skipped phase2 so persist stayed dsds; one rild then
 # WAITING_FOR_MULTIPLE_RILD_SYNC and RADIO_POWER never ran.
 # m394 ss-only completed RADIO_POWER without change_subscription.
@@ -199,7 +199,7 @@
 # that window and those greps pushed phase2 past the +16s
 # dump so air_retry never ran (dump caught mid phase2 rild
 # restart). After SET_UICC success (none/empty/0): immediate
-# phase2 ss + stop/start ril-daemon, then the same airplane
+# phase2 ss + stop/start vendor.ril-daemon, then the same airplane
 # off→on→off retry, then sleep 1 + one-shot kmsg scores
 # (air_retry / RADIO_POWER Complete / DMS GET mode 0 / GW /
 # gsm.sim / 50502 / persist ss / mVoiceRegState=0(IN_SERVICE)).
@@ -211,7 +211,7 @@
 # no second setRadioPower / RADIO_POWER (wait.sh -t80
 # on_true=n Complete=n; host radio -t200 is SMS on ss rild
 # pid 2600 / RILJ 2209). persist ss WAS set before start
-# ril-daemon (setprop ss then stop then start; order ok).
+# vendor.ril-daemon (setprop ss then stop then start; order ok).
 # Airplane DID use am broadcast AIRPLANE_MODE --ez state
 # true|false (klogs omitted --ez; sequence was on then off,
 # not an initial off). No live num_rilds /
@@ -299,7 +299,7 @@
 # the IRadio client before RADIO_ON is expected.
 # Order: PRESENT + SET_UICC (helper Completes, releases
 # IRadio, exits) → setprop ss THEN stop THEN start
-# ril-daemon → do NOT helper setRadioPower → do NOT
+# vendor.ril-daemon → do NOT helper setRadioPower → do NOT
 # force-stop Phone after ss rild → spaced greps (2–4
 # over ~4s, not a 1s loop) for setResponseFunctions /
 # RadioIndication / mRadioResponse non-NULL → then
@@ -372,10 +372,10 @@
 # reject). After helper (or first rild), IRadio is a
 # stale HIDL instance Phone will not adopt. Order:
 #   PRESENT + SET_UICC + release
-#   setprop ss; stop; start ril-daemon
+#   setprop ss; stop; start vendor.ril-daemon
 #   force-stop Phone; sleep 1
 #   helper setRadioPower; release; exit
-#   stop; start ril-daemon again (fresh IRadio;
+#   stop; start vendor.ril-daemon again (fresh IRadio;
 #   GET 0 may drop — Phone txn 18 must re-ONLINE)
 #   start Phone; leftover air once; sleep 3
 #   one-shot kmsg: lshal/IRadio if cheap,
@@ -394,7 +394,7 @@
 #   setprop ss
 #   force-stop Phone; start Phone (RILJ up, getService
 #   will retry)
-#   THEN stop; start ril-daemon (IRadio appears while
+#   THEN stop; start vendor.ril-daemon (IRadio appears while
 #   Phone is already polling)
 #   leftover air once; sleep 2
 #   helper setRadioPower only if Phone still not bound
@@ -444,7 +444,7 @@
 # 8126f0ab. Host dump +18s. Author archienz.
 # m473: Phone-owned RADIO_POWER (no helper setRadioPower).
 # PRESENT + SET_UICC + helper release/exit, setprop ss THEN
-# stop THEN start ril-daemon, force-stop Phone (fresh RILJ
+# stop THEN start vendor.ril-daemon, force-stop Phone (fresh RILJ
 # on the ss rild), leftover air getprop once (broadcast
 # only if 1), start Phone, sleep 3 (NOT bind logcat greps),
 # service call phone 18 i32 1, one-shot kmsg scores
@@ -455,7 +455,7 @@
 # first; fallback m471/ccda8378; never sit 8126f0ab.
 # Host dump +18s. Author archienz.
 # m471: slim GET 0 path that dumps. PRESENT + SET_UICC +
-# helper release, setprop ss THEN stop THEN start ril-daemon,
+# helper release, setprop ss THEN stop THEN start vendor.ril-daemon,
 # force-stop Phone, helper setRadioPower(true) while Phone
 # down, helper setResponseFunctions(null)+exit, start Phone,
 # sleep 2 (NOT bind logcat greps), leftover air getprop once
@@ -468,7 +468,7 @@
 # mRadioResponse==NULL (m466). Host dump +18s. Author archienz.
 # m469: combine GET 0 + Phone IRadio client + txn 18.
 # PRESENT + SET_UICC + helper exit/release, then setprop ss
-# THEN stop THEN start ril-daemon. Prefer: force-stop Phone
+# THEN stop THEN start vendor.ril-daemon. Prefer: force-stop Phone
 # → helper setRadioPower(true) while Phone down → helper
 # release/exit → start Phone → two spaced bind greps →
 # service call phone 18 i32 1. Helper must be dead before
@@ -514,10 +514,10 @@ read_s3() {
 }
 
 stop_rild_if_running() {
-    ril=`getprop init.svc.ril-daemon`
+    ril=`getprop init.svc.vendor.ril-daemon`
     if [ "$ril" = running ]; then
-        setprop ctl.stop ril-daemon
-        klog "m338 auto-hold stop ril-daemon before ONLINE"
+        setprop ctl.stop vendor.ril-daemon
+        klog "m338 auto-hold stop vendor.ril-daemon before ONLINE"
     fi
 }
 
@@ -668,6 +668,21 @@ bind_libril_remap() {
     fi
 }
 
+# Normal kernels have no historical lab STEP/HOLD interface. Let the real
+# single-SIM QMI RIL use its peripheral-manager vote and framework callbacks.
+# Do not run lab bind overlays, DSDS provisioning or synthetic radio helpers.
+if [ ! -e "$STEP" ] && [ ! -e "$HOLD" ]; then
+    klog "talkman-rild normal kernel: no lab STEP/HOLD; start single-SIM RIL"
+    # Legacy QC payload logging crashes on real RIL_SMS_Response data.
+    # Also enforce this before a manual worker start, without touching radio/NV.
+    setprop persist.radio.ril_payload_on 0
+    setprop persist.radio.multisim.config ss
+    setprop sys.talkman.rild_wait 4
+    setprop ctl.start talkman-uim-activate
+    setprop ctl.start vendor.ril-daemon
+    exit 0
+fi
+
 klog "m338 auto-hold wait start"
 klog "m346 wait vendor-bind /vendor/bin/dumpstate_board.sh"
 klog "m411 auto two-phase bound /vendor/bin/dumpstate_board.sh (no host SET_UICC)"
@@ -686,12 +701,12 @@ klog "m466 helper death settle then Phone then IRadio/RILJ bind then ITelephony.
 klog "m467 Phone IRadio client on ss rild then ITelephony.setRadioPower txn=18 i32 1 bound /vendor/bin/dumpstate_board.sh (no helper power; no force-stop; no IRadio steal; no 1s logcat loop)"
 klog "m468 slim wait getprop leftover air + two bind greps then txn=18 always then immediate kmsg scores bound /vendor/bin/dumpstate_board.sh (no settings stall; no skip txn 18; no helper power; no force-stop; no 1s loop)"
 klog "m469 force-stop then helper setRadioPower then helper release then Phone bind then txn=18 i32 1 bound /vendor/bin/dumpstate_board.sh (GET 0 + Phone IRadio client; no steal after bind; no 1s loop)"
-klog "m509 PRESENT+SET_UICC+helper release then setprop ss then stop phase1 ril-daemon then force-stop then start Phone then start ss ril-daemon then leftover air then sleep 2 then txn=18 i32 1 bound /vendor/bin/dumpstate_board.sh (Phone-first wait: IRadio down so getService(slot1,true) waits; bind only new m474 non-null ss; no helper if Phone up; no pid-empty wait; no 1s loop)"
-klog "m489 PRESENT+SET_UICC+helper release then setprop ss then force-stop then start Phone then stop/start ril-daemon then leftover air then sleep 2 then txn=18 i32 1 bound /vendor/bin/dumpstate_board.sh (Phone-first; IRadio appears while Phone polling; helper only if unbound after 2s and Phone not down; no steal if bind already; prefer no helper IRadio if Phone up; no bind logcat; no pid-empty wait; no 1s loop)"
+klog "m509 PRESENT+SET_UICC+helper release then setprop ss then stop phase1 vendor.ril-daemon then force-stop then start Phone then start ss vendor.ril-daemon then leftover air then sleep 2 then txn=18 i32 1 bound /vendor/bin/dumpstate_board.sh (Phone-first wait: IRadio down so getService(slot1,true) waits; bind only new m474 non-null ss; no helper if Phone up; no pid-empty wait; no 1s loop)"
+klog "m489 PRESENT+SET_UICC+helper release then setprop ss then force-stop then start Phone then stop/start vendor.ril-daemon then leftover air then sleep 2 then txn=18 i32 1 bound /vendor/bin/dumpstate_board.sh (Phone-first; IRadio appears while Phone polling; helper only if unbound after 2s and Phone not down; no steal if bind already; prefer no helper IRadio if Phone up; no bind logcat; no pid-empty wait; no 1s loop)"
 klog "m494 one-shot greps NAS 0x67 / is_online / FORCE_NW_SEARCH into kmsg bound /vendor/bin/dumpstate_board.sh (not a loop; do not send 0x67; Phone-first m489)"
 klog "m511 after Phone bind + GET 0 keyevent 224 SCREEN_STATE re-queue consider bound /vendor/bin/dumpstate_board.sh (not a loop; do not send 0x67; Phone-owned IRadio)"
 klog "m489 diag m484/m481: leftover=n Phone never setResponseFunctions after ss rild; GET 0 via helper m484; SST OOS+50502 without helper m481"
-klog "m485 PRESENT+SET_UICC+ss rild then force-stop then sleep 1 then helper setRadioPower then helper setResponseFunctions(null)+exit then stop/start ril-daemon then start Phone then leftover air then sleep 3 then txn=18 i32 1 bound /vendor/bin/dumpstate_board.sh (fresh IRadio; GET 0 may drop; Phone txn 18 re-ONLINE; bind only setResponseFunctions/RadioResponse registered; no bind logcat; no radio files; no 1s loop)"
+klog "m485 PRESENT+SET_UICC+ss rild then force-stop then sleep 1 then helper setRadioPower then helper setResponseFunctions(null)+exit then stop/start vendor.ril-daemon then start Phone then leftover air then sleep 3 then txn=18 i32 1 bound /vendor/bin/dumpstate_board.sh (fresh IRadio; GET 0 may drop; Phone txn 18 re-ONLINE; bind only setResponseFunctions/RadioResponse registered; no bind logcat; no radio files; no 1s loop)"
 klog "m485 diag m484: leftover=n pack 325f6b94 sit1/2 helper SET ONLINE + operating mode 0 get0=y txn18=y Parcel true; Phone never setResponseFunctions; cookie stayed; 50502=n gsm.sim=READY op empty; sit3 USB died +20s"
 klog "m484 force-stop then sleep 1 then helper setRadioPower then helper setResponseFunctions(null)+exit then start Phone then leftover air then sleep 2 then txn=18 i32 1 bound /vendor/bin/dumpstate_board.sh (keep death cookie; GET 0 from helper SET ONLINE operating mode 0; no bind logcat; no radio files; no 1s loop)"
 klog "m484 diag m483: leftover=n sit1 USB alive wait ~26s helper_rp=y SET ONLINE 22.98s txn18=y Parcel true; get0=n no DMS GET/operating mode 0; bind=n cookie miss not reject; sit2/3 USB died +20s"
@@ -721,7 +736,7 @@ klog "m467 diag m466: helper setRadioPower while Phone down owned IRadio; after 
 klog "m464 diag m463: helper SET ONLINE 21.97s then rebound Phone SST POWER_OFF; no RADIO_POWER false in +22s -t300; no DMS GET 0 (rotated or never); leftover airplane_mode_on unchecked"
 klog "m462 diag m461: after Phone rebind (21.99s) RILJ/IRadio logged NO second setRadioPower / on_true (SST already on or IRadio not ready; not Complete=n on a second request)"
 klog "m461 diag m460: after airplane off Phone/RILJ RADIO_POWER=n (no second setRadioPower; -t80 on_true=n Complete=n; host radio SMS only)"
-klog "m461 diag m460: persist ss set BEFORE start ril-daemon (setprop ss then stop then start; order ok)"
+klog "m461 diag m460: persist ss set BEFORE start vendor.ril-daemon (setprop ss then stop then start; order ok)"
 klog "m461 diag m460: airplane DID use --ez state true|false (am broadcast AIRPLANE_MODE); sequence was on then off"
 klog "m461 diag m460: no num_rilds live / no WAITING_FOR_MULTIPLE_RILD_SYNC / no DMS GET after 19.375s"
 klog "m350 persist no_wait_for_card=1 before rild"
@@ -756,7 +771,7 @@ else
     klog "m395 /vendor/build.prop missing persist.radio.multisim.config=dsds"
 fi
 setprop persist.radio.adb_log_on 1
-setprop persist.radio.ril_payload_on 1
+setprop persist.radio.ril_payload_on 0
 setprop persist.radio.no_wait_for_card 1
 # m400 sit1: IOemHook 524325 parsed then "OEM HOOK RAW ... oem socket,
 # not through rild socket" / socket not connected. Blob
@@ -977,7 +992,7 @@ while [ "$q" -lt 8 ]; do
 done
 
 setprop persist.radio.adb_log_on 1
-setprop persist.radio.ril_payload_on 1
+setprop persist.radio.ril_payload_on 0
 setprop persist.radio.no_wait_for_card 1
 setprop persist.radio.oem_socket 0
 rm -f /data/property/persist.radio.force_nw_search
@@ -993,7 +1008,7 @@ klog "m387 persist.radio.multisim.config=$(getprop persist.radio.multisim.config
 rm -f /data/property/persist.radio.multisim.config
 setprop persist.radio.multisim.config dsds
 klog "m395 qmi_ril_retrieve_number_of_rilds @ 0x160ec0"
-klog "m395 persist.radio.multisim.config=$(getprop persist.radio.multisim.config) before phase1 ril-daemon (dsds; feature-2; leftover ss cleared)"
+klog "m395 persist.radio.multisim.config=$(getprop persist.radio.multisim.config) before phase1 vendor.ril-daemon (dsds; feature-2; leftover ss cleared)"
 klog "m395 blob property_get accepts dsds/dsda/tsts only (cache 2/4/3); else ss/ssss/empty → cache=1. No ssss token."
 setprop sys.talkman.phase 1
 bind_vss_nv_stub
@@ -1001,18 +1016,18 @@ klog "m374 vss-nv stub bind before rild"
 bind_libril_remap
 klog "m398 remap libril bind before rild"
 # Real HIDL rild (device rild.legacy.rc). disabled + ctl.start is not a no-op.
-# One ril-daemon only. Do not start a second radio / UIM2.
+# One vendor.ril-daemon only. Do not start a second radio / UIM2.
 # m413 early KEYCODE_WAKEUP: as soon as this script can after ONLINE,
 # before rild pid / RADIO_POWER / DMS ONLINE. One shot. Not a loop.
 input keyevent 224
-klog "m413 input keyevent 224 early (before first ril-daemon / rild pid; SCREEN_STATE enable=1)"
+klog "m413 input keyevent 224 early (before first vendor.ril-daemon / rild pid; SCREEN_STATE enable=1)"
 setprop sys.talkman.wakeup keyevent224
-setprop ctl.start ril-daemon
-klog "m338 auto-hold start ril-daemon after ONLINE"
-klog "m346 IRadio start ril-daemon after ONLINE"
-klog "m349 IRadio start ril-daemon only — Phone later"
-klog "m350 IRadio start ril-daemon after ONLINE (no_wait=1)"
-klog "m380 start ril-daemon after ONLINE — SET_UICC next, no Phone-hold"
+setprop ctl.start vendor.ril-daemon
+klog "m338 auto-hold start vendor.ril-daemon after ONLINE"
+klog "m346 IRadio start vendor.ril-daemon after ONLINE"
+klog "m349 IRadio start vendor.ril-daemon only — Phone later"
+klog "m350 IRadio start vendor.ril-daemon after ONLINE (no_wait=1)"
+klog "m380 start vendor.ril-daemon after ONLINE — SET_UICC next, no Phone-hold"
 setprop sys.talkman.rild_wait 2
 
 # m411: rild pid only. Skip lshal — a full lshal each 0.3s delayed
@@ -1250,7 +1265,7 @@ if [ -n "$HELPER_ALIVE" ]; then
     klog "m467 SET_UICC helper settle pid=$HELPER_ALIVE (empty=dead; phase2 next)"
 fi
 
-# m439: always phase2 ss + stop/start ril-daemon.
+# m439: always phase2 ss + stop/start vendor.ril-daemon.
 # m460: drop the two GW greps. m459 proved GW never 0x0 after
 # SET_UICC in this window; those greps (sleep 1 + dump +
 # sleep 1) started phase2 at ~22.2s and the +16s host dump
@@ -1282,15 +1297,15 @@ else
     setprop sys.talkman.p1_rp $P1_RP
     setprop sys.talkman.p1_rp_comp $P1_RP_COMP
 fi
-klog "m439 phase2 persist ss then stop/start ril-daemon (num_rilds=1; timeout/fail/ABSENT still)"
-klog "m460 phase2 persist ss then stop/start ril-daemon immediately (no GW wait; air_retry next)"
-klog "m461 phase2 setprop ss THEN stop THEN start ril-daemon (never start before ss)"
-klog "m411 phase2 persist ss then stop/start ril-daemon immediately (num_rilds=1; keep GW; no host)"
-klog "m396 phase2 persist ss then stop/start ril-daemon immediately (num_rilds=1; keep GW)"
-klog "m395 phase2 persist ss then stop/start ril-daemon (num_rilds=1; keep GW)"
+klog "m439 phase2 persist ss then stop/start vendor.ril-daemon (num_rilds=1; timeout/fail/ABSENT still)"
+klog "m460 phase2 persist ss then stop/start vendor.ril-daemon immediately (no GW wait; air_retry next)"
+klog "m461 phase2 setprop ss THEN stop THEN start vendor.ril-daemon (never start before ss)"
+klog "m411 phase2 persist ss then stop/start vendor.ril-daemon immediately (num_rilds=1; keep GW; no host)"
+klog "m396 phase2 persist ss then stop/start vendor.ril-daemon immediately (num_rilds=1; keep GW)"
+klog "m395 phase2 persist ss then stop/start vendor.ril-daemon (num_rilds=1; keep GW)"
 setprop persist.radio.multisim.config ss
-klog "m396 persist.radio.multisim.config=$(getprop persist.radio.multisim.config) before phase2 ril-daemon (ss; blob else→cache=1; not dsds/dsda/tsts)"
-klog "m395 persist.radio.multisim.config=$(getprop persist.radio.multisim.config) before phase2 ril-daemon (ss; blob else→cache=1; not dsds/dsda/tsts)"
+klog "m396 persist.radio.multisim.config=$(getprop persist.radio.multisim.config) before phase2 vendor.ril-daemon (ss; blob else→cache=1; not dsds/dsda/tsts)"
+klog "m395 persist.radio.multisim.config=$(getprop persist.radio.multisim.config) before phase2 vendor.ril-daemon (ss; blob else→cache=1; not dsds/dsda/tsts)"
 klog "m395 do not wipe provision — MPSS keep GW"
 klog "m396 do not wipe provision — MPSS keep GW"
 setprop sys.talkman.phase 2
@@ -1337,15 +1352,15 @@ setprop sys.talkman.helper_rp_rc n
 # m509: stop phase1 rild BEFORE Phone so persist=ss cannot
 # bind the dying IRadio (false m474 non-null ss) and so
 # getService(slot1, true) waits for the ss process.
-klog "m509 phase2 stop ril-daemon before Phone (IRadio down; getService will wait)"
-stop ril-daemon
+klog "m509 phase2 stop vendor.ril-daemon before Phone (IRadio down; getService will wait)"
+stop vendor.ril-daemon
 st=0
 while [ "$st" -lt 20 ]; do
-    ril=`getprop init.svc.ril-daemon`
+    ril=`getprop init.svc.vendor.ril-daemon`
     if [ "$ril" != running ]; then
-        klog "m509 phase2 ril-daemon stopped svc=$ril before Phone"
-        klog "m396 phase2 ril-daemon stopped svc=$ril"
-        klog "m395 phase2 ril-daemon stopped svc=$ril"
+        klog "m509 phase2 vendor.ril-daemon stopped svc=$ril before Phone"
+        klog "m396 phase2 vendor.ril-daemon stopped svc=$ril"
+        klog "m395 phase2 vendor.ril-daemon stopped svc=$ril"
         break
     fi
     sleep 0.25
@@ -1381,11 +1396,11 @@ setprop ctl.start com.android.phone
 setprop sys.talkman.phone_rebind y
 klog "m509 Phone-first start com.android.phone while IRadio down (getService slot1 true waits)"
 klog "m489 Phone-first start com.android.phone before ss rild (RILJ getService will retry)"
-# m485 post-helper stop ril-daemon (fresh IRadio; GET 0 may drop)
-# m485 post-helper start ril-daemon (never-helper-touched IRadio; Phone txn 18 must re-ONLINE)
+# m485 post-helper stop vendor.ril-daemon (fresh IRadio; GET 0 may drop)
+# m485 post-helper start vendor.ril-daemon (never-helper-touched IRadio; Phone txn 18 must re-ONLINE)
 # m483 sleep 1 after force-stop — helper setRadioPower next (no pid-empty wait)
 klog "m483 sleep 1 after force-stop — helper setRadioPower next (no pid-empty wait)"
-klog "m485 Phone start after fresh ril-daemon — leftover air then sleep 3 then txn 18 (never-helper-touched IRadio; GET 0 may drop; no pid-empty wait; no bind logcat)"
+klog "m485 Phone start after fresh vendor.ril-daemon — leftover air then sleep 3 then txn 18 (never-helper-touched IRadio; GET 0 may drop; no pid-empty wait; no bind logcat)"
 klog "m484 Phone start after helper setResponseFunctions(null)+exit — leftover air then sleep 2 then txn 18 (no pid-empty wait; no bind logcat)"
 klog "m483 Phone start after helper setResponseFunctions(null)+exit — leftover air then sleep 2 then txn 18 (no pid-empty wait; no bind logcat)"
 klog "m482 Phone start after helper setResponseFunctions(null)+exit — wait pid then sleep 3 then leftover air then txn 18 (no bind logcat)"
@@ -1416,8 +1431,8 @@ setprop sys.talkman.prl_deq skip
 setprop sys.talkman.prl_cap skip
 setprop sys.talkman.rild_wait 3
 phpid=`pidof com.android.phone 2>/dev/null`
-klog "m509 Phone pid=$phpid after start — start ss ril-daemon next (getService wait; no pid-empty wait)"
-klog "m489 Phone pid=$phpid after start — stop/start ril-daemon next (IRadio appears while Phone polling; no pid-empty wait)"
+klog "m509 Phone pid=$phpid after start — start ss vendor.ril-daemon next (getService wait; no pid-empty wait)"
+klog "m489 Phone pid=$phpid after start — stop/start vendor.ril-daemon next (IRadio appears while Phone polling; no pid-empty wait)"
 klog "m485 Phone pid=$phpid after start — leftover air getprop once then sleep 3 (fresh IRadio; no pid-empty wait; no bind logcat greps; no IRadio steal)"
 klog "m483 Phone pid=$phpid after start — leftover air getprop once then sleep 2 (no pid-empty wait; no bind logcat greps; no IRadio steal)"
 klog "m482 Phone pid=$phpid after start waited=$pw — sleep 3 (no bind logcat greps; no IRadio steal)"
@@ -1427,18 +1442,18 @@ klog "m473 Phone pid=$phpid after start — sleep 3 (no bind logcat greps; no IR
 # persist=ss klog on the dying phase1 process).
 PRE_SRF=`dmesg 2>/dev/null | grep -c 'm474 setResponseFunctions non-null ss'`
 [ -z "$PRE_SRF" ] && PRE_SRF=0
-start ril-daemon
-klog "m509 phase2 start ril-daemon after Phone-first wait (ss; getService unblocks; pre_srf=$PRE_SRF)"
-klog "m489 phase2 start ril-daemon after Phone start (ss; Phone already polling)"
-klog "m396 phase2 start ril-daemon ss num_rilds=1 first property_get"
-klog "m395 phase2 start ril-daemon ss num_rilds=1 first property_get"
-klog "m411 phase2 start ril-daemon ss num_rilds=1 first property_get (auto, no host)"
-klog "m439 phase2 start ril-daemon ss num_rilds=1 (always; not gated on SET_UICC)"
-klog "m461 phase2 start ril-daemon after persist ss (ss-before-start; new process re-reads num_rilds)"
+start vendor.ril-daemon
+klog "m509 phase2 start vendor.ril-daemon after Phone-first wait (ss; getService unblocks; pre_srf=$PRE_SRF)"
+klog "m489 phase2 start vendor.ril-daemon after Phone start (ss; Phone already polling)"
+klog "m396 phase2 start vendor.ril-daemon ss num_rilds=1 first property_get"
+klog "m395 phase2 start vendor.ril-daemon ss num_rilds=1 first property_get"
+klog "m411 phase2 start vendor.ril-daemon ss num_rilds=1 first property_get (auto, no host)"
+klog "m439 phase2 start vendor.ril-daemon ss num_rilds=1 (always; not gated on SET_UICC)"
+klog "m461 phase2 start vendor.ril-daemon after persist ss (ss-before-start; new process re-reads num_rilds)"
 # m413: one more KEYCODE_WAKEUP after phase2 rild restart. Not a loop.
 # Do not steal IRadio. No dumpsys. No host SET_UICC.
 input keyevent 224
-klog "m413 input keyevent 224 after phase2 ril-daemon restart (SCREEN_STATE enable=1 before Phone RADIO_POWER)"
+klog "m413 input keyevent 224 after phase2 vendor.ril-daemon restart (SCREEN_STATE enable=1 before Phone RADIO_POWER)"
 setprop sys.talkman.wakeup keyevent224
 setprop sys.talkman.phase2 y
 pr=0
@@ -1448,7 +1463,7 @@ while [ "$pr" -lt 8 ]; do
     if [ -n "$rildpid" ]; then
         klog "m509 phase2 rild pid=$rildpid after Phone-first wait — leftover air then sleep 2 then txn 18 (no helper if Phone up; no bind logcat)"
         klog "m489 phase2 rild pid=$rildpid after Phone-first — leftover air then sleep 2 then txn 18 (helper only if unbound; no bind logcat)"
-        klog "m485 phase2 rild pid=$rildpid after ss — force-stop then sleep 1 then helper power then release then stop/start ril-daemon then start Phone then leftover air then sleep 3 then txn 18 (fresh IRadio; GET 0 may drop; Phone txn 18 re-ONLINE; no bind logcat)"
+        klog "m485 phase2 rild pid=$rildpid after ss — force-stop then sleep 1 then helper power then release then stop/start vendor.ril-daemon then start Phone then leftover air then sleep 3 then txn 18 (fresh IRadio; GET 0 may drop; Phone txn 18 re-ONLINE; no bind logcat)"
         klog "m484 phase2 rild pid=$rildpid after ss — force-stop then sleep 1 then helper power then release then start Phone then leftover air then sleep 2 then txn 18 (no pid-empty wait; keep death cookie; GET 0 from helper SET ONLINE operating mode 0; no bind logcat)"
         klog "m483 phase2 rild pid=$rildpid after ss — force-stop then sleep 1 then helper power then release then start Phone then leftover air then sleep 2 then txn 18 (no pid-empty wait; death cookie; GET 0 + Phone IRadio; no bind logcat)"
         klog "m482 phase2 rild pid=$rildpid after ss — force-stop then helper power then release then wait pid-empty then sleep 3 then leftover air then txn 18 (death cookie; GET 0 + Phone IRadio; no bind logcat)"

@@ -14,7 +14,7 @@
         android:label="talkman-vk-present"
         android:allowBackup="false"
         android:hasCode="true"
-        android:extractNativeLibs="true">
+        android:extractNativeLibs="false">
         <activity
             android:name=".PresentActivity"
             android:label="talkman-vk-present"

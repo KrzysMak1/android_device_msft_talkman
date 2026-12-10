@@ -67,14 +67,5 @@
         wifi,bt,nfc,rotation,location,cell,dnd,airplane,flashlight
     </string>
 
-    <!--
-         X-phone QS (resource names from SystemUI res/values/config.xml).
-         Stroke widths here are SystemUI R.dimen copies. QSTileBaseView
-         reads com.android.internal.R.dimen.config_qsTileStrokeWidth* so
-         inactive hairline tiles also need the framework overlay.
-         Negative = fill. Do not invent tile specs.
-    -->
-    <dimen name="config_qsTileStrokeWidthActive">-1dp</dimen>
-    <dimen name="config_qsTileStrokeWidthInactive">1dp</dimen>
 </resources>
 

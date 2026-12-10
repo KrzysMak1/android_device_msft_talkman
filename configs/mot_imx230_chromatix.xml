@@ -26,9 +26,9 @@
       <ISPPreview>mot_imx230_snapshot</ISPPreview>
       <ISPSnapshot>mot_imx230_snapshot</ISPSnapshot>
       <ISPVideo>mot_imx230_snapshot</ISPVideo>
-      <CPPPreview>mot_imx230_cpp_snapshot</CPPPreview>
+      <CPPPreview>mot_imx230_cpp_fullres_vf</CPPPreview>
       <CPPSnapshot>mot_imx230_cpp_snapshot</CPPSnapshot>
-      <CPPVideo>mot_imx230_cpp_snapshot</CPPVideo>
+      <CPPVideo>mot_imx230_cpp_fullres_vf</CPPVideo>
       <CPPLiveshot>mot_imx230_cpp_liveshot</CPPLiveshot>
       <A3Preview>mot_imx230_snapshot</A3Preview>
       <A3Video>mot_imx230_snapshot</A3Video>
@@ -37,9 +37,9 @@
       <ISPPreview>mot_imx230_snapshot</ISPPreview>
       <ISPSnapshot>mot_imx230_snapshot</ISPSnapshot>
       <ISPVideo>mot_imx230_snapshot</ISPVideo>
-      <CPPPreview>mot_imx230_cpp_snapshot</CPPPreview>
+      <CPPPreview>mot_imx230_cpp_fullres_vf</CPPPreview>
       <CPPSnapshot>mot_imx230_cpp_snapshot</CPPSnapshot>
-      <CPPVideo>mot_imx230_cpp_snapshot</CPPVideo>
+      <CPPVideo>mot_imx230_cpp_fullres_vf</CPPVideo>
       <CPPLiveshot>mot_imx230_cpp_liveshot</CPPLiveshot>
       <A3Preview>mot_imx230_snapshot</A3Preview>
       <A3Video>mot_imx230_snapshot</A3Video>

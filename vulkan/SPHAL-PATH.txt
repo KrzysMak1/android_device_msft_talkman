@@ -1,4 +1,4 @@
-Talkman SPHAL ICD path (9523fa36 live vendor; no reboot).
+Talkman SPHAL ICD path (live vendor; no reboot).
 Live /vendor/lib{,64}/vulkan.msm8992.so was a vendor_file symlink to hw/.
 libvulkan LoadDriver looks up vulkan.msm8992.so, not hw/vulkan.msm8992.so.
 Live fix: rm symlink, cp -f hw ICD to that basename, then

@@ -1,0 +1,7 @@
+// Same libbinder instance as /vendor/bin/pm-service (non-Treble: /system/lib64/libbinder.so).
+cc_library_shared {
+    name: "libtalkman_pm_vndbinder",
+    srcs: ["PmVndbinder.cpp"],
+    shared_libs: ["libbinder", "libutils"],
+    compile_multilib: "64",
+}

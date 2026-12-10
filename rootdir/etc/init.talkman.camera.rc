@@ -11,6 +11,8 @@ on post-fs-data
     mkdir /data/vendor/camera 0770 camera camera
 
 on boot
+    # The ARC temperature worker owns IMX230 sampling. The legacy kernel
+    # sampler stays at its module default (off).
     start qcamerasvr
 
 # No 'restart cameraserver' on boot_completed (see init.talkman.rc): the
@@ -20,6 +22,7 @@ on property:sys.boot_completed=1
     start qcamerasvr
 
 service qcamerasvr /vendor/bin/mm-qcamera-daemon
+    setenv LD_PRELOAD libtalkman_wineis_warp.so
     class main
     user camera
     group camera system inet input graphics

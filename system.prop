@@ -34,15 +34,43 @@ bluetooth.enable_timeout_ms=12000
 
 # Camera — QCamera2 HAL1 + mm-qcamera-daemon ELF32 (MSMB, MSM8992).
 # Sensor count comes from daemon XML / kernel, not a persist count.
-# persist.camera.HAL3.enabled must be 0: factory defaults to HAL3 ("1")
-# and would advertise CAMERA_DEVICE_API_VERSION_3_0. This tree ships
-# camera.device@1.0-impl; HAL1 path reads is_type / tnr. Do not set
-# persist.camera.sensor.* or any I2C/slave props here.
-persist.camera.HAL3.enabled=0
+# Native Camera2/HAL3.2 is validated for both actual sensors: preview,
+# manual exposure/ISO and RAW16->DNG. Provider exposes its3.3 wrapper.
+# Native Camera1 remains available through openLegacy for Lumia JPEG controls.
+# Do not set persist.camera.sensor.* or any I2C/slave props here.
+persist.camera.HAL3.enabled=1
 persist.camera.is_type=4
 persist.camera.tnr.preview=0
 persist.camera.tnr.video=0
 persist.camera.eis.enable=1
+
+# This non-Treble product does not merge vendor.prop into build.prop.
+# Keep the verified camera defaults here as well as in vendor.prop.
+persist.camera.talkman.wincolor=1
+persist.camera.talkman.ownercolor=1
+persist.camera.talkman.nativehal1=1
+persist.camera.talkman.windowsgeometry=1
+persist.camera.talkman.fullraw=1
+persist.camera.talkman.winlinear=1
+persist.camera.talkman.winlsc=1
+persist.camera.talkman.windowsaf=1
+persist.camera.talkman.winfrontlsc=1
+persist.camera.talkman.lscdiag=0
+# Legacy non-Treble build loads camera defaults from system/build.prop.
+# Keep these aligned with vendor.prop; existing persistent owner settings win.
+persist.camera.talkman.windowsawb=1
+persist.camera.talkman.windowsae=2
+persist.camera.talkman.wingamma=1
+persist.camera.talkman.gammadiag=0
+persist.camera.talkman.gammacap=0
+# ROM 24.11.2026: runtime defaults of the 20.11 phone state and the 9643 return kit
+# (rom-current-20261124/REPORT.md). Opt-in A/B switches stay unset.
+persist.camera.talkman.windowsarc=1
+persist.camera.talkman.bracketing=1
+persist.debug.lumia.arc_evshift=1
+# Set explicitly on the phone (20.11 persistent_properties); vendor-blob defaults unknown.
+# v21 test release: native PDAF on (set below).
+persist.camera.cpp.debug.mask=1
 ro.camera.notify_nfc=1
 
 # Configstore
@@ -52,7 +80,6 @@ ro.surface_flinger.max_virtual_display_dimension=2048
 ro.surface_flinger.use_color_management=true
 
 # CTS
-ro.product.first_api_level=23
 
 # Dalvik
 dalvik.vm.boot-dex2oat-threads=4
@@ -108,8 +135,8 @@ persist.media.treble_omx=false
 ro.min_freq_0=384000
 ro.min_freq_4=384000
 
-# IMS leftover: debug availability overrides off without modem bring-up (no rild)
-persist.dbg.ims_volte_enable=0
+# Test ROM: enable slot-0 Talkman IMS bridging. Keep availability overrides off.
+persist.dbg.ims_volte_enable=1
 persist.dbg.volte_avail_ovr=0
 persist.dbg.vt_avail_ovr=0
 persist.dbg.wfc_avail_ovr=0
@@ -134,14 +161,12 @@ debug.sf.earlyGl.app.duration=15500000
 
 # RIL
 ro.vendor.extension_library=libqti-perfd-client.so
-rild.libpath=/vendor/lib64/libril-qc-qmi-1.so
 ro.telephony.default_cdma_sub=0
 persist.qcril.disable_retry=true
 persist.radio.always_send_plmn=true
 ro.telephony.call_ring.multiple=0
 persist.radio.use_cc_names=true
 persist.radio.eri64_as_home=1
-persist.radio.data_con_rprt=true
 persist.radio.rat_on=combine
 persist.radio.data_ltd_sys_ind=1
 persist.radio.data_con_rprt=1
@@ -170,8 +195,91 @@ persist.sys.isolated_storage=false
 wifi.interface=wlan0
 wifi.supplicant_scan_interval=15
 
-# m37 lab: insecure ADB (7s catcher). Ramdisk WITH_ADB_INSECURE is the
-# one that sticks for ro.*; persist is already adb in init.talkman.usb.rc.
-ro.adb.secure=0
-ro.secure=0
+# m37 lab: enable the gadget at boot. Authentication is configured in the product.
 persist.sys.usb.config=adb
+
+# Original CM-only DNG profile, guarded by exact owner DCC/NVM fingerprints.
+persist.camera.talkman.windowsdng=1
+
+# Updater (OTA without a PC): server for the update list. A deliberately invalid placeholder so
+# the Updater never falls back to download.lineageos.org; set the real URL before a release
+# (format: https://HOST/PATH/{device}/{type}/{incr}, JSON from device/msft/talkman/updater/make_updater_json.py).
+lineage.updater.uri=https://updates.invalid/talkman/{device}/{type}/{incr}
+
+# Lumia (Windows) colour profile: Settings > Display > Color profile, ColorDisplayService level 275
+ro.talkman.color_profile=true
+
+# ROM v21 (4.12.2026, owner decision): TEST RELEASE with every camera variant ON.
+# Includes known side effects: flash_guard/winflash (no auto-flash still when the HAL
+# does not report PRECAPTURE), hdr_artistic (HDR ~35 s), pdafbottom/pdaf.enable (lab
+# PDAF sensor path). cppreproc stays 0 (stalls every HAL3 JPEG). Sharpening: winasf+winwnr
+# (detail/sharpeniso are alternatives of the same filter). Diagnostics stay off.
+# Persisted values already on the phone win over these defaults.
+persist.camera.talkman.windowscaf=1
+persist.camera.talkman.afhpf=1
+persist.camera.talkman.afframe=1
+persist.camera.talkman.afregions=1
+persist.camera.talkman.afvideocaf=1
+persist.camera.talkman.afposture=1
+persist.camera.talkman.winasf=2
+persist.camera.talkman.winwnr=2
+persist.camera.talkman.detail=0
+persist.camera.talkman.sharpeniso=0
+persist.camera.talkman.cppreproc=0
+persist.camera.talkman.wingammaauto=1
+persist.camera.talkman.winltm=1
+persist.camera.talkman.winltmalgo=1
+persist.camera.talkman.winsat=1
+persist.camera.talkman.winlscgain=1
+persist.camera.talkman.winfrontgain=1
+persist.camera.talkman.wingainsplit=1
+persist.camera.talkman.arc_inputs=1
+persist.camera.talkman.winois=1
+persist.camera.talkman.ois=1
+persist.camera.talkman.winflash=1
+# PDAF stays off until the RDI motor A/B is confirmed on the phone.
+persist.camera.talkman.pdaf=0
+persist.camera.talkman.pdafrdi=0
+persist.camera.talkman.pdafprobe=0
+persist.camera.talkman.pdafbottom=0
+persist.camera.talkman.pdafmotor=0
+persist.camera.talkman.sensortemp=1
+persist.camera.talkman.wineis=1
+persist.camera.talkman.winfrontface=1
+persist.camera.pdaf.enable=0
+persist.debug.lumia.af_wait=1
+persist.debug.lumia.flash_guard=1
+persist.debug.lumia.arc_window=1
+persist.debug.lumia.arc_zoom=1
+persist.debug.lumia.fnf_order=1
+persist.debug.lumia.hdrsel=1
+persist.debug.lumia.llf=1
+persist.debug.lumia.ui3=1
+persist.debug.lumia.face3a=1
+persist.debug.lumia.autohdr_v2=1
+persist.debug.lumia.hdr_artistic=1
+persist.debug.lumia.arc_awbmode=1
+persist.debug.lumia.arc_dng=1
+debug.stagefright.talkmanavc=1
+# ROM v22 (6.12.2026, owner decision): camera options (re8–re11), PDAF opt-in.
+# Not here: Hill flash (separate boot image), kernel temperature sampler (off), cppreproc (0).
+persist.camera.talkman.wineiswarp=1
+persist.camera.talkman.wineisclark=1
+persist.camera.talkman.wincolourdiag=1
+persist.camera.talkman.wingainstats=1
+persist.camera.talkman.ispgaincap=1
+persist.camera.talkman.pdafdiag=0
+persist.camera.talkman.pdafall=0
+persist.camera.talkman.flashnative=1
+persist.camera.talkman.flashtrace=1
+persist.camera.talkman.wintoneidx=1
+persist.camera.talkman.wintoneidxdiag=1
+persist.camera.talkman.winfrontcolour=1
+persist.camera.talkman.winmodes=1
+persist.camera.talkman.winblack=1
+persist.camera.talkman.winsrgb=1
+persist.camera.talkman.arcfast=2
+persist.camera.talkman.ownernoise=1
+persist.camera.talkman.arc_dng=1
+persist.debug.lumia.flash_fallback=1
+persist.debug.lumia.flash_trace=1

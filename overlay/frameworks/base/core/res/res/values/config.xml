@@ -24,14 +24,7 @@
          lineage-sdk leftover da9e012 keys 96 is SHOT+VOL only. No Dual SIM. -->
     <bool name="config_showNavigationBar">true</bool>
     <bool name="config_hasRecents">true</bool>
-    <!-- X-phone: gestural default. Thin 20dp hint via navigation_bar_* in dimens.xml.
-         Settings can still switch to 3-button (will be tight at 20dp). -->
-    <integer name="config_navBarInteractionMode">2</integer>
     <bool name="config_swipe_up_gesture_setting_available">true</bool>
-    <bool name="config_showGesturalNavigationHints">true</bool>
-    <!-- Never force an opaque nav blob; no contrast scrim. -->
-    <integer name="config_navBarOpacityMode">2</integer>
-    <bool name="config_navBarNeedsScrim">false</bool>
     <!-- Keep the thin bar on the bottom in landscape (no side-bar move). -->
     <bool name="config_navBarCanMove">false</bool>
 
@@ -227,7 +220,9 @@
     <string name="config_dozeComponent">com.android.systemui/com.android.systemui.doze.DozeService</string>
  
     <!-- AOD -->
-    <bool name="config_dozeAlwaysOnDisplayAvailable">false</bool>
+    <!-- Glance-like AOD (opt-in, off by default). HWC maps DOZE to MDSS LP1 without panel
+         low-power commands yet, so it is a dim screen-on mode until the Duke LP sequence is known. -->
+    <bool name="config_dozeAlwaysOnDisplayAvailable">true</bool>
     <bool name="config_dozeAlwaysOnEnabled">false</bool>
     <bool name="config_displayBlanksAfterDoze">true</bool>
     <!-- If true, the display will be shifted around in ambient mode. -->
@@ -370,8 +365,7 @@
     <!-- Flag specifying whether VoLTE should be available for carrier: independent of
         carrier provisioning. If false: hard disabled. If true: then depends on carrier
         provisioning, availability etc -->
-    <!-- Leftover bullhead VoLTE/IMS: hard-disable until RIL modem bring-up. No rild. -->
-    <bool name="config_device_volte_available">false</bool>
+    <bool name="config_device_volte_available">true</bool>
 
     <!-- Flag specifying whether VoLTE should be available for carrier: independent of
          carrier provisioning. If false: hard disabled. If true: then depends on carrier
@@ -379,20 +373,20 @@
     <bool name="config_carrier_volte_available">false</bool>
 
     <!-- Flag specifying whether VT is available on device -->
-    <bool name="config_device_vt_available">false</bool>
+    <bool name="config_device_vt_available">true</bool>
 
     <!-- Flag specifying whether VT should be available for carrier: independent of
          carrier provisioning. If false: hard disabled. If true: then depends on carrier
          provisioning, availability etc -->
-    <bool name="config_carrier_vt_available">false</bool>
+    <bool name="config_carrier_vt_available">true</bool>
 
     <!-- Flag specifying whether WFC over IMS is available on device -->
-    <bool name="config_device_wfc_ims_available">false</bool>
+    <bool name="config_device_wfc_ims_available">true</bool>
 
     <!-- Flag specifying whether WFC over IMS should be available for carrier: independent of
         carrier provisioning. If false: hard disabled. If true: then depends on carrier
         provisioning, availability etc -->
-    <bool name="config_carrier_wfc_ims_available">false</bool>
+    <bool name="config_carrier_wfc_ims_available">true</bool>
 
     <!-- Flag specifying that this device will NOT use the "allow_hold_in_ims_call" carrier config
          option. -->
@@ -430,10 +424,6 @@
     <integer name="config_cameraLiftTriggerSensorType">-1</integer>
     <string translatable="false" name="config_cameraLiftTriggerSensorStringType"></string>
 
-   <!-- X-phone: software rounded windows match the real 16dp panel corners.
-        Adreno 418 cost is accepted; do not invent a punch-hole. -->
-   <bool name="config_supportsRoundedCornersOnWindows">true</bool>
-
    <!-- If this is true, device supports Sustained Performance Mode. -->
    <bool name="config_sustainedPerformanceModeSupported">true</bool>
 
@@ -442,7 +432,8 @@
 
    <!-- Boolean indicating whether the HWC setColorTransform function can be performed efficiently
    in hardware. -->
-   <bool name="config_setColorTransformAccelerated">true</bool>
+   <!-- HWC2on1 adapter drops color matrices; SurfaceFlinger applies them on the GPU. -->
+   <bool name="config_setColorTransformAccelerated">false</bool>
    
     <!-- enable doze powersaving mode -->
     <bool name="config_enableAutoPowerModes">true</bool>
@@ -460,7 +451,7 @@
     <!-- SD card is hot-pluggable on this device -->
     <bool name="config_batterySdCardAccessibility">true</bool>
 
-    <!-- X-phone: RM-1104 panel has no cutout. Empty path, do not fill/mask. -->
+    <!-- RM-1104 panel has no cutout. -->
     <string translatable="false" name="config_mainBuiltInDisplayCutout"></string>
     <string translatable="false" name="config_mainBuiltInDisplayCutoutRectApproximation"></string>
     <bool name="config_fillMainBuiltInDisplayCutout">false</bool>
@@ -471,10 +462,6 @@
          as source-sans-pro (SIL OFL, external/google-fonts/source-sans-pro).
          Barlow exists in the tree but is not a fonts.xml family. No SF Pro.
     -->
-    <string name="config_headlineFontFamily" translatable="false">source-sans-pro</string>
-    <string name="config_headlineFontFamilyMedium" translateable="false">source-sans-pro-semi-bold</string>
-    <string name="config_bodyFontFamily" translatable="false">source-sans-pro</string>
-    <string name="config_bodyFontFamilyMedium" translatable="false">source-sans-pro-semi-bold</string>
     <bool name="config_buttonTextAllCaps">false</bool>
 
     <!-- leftover MATCH b045cc4: no FPC. lineage-sdk / AOSP defaults are
@@ -484,4 +471,21 @@
          config_fingerprintMaxTemplatesPerUser. Settings 2fca2c7 owns
          face enroll. No Dual SIM. Do not ship android.hardware.fingerprint
          permission XML or an FPC HAL. -->
+
+    <!-- talkman 12L: microG (com.google.android.gms) provides network location. -->
+    <bool name="config_enableNetworkLocationOverlay" translatable="false">false</bool>
+    <string name="config_networkLocationProviderPackageName" translatable="false">com.google.android.gms</string>
+
+    <!-- talkman 12L: double tap to wake via Power HAL -> Synaptics wake_gesture. -->
+    <bool name="config_supportDoubleTapWake">true</bool>
+    <!-- Night Light, Extra dim and Natural/Boosted colour modes (GPU colour transform). -->
+    <bool name="config_nightDisplayAvailable">true</bool>
+    <bool name="config_reduceBrightColorsAvailable">true</bool>
+    <integer-array name="config_availableColorModes">
+        <item>0</item>
+        <item>1</item>
+    </integer-array>
+    <!-- LMK: last minfree slot 256 MiB instead of 315 MiB so more apps stay cached on 3 GB
+         (android-19-port/memory-user-build/README.md). Other slots scale proportionally. -->
+    <integer name="config_lowMemoryKillerMinFreeKbytesAbsolute">262144</integer>
 </resources>

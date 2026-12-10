@@ -10,12 +10,16 @@
 
 on post-fs-data
     setprop persist.radio.adb_log_on 1
-    setprop persist.radio.ril_payload_on 1
+    # The legacy Qualcomm payload formatter misreads a successful SMS response
+    # as an IMS request and crashes rild. Keep ordinary radio diagnostics only.
+    setprop persist.radio.ril_payload_on 0
     setprop persist.radio.no_wait_for_card 1
     mkdir /data/misc/radio 0770 radio radio
     start talkman-rild-wait
 
-service ril-daemon /vendor/bin/hw/rild
+# Loaded after rild.rc. Replace its automatic class-main start with the MPSS gate.
+service vendor.ril-daemon /vendor/bin/hw/rild
+    override
     class main
     user radio
     group radio cache inet misc audio log readproc wakelock
@@ -31,5 +35,19 @@ service talkman-rild-wait /system/bin/sh /vendor/bin/talkman-rild-wait.sh
     class core
     user root
     group root
+    oneshot
+    disabled
+
+# Recover real subscription setup when a modem restart returns SIM to NOT_READY.
+# start is idempotent while the bounded oneshot worker is already running.
+on property:gsm.sim.state=NOT_READY
+    start talkman-uim-activate
+
+# Independent UIM/NAS clients perform primary-GW, Subscription OK and radio mask.
+# No DSDS, NV edits, synthetic SIM state or framework callback replacement.
+service talkman-uim-activate /vendor/bin/sh /vendor/bin/talkman-uim-start.sh
+    class main
+    user radio
+    group radio inet log
     oneshot
     disabled

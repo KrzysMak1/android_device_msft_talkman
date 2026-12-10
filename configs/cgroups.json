@@ -1,0 +1,21 @@
+{
+  "Cgroups": [
+    {
+      "Controller": "cpuacct",
+      "Path": "/acct",
+      "Mode": "0755"
+    },
+    {
+      "Controller": "freezer",
+      "Path": "/acct",
+      "Mode": "0755",
+      "Optional": true
+    }
+  ],
+  "Cgroups2": {
+    "Path": "/acct",
+    "Mode": "0755",
+    "UID": "system",
+    "GID": "system"
+  }
+}

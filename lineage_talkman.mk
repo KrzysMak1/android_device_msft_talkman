@@ -20,7 +20,16 @@
 # m37 lab ramdisk: must be set before vendor/lineage/config/common.mk
 # (via common_full_phone). userdebug otherwise writes ro.adb.secure=1
 # and the 7s MBA window stays authorizing (/data adb_keys not mounted).
+ifneq ($(filter userdebug eng,$(TARGET_BUILD_VARIANT)),)
 WITH_ADB_INSECURE := true
+else
+WITH_ADB_INSECURE :=
+endif
+
+# Off-mode charging screen uses the original Windows battery bitmaps
+# (device/msft/talkman/charger), not lineage_charger_animation. Must be set
+# before vendor/lineage/config/common_mobile.mk is inherited.
+WITH_LINEAGE_CHARGER := false
 
 $(call inherit-product, $(SRC_TARGET_DIR)/product/core_64_bit.mk)
 $(call inherit-product, $(SRC_TARGET_DIR)/product/aosp_base_telephony.mk)
@@ -36,14 +45,8 @@ PRODUCT_MODEL := Lumia 950
 PRODUCT_MANUFACTURER := Microsoft
 PRODUCT_RESTRICT_VENDOR_FILES := false
 
-PRODUCT_BUILD_PROP_OVERRIDES += \
-    PRODUCT_NAME=talkman \
-    PRIVATE_BUILD_DESC="talkman-user 11 RQ3A.211001.001 1 release-keys"
+# Keep the product alias while generating the fingerprint from this release.
+PRODUCT_BUILD_PROP_OVERRIDES += PRODUCT_NAME=talkman
 
-BUILD_FINGERPRINT := Microsoft/talkman/talkman:11/RQ3A.211001.001/1:user/release-keys
 
-# Wallpaper-only, after vendor/lineage/overlay/common. Do not add overlay/ here —
-# DEVICE_PACKAGE_OVERLAYS already has it (dup aapt2 rules).
-PRODUCT_PACKAGE_OVERLAYS += device/msft/talkman/overlay-wallpaper
-# X-phone SystemUI chrome is compile-time overlays in systemui-xphone/ (bacon).
-# Do not adb push SystemUI.apk onto the 2026-09-01 zip.
+# Stock LineageOS look: no device wallpaper or SystemUI chrome overlays (26.11.2026).

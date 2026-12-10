@@ -1,0 +1,6 @@
+cc_library_shared {
+    name: "libtalkman_sensor_compat",
+    srcs: ["SensorManagerCompat.cpp"],
+    shared_libs: ["libsensor", "libutils"],
+    compile_multilib: "both",
+}

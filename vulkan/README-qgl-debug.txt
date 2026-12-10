@@ -35,7 +35,7 @@ EGL-only (libEGL_adreno.so). Do not set for this ICD dump:
   debug.egl.profiler.lib64
   persist.sys.qti.profiler.lib64
 
-Exact commands (adb -s 9523fa36 shell, or on-device):
+Exact commands (adb -s "$ANDROID_SERIAL" shell, or on-device):
 
 setprop debug.vulkan.profiler 1
 setprop debug.scope.enabled 1

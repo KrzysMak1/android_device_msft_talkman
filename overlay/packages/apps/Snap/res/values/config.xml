@@ -9,4 +9,8 @@
     <!-- QCamera2 HAL1. CameraId 0 mot_imx230. Not Camera API2. -->
     <bool name="support_camera_api_v2">false</bool>
     <bool name="back_camera_open_legacy">true</bool>
+    <!-- Validated single-frame capture defaults; retain optional modes for testing. -->
+    <string name="pref_camera_zsl_default" translatable="false">off</string>
+    <string name="pref_camera_denoise_default" translatable="false">denoise-off</string>
+    <string name="pref_camera_cds_default" translatable="false">off</string>
 </resources>

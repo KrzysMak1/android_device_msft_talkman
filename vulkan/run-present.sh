@@ -7,12 +7,12 @@
 # HWUI stays GLES.
 #
 # Usage: vulkan/run-present.sh
-# Serial: ANDROID_SERIAL or 9523fa36.
+# Serial: set ANDROID_SERIAL (required).
 
 set -eu
 
-SERIAL="${ANDROID_SERIAL:-9523fa36}"
-TREE="/home/deck/android/los-18.1"
+SERIAL="${ANDROID_SERIAL:?set ANDROID_SERIAL to the adb serial of your phone}"
+TREE="${ANDROID_BUILD_TOP:?run lunch first (ANDROID_BUILD_TOP)}"
 PRODUCT="${TREE}/out/target/product/talkman"
 PKG="com.talkman.vkpresent"
 COMPONENT="${PKG}/.PresentActivity"

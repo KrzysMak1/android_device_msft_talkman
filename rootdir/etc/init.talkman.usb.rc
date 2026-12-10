@@ -29,6 +29,13 @@ on boot
     exec - root root -- /vendor/bin/init.talkman.usb.sh
 
 on charger
+    # Charger skips post-fs: prepare the same FunctionFS endpoint before adbd.
+    mkdir /dev/usb-ffs 0770 shell shell
+    mkdir /dev/usb-ffs/adb 0770 shell shell
+    mount functionfs adb /dev/usb-ffs/adb noatime uid=2000,gid=2000,no_disconnect=1
+    setprop sys.usb.ffs.aio_compat 1
+    setprop persist.adb.nonblocking_ffs 0
+    setprop ro.adb.nonblocking_ffs 0
     write /sys/devices/soc.0/f9200000.ssusb/mode peripheral
     write /sys/class/dual_role_usb/otg_default/mode ufp
     exec - root root -- /vendor/bin/init.talkman.usb.sh

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- R25: Lumia/Windows behaviour - press and hold the camera key to open the
+     camera, also from the lock screen and with the display off. -->
+<resources>
+    <integer name="def_camera_launch">1</integer>
+</resources>

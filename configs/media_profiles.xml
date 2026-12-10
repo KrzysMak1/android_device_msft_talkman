@@ -14,7 +14,7 @@
      limitations under the License.
 -->
 <!DOCTYPE MediaSettings [
-<!ELEMENT MediaSettings (CamcorderProfiles,
+<!ELEMENT MediaSettings (CamcorderProfiles+,
                          EncoderOutputFileFormat+,
                          VideoEncoderCap+,
                          AudioEncoderCap+,
@@ -78,8 +78,8 @@
      Talkman camcorder: rear IMX230 + MSM8992 VFE44 / Venus.
      Capture ceiling 3840x2160@30 (4K30). Not Spectra 4K60. Not HEVC encode
      (no OMX.qcom.video.encoder.hevc in media_codecs.xml).
-     Rear stills from Carrera ES1 IMX230 modes. No cameraId=1: front die
-     is unnamed SMIApp; do not invent FFC sizes.
+     Rear stills from Carrera ES1 IMX230 modes. CameraId1 is the original
+     Ducati front sensor, validated with its stock DCC modes.
 -->
 <MediaSettings>
     <!-- Each camcorder profile defines a set of predefined configuration parameters -->
@@ -172,14 +172,14 @@
 
         <EncoderProfile quality="1080p" fileFormat="mp4" duration="30">
             <Video codec="h264"
-                   bitRate="17000000"
+                   bitRate="17500000"
                    width="1920"
                    height="1080"
                    frameRate="30" />
             <Audio codec="aac"
-                   bitRate="96000"
+                   bitRate="192000"
                    sampleRate="48000"
-                   channels="1" />
+                   channels="2" />
         </EncoderProfile>
 
         <EncoderProfile quality="2160p" fileFormat="mp4" duration="30">
@@ -324,6 +324,36 @@
         <Image width="2672" height="1504" />
         <Camera />
 
+    </CamcorderProfiles>
+
+    <!-- Original Ducati front sensor: no rear-only 4K/high-speed profiles. -->
+    <CamcorderProfiles cameraId="1">
+        <EncoderProfile quality="low" fileFormat="mp4" duration="30">
+            <Video codec="h264" bitRate="6000000" width="640" height="480" frameRate="30" />
+            <Audio codec="aac" bitRate="96000" sampleRate="48000" channels="1" />
+        </EncoderProfile>
+        <EncoderProfile quality="high" fileFormat="mp4" duration="30">
+            <Video codec="h264" bitRate="17000000" width="1920" height="1080" frameRate="30" />
+            <Audio codec="aac" bitRate="96000" sampleRate="48000" channels="1" />
+        </EncoderProfile>
+        <EncoderProfile quality="480p" fileFormat="mp4" duration="30">
+            <Video codec="h264" bitRate="6000000" width="640" height="480" frameRate="30" />
+            <Audio codec="aac" bitRate="96000" sampleRate="48000" channels="1" />
+        </EncoderProfile>
+        <EncoderProfile quality="720p" fileFormat="mp4" duration="30">
+            <Video codec="h264" bitRate="12000000" width="1280" height="720" frameRate="30" />
+            <Audio codec="aac" bitRate="96000" sampleRate="48000" channels="1" />
+        </EncoderProfile>
+        <EncoderProfile quality="1080p" fileFormat="mp4" duration="30">
+            <Video codec="h264" bitRate="17000000" width="1920" height="1080" frameRate="30" />
+            <Audio codec="aac" bitRate="96000" sampleRate="48000" channels="1" />
+        </EncoderProfile>
+        <ImageEncoding quality="95" />
+        <ImageEncoding quality="80" />
+        <ImageEncoding quality="70" />
+        <ImageDecoding memCap="80000000" />
+        <Image width="2592" height="1944" />
+        <Camera />
     </CamcorderProfiles>
 
     <EncoderOutputFileFormat name="3gp" />

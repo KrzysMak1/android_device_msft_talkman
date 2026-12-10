@@ -176,7 +176,7 @@ VkSurfaceKHR.
 Not in `PRODUCT_PACKAGES`. Do not add it to `talkman-vulkan.mk`
 (other agent). `vkjson` already printed the same loader list.
 
-Live `talkman-wsi-check` (`out/qa-vulkan-wsi.log`, serial 9523fa36):
+Live `talkman-wsi-check` (`out/qa-vulkan-wsi.log`):
 instance WSI ok, n=1 Adreno (TM) 418, device ext `VK_KHR_swapchain`
 present. Queue-family present-bit not tested (no ANativeWindow).
 

@@ -17,10 +17,9 @@
 #
 # Everything in this directory will become public
 
-# Boot animation — X-phone mark, not LineageOS generated zip
+# Boot animation: stock LineageOS (X-phone look dropped 26.11.2026).
 TARGET_SCREEN_HEIGHT := 2560
 TARGET_SCREEN_WIDTH := 1440
-TARGET_BOOTANIMATION := $(LOCAL_PATH)/bootanimation/bootanimation.zip
 
 # setup dalvik vm configs.
 $(call inherit-product, frameworks/native/build/phone-xhdpi-2048-dalvik-heap.mk)
@@ -37,7 +36,6 @@ PRODUCT_AAPT_PREBUILT_DPI := xxxhdpi xxhdpi xhdpi hdpi
 
 # Dexpreopt
 WITH_DEXPREOPT := true
-WITH_DEXPREOPT_PIC := true
 
 # Permissions
 PRODUCT_COPY_FILES += \
@@ -57,7 +55,6 @@ PRODUCT_COPY_FILES += \
     frameworks/native/data/etc/android.hardware.sensor.light.xml:$(TARGET_COPY_OUT_SYSTEM)/etc/permissions/android.hardware.sensor.light.xml \
     frameworks/native/data/etc/android.hardware.sensor.proximity.xml:$(TARGET_COPY_OUT_SYSTEM)/etc/permissions/android.hardware.sensor.proximity.xml \
     frameworks/native/data/etc/android.hardware.sensor.barometer.xml:$(TARGET_COPY_OUT_SYSTEM)/etc/permissions/android.hardware.sensor.barometer.xml \
-    frameworks/native/data/etc/android.hardware.sensor.ambient_temperature.xml:$(TARGET_COPY_OUT_SYSTEM)/etc/permissions/android.hardware.sensor.ambient_temperature.xml \
     frameworks/native/data/etc/android.hardware.sensor.stepcounter.xml:$(TARGET_COPY_OUT_SYSTEM)/etc/permissions/android.hardware.sensor.stepcounter.xml \
     frameworks/native/data/etc/android.hardware.sensor.stepdetector.xml:$(TARGET_COPY_OUT_SYSTEM)/etc/permissions/android.hardware.sensor.stepdetector.xml \
     frameworks/native/data/etc/android.hardware.touchscreen.multitouch.jazzhand.xml:$(TARGET_COPY_OUT_SYSTEM)/etc/permissions/android.hardware.touchscreen.multitouch.jazzhand.xml \
@@ -88,15 +85,26 @@ PRODUCT_COPY_FILES += \
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/configs/ld.config.txt:$(TARGET_COPY_OUT_SYSTEM)/etc/swcodec/ld.config.txt
 
+# Match the hardware's launch API; the build derives first_api_level from this.
+PRODUCT_SHIPPING_API_LEVEL := 23
+
+# Linux 3.10 uses ashmem and the in-kernel lowmemorykiller.
+PRODUCT_SYSTEM_PROPERTIES += \
+    sys.use_memfd=false \
+    ro.lmk.use_psi=false \
+    ro.lmk.use_minfree_levels=true \
+    ro.incremental.enable=false
+
+PRODUCT_COPY_FILES += \
+    $(LOCAL_PATH)/configs/cgroups.json:$(TARGET_COPY_OUT_VENDOR)/etc/cgroups.json \
+    $(LOCAL_PATH)/configs/thermal-engine-talkman.conf:$(TARGET_COPY_OUT_VENDOR)/etc/thermal-engine-talkman.conf
+
 # FM
 PRODUCT_PACKAGES += \
      FM2 \
      libqcomfm_jni \
      qcom.fmradio
 
-PRODUCT_PACKAGES += \
-    qmihal
-    
 # Audio
 PRODUCT_PACKAGES += \
     android.hardware.audio@2.0-impl \
@@ -112,7 +120,6 @@ PRODUCT_PACKAGES += \
     audio.usb.default \
     audio.r_submix.default \
     libaudio-resampler \
-    dsm_ctrl \
     libqcomvoiceprocessing \
     libqcomvoiceprocessingdescriptors \
     libqcomvisualizer \
@@ -158,16 +165,18 @@ PRODUCT_PACKAGES += \
     android.hardware.bluetooth@1.0-impl \
     init.talkman.bt.sh
 
-PRODUCT_DEFAULT_PROPERTY_OVERRIDES += \
+PRODUCT_VENDOR_PROPERTIES += \
     ro.bt.bdaddr_path=/persist/bdaddr.txt
 
 # Charger
 PRODUCT_PACKAGES += \
+    charger \
     charger_res_images \
+    talkman_charger_animation \
     init.talkman.charger.sh
 
 # Camera — QCamera2 LOCAL_MODULE names from camera/
-# msm8992_camera.xml SensorName mot_imx230 (CameraId 0 only). No slave-id.
+# Clark's sensor loader selects mot_imx230 and the real Ducati library.
 # HAL is the clark (Moto X Style, MSM8992) lineage-18.1 QCamera2: its
 # cam_intf ABI (CAM_INTF_PARM_MAX 213, metadata_buffer_t data at +216)
 # matches the Clark mm-qcamera-daemon/liboemcamera blobs in vendor.
@@ -175,11 +184,34 @@ PRODUCT_PACKAGES += \
     camera.msm8992 \
     libmmcamera_interface \
     libmmjpeg_interface \
+    libmmcamera_ducati \
+    libmmcamera_mot_imx230_longexp \
+    libtalkman_windows_color \
+    libtalkman_windows_lsc \
+    talkman-stock-lscd \
+    libtalkman_windows_af \
+    talkman-stock-afd \
+    libtalkman_windows_awb \
+    libtalkman_windows_gamma \
+    libtalkman_sensor_ack \
+    talkman-stock-awbd \
+    talkman-icarosd \
+    talkman-icaros-gpu \
+    talkman-icaros-dng \
+    talkman-icaros-arc \
+    libtalkman_wineis_observer \
+    libtalkman_wineis_warp \
+    libtalkman_camera_compat \
+    windows-rear-color.lcm \
+    windows-front-color.lcm \
+    libactuator_talkman_bu24210 \
+    libactuator_talkman_bu24210_camera \
+    libactuator_talkman_bu24210_camcorder \
     libqomx_core \
     android.hardware.camera.provider@2.4-impl \
     camera.device@1.0-impl \
     camera.device@3.2-impl \
-    Snap \
+    AparatLumia \
     msm8992_camera.xml \
     mot_imx230_chromatix.xml \
     msm8992_camera.xml.system \
@@ -190,17 +222,14 @@ PRODUCT_PACKAGES += \
     gralloc.msm8992 \
     android.hardware.graphics.allocator@2.0-impl \
     android.hardware.graphics.allocator@2.0-service \
-    android.hardware.graphics.composer@2.1-impl \
     android.hardware.graphics.composer@2.1-service \
     android.hardware.graphics.mapper@2.0-impl \
-    android.hardware.graphics.mapper@2.0-service \
     hwcomposer.msm8992 \
-    libgenlock \
     memtrack.msm8992 \
     android.hardware.memtrack@1.0-impl \
     android.hardware.memtrack@1.0-service
 
-PRODUCT_DEFAULT_PROPERTY_OVERRIDES += \
+PRODUCT_SYSTEM_PROPERTIES += \
     debug.sf.disable_backpressure=1 \
     debug.sf.enable_gl_backpressure=1 \
     debug.sf.latch_unsignaled=1
@@ -209,7 +238,7 @@ PRODUCT_DEFAULT_PROPERTY_OVERRIDES += \
 PRODUCT_PACKAGES += \
     android.hardware.drm@1.0-impl \
     android.hardware.drm@1.0-service \
-    android.hardware.drm@1.2-service.clearkey
+    android.hardware.drm@1.4-service.clearkey
 
 # Dumpstate HAL + board script (qpnp-fg bms / smbcharger battery+usb+dc)
 PRODUCT_PACKAGES += \
@@ -237,7 +266,8 @@ PRODUCT_PACKAGES += \
     libgps.utils \
     libloc_core \
     libloc_eng \
-    gps.msm8992
+    gps.msm8992 \
+    talkman_gps_debug.conf
 
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/configs/sec_config:$(TARGET_COPY_OUT_SYSTEM)/etc/sec_config \
@@ -259,12 +289,16 @@ PRODUCT_PACKAGES += \
 # HIDL
 PRODUCT_PACKAGES += \
     libhidltransport \
-    libhidltransport.vendor \
-    libhwbinder \
-    libhwbinder.vendor
+    libhwbinder
 
 # IMS
+PRODUCT_COPY_FILES += \
+    $(LOCAL_PATH)/ims/privapp-permissions-ims.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/privapp-permissions-ims.xml \
+    $(LOCAL_PATH)/ims/privapp-permissions-talkman-ims-bridge.xml:$(TARGET_COPY_OUT_SYSTEM_EXT)/etc/permissions/privapp-permissions-talkman-ims-bridge.xml
+
 PRODUCT_PACKAGES += \
+    ims \
+    TalkmanImsBridge \
     ims-ext-common \
     ims_ext_common.xml \
     com.android.ims.rcsmanager
@@ -272,6 +306,7 @@ PRODUCT_PACKAGES += \
 # init
 PRODUCT_PACKAGES += \
     init.talkman.rc \
+    disable_configstore \
     init.talkman.usb.rc \
     init.talkman.sensors.rc \
     init.talkman.camera.rc \
@@ -286,10 +321,13 @@ PRODUCT_PACKAGES += \
     init.talkman.logd.rc \
     init.talkman.qcril-recover.sh \
     talkman-rild-wait.sh \
+    talkman-uim-activate \
     talkman-iradio-on
 
 PRODUCT_COPY_FILES += \
-    $(LOCAL_PATH)/rootdir/etc/rild.legacy.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/rild.legacy.rc \
+    $(LOCAL_PATH)/rootdir/etc/rild.legacy.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/zz-talkman-rild.rc \
+    $(LOCAL_PATH)/rootdir/etc/talkman-uim-start.sh:$(TARGET_COPY_OUT_VENDOR)/bin/talkman-uim-start.sh \
+    $(LOCAL_PATH)/rootdir/etc/talkman-lid-default.sh:$(TARGET_COPY_OUT_VENDOR)/bin/talkman-lid-default.sh \
     $(LOCAL_PATH)/rootdir/etc/init.qcom.devwait.sh:$(TARGET_COPY_OUT_VENDOR)/bin/init.qcom.devwait.sh \
     $(LOCAL_PATH)/rootdir/etc/init.qcom.devstart.sh:$(TARGET_COPY_OUT_VENDOR)/bin/init.qcom.devstart.sh \
     $(LOCAL_PATH)/recovery.fstab:recovery/root/system/etc/recovery.fstab
@@ -385,15 +423,18 @@ PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/nfc/libnfc-nxp.conf:$(TARGET_COPY_OUT_VENDOR)/etc/libnfc-nxp.conf \
     $(LOCAL_PATH)/nfc/nfcee_access.xml:system/etc/nfcee_access.xml
 
-# Overlay
-# Default wallpaper: frameworks overlay drawable-nodpi/default_wallpaper.png
-# (X Phone void 1440x2560). Source copy: prebuilts/wallpaper/default_wallpaper.png.
-# WallpaperManager uses com.android.internal.R.drawable.default_wallpaper.
-DEVICE_PACKAGE_OVERLAYS := \
-    $(LOCAL_PATH)/overlay
+# Overlay: device configuration only. The look is stock LineageOS / Android 12L; the
+# X-phone UI (overlays, RROs, glass, apps, wallpaper, boot animation) was dropped on
+# 26.11.2026 and is archived in android-19-port/xphone-archive-20261126.
+DEVICE_PACKAGE_OVERLAYS += $(LOCAL_PATH)/overlay
+PRODUCT_ENFORCE_RRO_EXCLUDED_OVERLAYS += $(LOCAL_PATH)/overlay
 
-# X-phone UI RROs + glass demo. Sideload / next bacon. Do not replace SystemUI.apk.
-$(call inherit-product, device/msft/talkman/talkman-xphone-ui.mk)
+# Adreno 418: no SurfaceFlinger window blur, HWUI on Skia GLES (no Vulkan).
+PRODUCT_SYSTEM_PROPERTIES += \
+    persist.sys.sf.disable_blurs=1 \
+    persist.sys.talkman.colour_hw=1 \
+    ro.surface_flinger.supports_background_blur=0 \
+    debug.hwui.renderer=skiagl
 
 # Privapp Whitelist
 PRODUCT_COPY_FILES += \
@@ -410,6 +451,10 @@ PRODUCT_COPY_FILES += \
 # Qseecomd configuration file
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/rootdir/etc/init.talkman.qseecomd.sh:$(TARGET_COPY_OUT_VENDOR)/bin/init.talkman.qseecomd.sh
+
+# Boot black box for the 12L bring-up (/cache/talkman-bootlog, readable from TWRP)
+PRODUCT_COPY_FILES += \
+    $(LOCAL_PATH)/rootdir/etc/init.talkman.bootlog.sh:$(TARGET_COPY_OUT_VENDOR)/bin/init.talkman.bootlog.sh
 
 # RenderScript HAL
 PRODUCT_PACKAGES += \
@@ -429,7 +474,7 @@ PRODUCT_PACKAGES += \
 PRODUCT_BOOT_JARS += \
     telephony-ext
 
-PRODUCT_DEFAULT_PROPERTY_OVERRIDES += \
+PRODUCT_VENDOR_PROPERTIES += \
     persist.radio.snapshot_enabled=1 \
     persist.radio.snapshot_timer=10
 
@@ -441,7 +486,11 @@ PRODUCT_PACKAGES += \
 # Shims
 PRODUCT_PACKAGES += \
     libaudioclient_shim \
-    libcutils_shim
+    libcutils_shim \
+    libtalkman_sensor_compat \
+    libtalkman_pm_vndbinder \
+    libtalkman_surface_shim \
+    libtalkman_imsvt_shim
 
 # TimeKeep
 PRODUCT_PACKAGES += \
@@ -460,6 +509,12 @@ PRODUCT_COPY_FILES += \
     prebuilts/vndk/v29/arm64/arch-arm64-armv8-a/shared/vndk-core/libprotobuf-cpp-lite.so:$(TARGET_COPY_OUT_VENDOR)/lib64/libprotobuf-cpp-lite-v29.so \
     prebuilts/vndk/v29/arm64/arch-arm64-armv8-a/shared/vndk-sp/libcutils.so:$(TARGET_COPY_OUT_SYSTEM)/lib64/libcutils-v29.so
 
+# Widevine: the Oreo libwvdrmengine needs protobuf-lite 3.0 symbols; it links a renamed v29 copy
+# (device/msft/talkman/drm/patch_widevine.py, android-19-port/audit/README-elf-20261126.md).
+PRODUCT_COPY_FILES += \
+    device/msft/talkman/drm/prebuilt/vendor/lib/libprotobuf-cpp-lv29.so:$(TARGET_COPY_OUT_VENDOR)/lib/libprotobuf-cpp-lv29.so \
+    device/msft/talkman/drm/prebuilt/vendor/lib64/libprotobuf-cpp-lv29.so:$(TARGET_COPY_OUT_VENDOR)/lib64/libprotobuf-cpp-lv29.so
+
 # VTS {Library used for VTS profiling (only for userdebug and eng builds)}
 ifneq (,$(filter userdebug eng, $(TARGET_BUILD_VARIANT)))
 PRODUCT_PACKAGES += \
@@ -471,16 +526,8 @@ endif
 PRODUCT_PACKAGES += \
     android.hardware.usb@1.0-service
 
-# m37 lab ramdisk (default.prop). WITH_ADB_INSECURE in lineage_talkman.mk
-# is the one that wins ro.adb.secure=0. These keep persist on adb and
-# ask for ro.secure=0 (post-process adds adb when adb.secure!=1).
-PRODUCT_DEFAULT_PROPERTY_OVERRIDES += \
-    ro.adb.secure=0 \
-    ro.secure=0 \
-    persist.sys.usb.config=adb
-
 # OEM Unlock reporting
-PRODUCT_DEFAULT_PROPERTY_OVERRIDES += \
+PRODUCT_SYSTEM_PROPERTIES += \
     ro.oem_unlock_supported=1
 
 # Vibrator HAL — qpnp-haptic timed_output (/sys/class/timed_output/vibrator/enable)
@@ -493,7 +540,10 @@ PRODUCT_PACKAGES += \
 # Wi-Fi — QCA6174 on PCIe0.
 # CNSS (cnss_pci.c QCA6174_FW_3_0/3_2) request_firmware("qwlan30.bin") with
 # firmware_class.path=/vendor/firmware. talkman-vendor.mk copies talkman
-# qwlan30.bin / bdwlan30.bin there (1068368 B STA image, not bullhead 750788 B).
+# native SGMT qwlan30.bin / otp30.bin and the validated board file there.
+# The 1068368 B Windows file in device/wifi is a single-binary container;
+# the active split-file loader uses the ABI-matched payloads in vendor instead.
+# See wifi/README-firmware.md for the pinned 4.4.1.309 package and validation.
 # WCNSS_qcom_cfg.ini is talkman 2x2. MAC is not baked: talkman_wlan_mac
 # installs /vendor/firmware/wlan/qca_cld/wlan_mac.bin -> /persist/wlan_mac.bin
 # (installer provision.sh copies DPP/QCOM/WLAN.PROVISION, qcacld format).
@@ -503,7 +553,6 @@ PRODUCT_PACKAGES += \
     libwpa_client \
     hostapd \
     wificond \
-    wifilogd \
     wpa_supplicant \
     wpa_supplicant.conf \
     talkman_wlan_mac
@@ -549,3 +598,21 @@ endif
 ifneq ($(wildcard vendor/msft/talkman/talkman-camera-xml.mk),)
 $(call inherit-product, vendor/msft/talkman/talkman-camera-xml.mk)
 endif
+
+# R05: original Windows OIS mode at camera open (see camera/actuators/talkman-ois.rc).
+PRODUCT_COPY_FILES += \
+    $(LOCAL_PATH)/camera/actuators/talkman-ois.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/talkman-ois.rc
+
+# microG (owner request 25.11.2026): privileged GmsCore + Companion, see microg/README in android-19-port
+$(call inherit-product, $(LOCAL_PATH)/microg/microg.mk)
+
+# Cached-apps freezer on cgroup v1 + Binder freeze (android-19-port/freezer). Android enables it
+# only when the kernel reports /acct/freezer.killable=1 and BINDER_FREEZE works.
+$(call inherit-product, $(LOCAL_PATH)/freezer/freezer.mk)
+
+# LiveDisplay RGB calibration (MDSS PCC).
+$(call inherit-product, $(LOCAL_PATH)/livedisplay/livedisplay.mk)
+
+# LineageOS Charging control HAL (battery protection, see BoardConfig.mk).
+PRODUCT_PACKAGES += \
+    vendor.lineage.health-service.default

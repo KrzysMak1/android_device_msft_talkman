@@ -1,0 +1,9 @@
+{
+  "Attributes": [
+    {
+      "Name": "FreezerStateV1",
+      "Controller": "freezer",
+      "File": "freezer.state"
+    }
+  ]
+}

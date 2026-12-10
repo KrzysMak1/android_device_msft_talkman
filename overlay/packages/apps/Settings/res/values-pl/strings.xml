@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="wifi_ap_choose_2G">Pasmo 2,4 GHz</string>
+    <string name="wifi_ap_choose_5G">Pasmo 5 GHz</string>
+    <string name="wifi_ap_prefer_5G">@string/wifi_ap_choose_5G</string>
+</resources>

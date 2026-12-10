@@ -30,8 +30,10 @@ PRODUCT_MODEL := Lumia 950
 PRODUCT_MANUFACTURER := Microsoft
 PRODUCT_RESTRICT_VENDOR_FILES := false
 
-PRODUCT_BUILD_PROP_OVERRIDES += \
-    PRODUCT_NAME=talkman \
-    PRIVATE_BUILD_DESC="talkman-user 11 RQ3A.211001.001 1 release-keys"
+ifneq ($(filter userdebug eng,$(TARGET_BUILD_VARIANT)),)
+PRODUCT_SYSTEM_PROPERTIES += ro.adb.secure=0
+endif
 
-BUILD_FINGERPRINT := Microsoft/talkman/talkman:11/RQ3A.211001.001/1:user/release-keys
+# Keep the product alias while generating the fingerprint from this release.
+PRODUCT_BUILD_PROP_OVERRIDES += PRODUCT_NAME=talkman
+

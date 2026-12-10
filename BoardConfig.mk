@@ -42,6 +42,11 @@ TARGET_NO_BOOTLOADER := true
 TARGET_NO_RADIOIMAGE := true
 TARGET_BOOTLOADER_BOARD_NAME := talkman
 TARGET_BOARD_PLATFORM := msm8992
+# The AOSP QCOM makefiles dispatch msm8992 to the legacy display/GPS
+# msm8994, media/msm8974 and audio/hal trees. Keep the boot and HAL suffix.
+# Enabling BOARD_USES_QCOM_HARDWARE selects hardware/qcom-caf instead.
+BOARD_USES_QCOM_HARDWARE := false
+TARGET_USES_HARDWARE_QCOM_GPS := true
 
 WITH_DEXPREOPT := true
 DONT_DEXPREOPT_PREBUILTS := true
@@ -74,17 +79,18 @@ BOARD_KERNEL_CMDLINE += log_buf_phys=0x300c0000
 # take the gadget from g_android. Keep false.
 TARGET_USES_USB_CONFIGFS := false
 BOARD_MKBOOTIMG_ARGS := --ramdisk_offset $(BOARD_RAMDISK_OFFSET) --tags_offset $(BOARD_KERNEL_TAGS_OFFSET)
-#KERNEL_TOOLCHAIN := $(shell pwd)/prebuilts/arm64-gcc/bin
-#KERNEL_TOOLCHAIN_PREFIX := aarch64-elf-
 # Audio / NFC / sensor I2C live in android_kernel_mmo_msm8994
 # (lineage-18.1-talkman, mmo_defconfig). Talkman DT only.
-# Camera (QCamera2 / libmmcamera_interface) and audio HAL pull uapi from
-# $(TARGET_OUT_INTERMEDIATES)/KERNEL_OBJ/usr/include on this tree — not
-# device kernel-headers/ (bullhead nanohub spi-contexthub leftover).
+# QCamera2 and its native libraries use generated_kernel_headers for the
+# UAPI from this kernel. device kernel-headers/ predates the Talkman port.
 TARGET_KERNEL_SOURCE := kernel/mmo/msm8994
 TARGET_KERNEL_CONFIG := mmo_defconfig
+# BoardConfigKernel.mk supplies the aarch64-linux-android-4.9 prebuilt
+# and the arm-linux-androidkernel- compat tools. Clang is still HOSTCC.
 TARGET_KERNEL_CLANG_COMPILE := false
 BOARD_KERNEL_IMAGE_NAME := Image.gz-dtb
+# Preserve the hardware baseline validated with this Lumia, including camera DT.
+TARGET_KERNEL_ADDITIONAL_FLAGS += TALKMAN_COMPAT_DTBS=1
 TARGET_COMPILE_WITH_MSM_KERNEL := true
 TARGET_KERNEL_ARCH := arm64
 TARGET_KERNEL_HEADER_ARCH := arm64
@@ -133,7 +139,6 @@ TARGET_PROCESS_SDK_VERSION_OVERRIDE += \
     /vendor/bin/mm-qcamera-daemon=27
 
 # Charger — qpnp-smbcharger 5 V / ~1.8 A + Qi DCIN. No USB-PD PHY.
-BOARD_CHARGER_ENABLE_SUSPEND := true
 
 # Display
 BOARD_EGL_CFG := $(DEVICE_PATH)/configs/egl.cfg
@@ -176,10 +181,16 @@ TARGET_FS_CONFIG_GEN += $(DEVICE_PATH)/config.fs
 TARGET_USERIMAGES_USE_EXT4 := true
 BOARD_BOOTIMAGE_PARTITION_SIZE := 33554432
 BOARD_RECOVERYIMAGE_PARTITION_SIZE := 33554432
+# The phone keeps TWRP in /recovery and the OTA never writes it. Do not carry the
+# 18.7 MB etc/recovery.img + install-recovery.sh in vendor (12L vendor had only
+# 786 free blocks). Needs the BOARD_SKIP_RECOVERY_PATCH patch in build/make.
+BOARD_SKIP_RECOVERY_PATCH := true
 BOARD_SYSTEMIMAGE_PARTITION_SIZE := 3221225472
 BOARD_SYSTEMIMAGE_JOURNAL_SIZE := 0
-# as of 3765008, inode usage was 3011, use 4096 to be safe
-BOARD_SYSTEMIMAGE_EXTFS_INODE_COUNT := 4352
+# 18.1: inode usage was 3011 (limit 4352). 12L system has ~4630 entries
+# (25.11.2026 build: e2fsdroid "Could not allocate inode"); 8192 leaves margin
+# in the unchanged 3 GiB partition.
+BOARD_SYSTEMIMAGE_EXTFS_INODE_COUNT := 8192
 BOARD_USERDATAIMAGE_PARTITION_SIZE := 11649679360
 BOARD_CACHEIMAGE_PARTITION_SIZE := 100663296
 BOARD_CACHEIMAGE_FILE_SYSTEM_TYPE := ext4
@@ -187,6 +198,8 @@ BOARD_VENDORIMAGE_PARTITION_SIZE := 260046848
 BOARD_VENDORIMAGE_FILE_SYSTEM_TYPE := ext4
 BOARD_FLASH_BLOCK_SIZE := 131072
 TARGET_COPY_OUT_VENDOR := vendor
+# /vendor is mounted in first-stage init, so publish vendor properties there.
+BOARD_PROPERTY_OVERRIDES_SPLIT_ENABLED := true
 
 BOARD_USES_SECURE_SERVICES := true
 BOARD_ROOT_EXTRA_FOLDERS := persist firmware
@@ -215,9 +228,10 @@ TARGET_RECOVERY_FSTAB := $(DEVICE_PATH)/recovery.fstab
 TARGET_RELEASETOOLS_EXTENSIONS := $(DEVICE_PATH)
 
 # SELinux
-BOARD_SEPOLICY_DIRS += \
-    $(DEVICE_PATH)/sepolicy
+BOARD_VENDOR_SEPOLICY_DIRS += $(DEVICE_PATH)/sepolicy
+ifneq ($(filter userdebug eng,$(TARGET_BUILD_VARIANT)),)
 SELINUX_IGNORE_NEVERALLOWS := true
+endif
 
 # Shims
 TARGET_LD_SHIM_LIBS := \
@@ -225,7 +239,15 @@ TARGET_LD_SHIM_LIBS := \
     /vendor/bin/cnd|libcutils_shim.so \
     /vendor/lib/libcne.so|libcutils_shim.so \
     /vendor/lib64/libcne.so|libcutils_shim.so \
-    /vendor/lib64/libril-qc-qmi-1.so|libaudioclient_shim.so
+    /vendor/lib64/libril-qc-qmi-1.so|libaudioclient_shim.so \
+    /vendor/bin/slim_daemon|libtalkman_sensor_compat.so \
+    /vendor/lib/libmot_sensorlistener.so|libtalkman_sensor_compat.so \
+    /vendor/lib/lib-imsvt.so|libtalkman_surface_shim.so \
+    /vendor/lib64/lib-imsvt.so|libtalkman_surface_shim.so \
+    /vendor/lib/lib-imsvt.so|libtalkman_imsvt_shim.so \
+    /vendor/lib64/lib-imsvt.so|libtalkman_imsvt_shim.so \
+    /vendor/lib/libimsmedia_jni.so|libtalkman_surface_shim.so \
+    /vendor/lib64/libimsmedia_jni.so|libtalkman_surface_shim.so
 
 
 # Telephony
@@ -253,3 +275,17 @@ BOARD_NFC_DEVICE := "/dev/pn547"
 # unset (do not assign true). Do not ship an FPC HAL.
 
 -include vendor/msft/talkman/BoardConfigVendor.mk
+
+# LineageOS Charging control (Settings > Battery > Charging control). qpnp-smbcharger
+# battery_charging_enabled votes REASON_BATTCHG_USER on the battery path only, so the
+# phone keeps running from USB/DC while the cell is held (bypass semantics).
+# Do not use battery/charging_enabled: it suspends the USB and DC inputs.
+TARGET_HEALTH_CHARGING_CONTROL_CHARGING_PATH := /sys/class/power_supply/battery/battery_charging_enabled
+TARGET_HEALTH_CHARGING_CONTROL_SUPPORTS_TOGGLE := true
+TARGET_HEALTH_CHARGING_CONTROL_SUPPORTS_BYPASS := true
+TARGET_HEALTH_CHARGING_CONTROL_SUPPORTS_DEADLINE := false
+
+# ROM v21 test release (owner decision 4.12.2026): build the IMX230 wrapper from source
+# (PDAF bottom-line lab descriptor + Windows gain split) instead of the pinned prebuilt.
+TALKMAN_PDAF_SENSOR_LAB := true
+TALKMAN_WINGAINSPLIT_LAB := true

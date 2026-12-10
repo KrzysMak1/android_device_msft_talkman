@@ -148,3 +148,6 @@
 /sys/class/timed_output/vibrator     vtg_min         0444    system    system
 /sys/class/timed_output/vibrator     vtg_max         0444    system    system
 /sys/class/timed_output/vibrator     vtg_default     0444    system    system
+
+# Double tap to wake (Power HAL setFeature): Synaptics RMI4 wake gesture switch
+/sys/devices/soc.0/f9923000.i2c/i2c-1/1-004b wake_gesture 0660 system system

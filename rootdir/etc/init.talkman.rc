@@ -21,10 +21,11 @@ import /vendor/etc/init/hw/init.talkman.misc.rc
 import /vendor/etc/init/hw/init.talkman.sensors.rc
 import /vendor/etc/init/hw/init.talkman.camera.rc
 import /vendor/etc/init/hw/init.talkman.nfc.rc
-import /vendor/etc/init/hw/init.talkman.gps.rc
 # Charger ICL is init.talkman.charger.sh (exec from on charger / on boot), not an .rc.
 
 on early-init
+    # /acct is the cpuacct v1 mount and the root for libprocessgroup's UID/PID groups.
+    chown system system /acct
     mount debugfs debugfs /sys/kernel/debug
 
     # Allow to access debugfs for system:system
@@ -51,10 +52,8 @@ on charger
     write /sys/module/lpm_levels/system/a53/a53-l2-retention/idle_enabled 0
     write /sys/module/lpm_levels/system/a57/a57-l2-retention/idle_enabled 0
 
-    # PMI8994 smbcharger off-mode: 5 V cable ceiling ~9 W, Qi DCIN 900 mA.
-    # Kernel already asserted WC_EN. No PD / HVDCP path exists.
-    write /sys/class/power_supply/usb/current_max 1800000
-    write /sys/class/power_supply/dc/current_max 900000
+    # Keep the USB source's negotiated limit and the kernel's DC limit.
+    # In particular, do not replace an SDP host's 500 mA budget with 1.8 A.
 
     # Off-mode Health/charger: qpnp-fg (bms) + smbcharger (battery/usb/dc).
     chown system system /sys/class/power_supply/battery
@@ -144,10 +143,17 @@ on property:sys.boot_completed=1
     # and crashed in PhotoModule.initializeFocusManager (length=0; index=0).
 
 on init
+    # Talkman PCC colour nodes (LiveDisplay rgb is set up by its HAL rc)
+    chown system system /sys/devices/virtual/graphics/fb0/pcc_matrix
+    chmod 0660 /sys/devices/virtual/graphics/fb0/pcc_matrix
+    chown system system /sys/devices/virtual/graphics/fb0/pcc_format
+    chmod 0660 /sys/devices/virtual/graphics/fb0/pcc_format
 
-    write /sys/block/zram0/comp_algorithm lz4
+    # Use the kernel's built-in default (LZO). This driver can accept an
+    # unavailable compressor name and then fail when setting disksize.
     write /sys/block/zram0/max_comp_streams 4
 
+    write /proc/sys/vm/swappiness 70
     write /proc/sys/vm/page-cluster 0
 
     # Gadget is g_android (CONFIG_USB_G_ANDROID). init.talkman.usb.rc
@@ -374,6 +380,8 @@ on boot
     chown wifi wifi /sys/module/wlan/parameters/fwpath
 
 on post-fs
+    # Boot black box before anything that can hang (QSEE, vold): /cache/talkman-bootlog
+    start talkman-bootlog
     symlink /dev/block/platform/soc.0/f9824900.sdhci /dev/block/bootdevice
     # CNSS loads qwlan30.bin from here (not /system, not bullhead paths).
     write /sys/module/firmware_class/parameters/path /vendor/firmware
@@ -390,8 +398,8 @@ on post-fs
     restorecon /persist/wlan_mac.bin
 
     start qseecomd
-    # Busy loop to wait for qseecomd started
-    exec - root root system -- /vendor/bin/init.talkman.qseecomd.sh
+    # Let boot continue if the firmware never registers the QSEE listeners.
+    exec_start talkman-qseecomd-wait
     # Start devices by sysfs trigger
     start devstart_sh
 
@@ -401,6 +409,20 @@ on post-fs
     chmod 0222 /sys/kernel/tracing/trace_marker
 
 on post-fs-data
+    # Lumia colour profile: factory display calibration from the DPP partition (read-only FAT).
+    # Mounted ro only to copy the two files for system_server, then unmounted. Never written.
+    mkdir /mnt/vendor/dpp 0500 root root
+    # fmask/dmask: vfat shows 0777 otherwise and init's copy skips group/world-writable files.
+    mount vfat /dev/block/platform/soc.0/f9824900.sdhci/by-name/DPP /mnt/vendor/dpp ro nosuid nodev noexec context=u:object_r:talkman_dpp_file:s0,uid=0,gid=0,fmask=0133,dmask=0022
+    mkdir /data/system/lumia 0750 system system
+    copy /mnt/vendor/dpp/MMO/Display/linearDispCalProd.bin /data/system/lumia/linearDispCalProd.bin
+    copy /mnt/vendor/dpp/MMO/Display/pureDispCalProd.bin /data/system/lumia/pureDispCalProd.bin
+    umount /mnt/vendor/dpp
+    chown system system /data/system/lumia/linearDispCalProd.bin
+    chown system system /data/system/lumia/pureDispCalProd.bin
+    chmod 0440 /data/system/lumia/linearDispCalProd.bin
+    chmod 0440 /data/system/lumia/pureDispCalProd.bin
+
     # boot time fs tune
     write /sys/block/mmcblk0/queue/iostats 0
     write /sys/block/mmcblk0/queue/scheduler cfq
@@ -438,7 +460,7 @@ on post-fs-data
 
     # qcril.db: oneshot recover (missing / integrity / leftover journal).
     # Replaces copy-every-boot (O_TRUNC main file, left journal/wal/shm).
-    # exec_start waits; talkman-rild-wait starts ril-daemon after ONLINE.
+    # exec_start waits; talkman-rild-wait starts vendor.ril-daemon after ONLINE.
     exec_start talkman-qcril-recover
 
     # Create folder for mm-qcamera-daemon
@@ -513,8 +535,10 @@ service qmuxd /vendor/bin/qmuxd
     user root
     group radio audio bluetooth wakelock gps nfc
 
+# No QTI perf daemon on this device (/vendor/bin/perfd is not shipped); the audio HAL checks the socket.
 service perfd /vendor/bin/perfd
     class main
+    disabled
     user root
     group system
     writepid /dev/cpuset/system-background/tasks
@@ -534,6 +558,9 @@ service per_mgr /vendor/bin/pm-service
     class core
     user system
     group system net_raw
+    # Register vendor.qcom.PeripheralManager on /dev/vndbinder, where pm-proxy and rild
+    # (libperipheral_client) look for it; otherwise nobody votes and the modem stays OFFLINE.
+    setenv LD_PRELOAD libtalkman_pm_vndbinder.so
 
 service per_proxy /vendor/bin/pm-proxy
     class core
@@ -565,7 +592,7 @@ on property:ro.boot.hardware.sku=RM-1108
 # every closeCamera() stalled 5s ("Unregisteration ... handle:2" 5s after
 # handle:1). cameraserver needed 2 open/close cycles before publishing
 # ICameraService, so it was unreachable for >10s after each start.
-service thermal-engine /vendor/bin/thermal-engine -c /vendor/etc/thermal-engine-8992.conf
+service thermal-engine /vendor/bin/thermal-engine -c /vendor/etc/thermal-engine-talkman.conf
     class main
     user root
     socket thermal-send-client stream 0666 system system
@@ -580,6 +607,21 @@ service qseecomd /vendor/bin/qseecomd
     class core
     user root
     group root
+
+service talkman-qseecomd-wait /vendor/bin/init.talkman.qseecomd.sh
+    user root
+    group root system
+    disabled
+    oneshot
+    timeout_period 20
+
+service talkman-bootlog /vendor/bin/init.talkman.bootlog.sh
+    user root
+    group root cache log
+    disabled
+    oneshot
+    # The script stops itself after <= 1 h; init kills it (and logcat) if it ever hangs.
+    timeout_period 3900
 
 service msm_irqbalance /vendor/bin/msm_irqbalance -f /vendor/etc/msm_irqbalance.conf
     socket msm_irqbalance seqpacket 660 root system
@@ -599,7 +641,7 @@ service charger /system/bin/charger
     class charger
     seclabel u:r:charger:s0
     user system
-    group system wakelock input
+    group system graphics wakelock input
     capabilities SYS_BOOT SYS_TTY_CONFIG
     file /dev/kmsg w
     file /sys/fs/pstore/console-ramoops-0 r
@@ -632,8 +674,11 @@ service ss_ramdump /vendor/bin/subsystem_ramdump
     group root system
     disabled
 
+# The legacy CNE daemon aborts in libcne even with the modem online.
+# Keep manual startup available for diagnosis.
 service cnd /vendor/bin/cnd
     class late_start
+    disabled
     socket cnd stream 660 root inet
     group root wakelock
 
@@ -668,12 +713,7 @@ service talkman-sh /vendor/bin/init.talkman.sh
     group system
     oneshot
 
-# bugreport is triggered by holding down volume down, volume up and power
-service bugreport /vendor/bin/dumpstate -d -p -B -z \
-        -o /data/user_de/0/com.android.shell/files/bugreports/bugreport
-    class main
-    disabled
-    oneshot
+# The bugreport key chord is handled by init.lineage-system_ext.rc.
 
 service devstart_sh /vendor/bin/init.qcom.devstart.sh
     class main
@@ -691,3 +731,32 @@ on property:vold.decrypt=trigger_restart_framework
     restart camera-provider-2-4
 
 # LGE/bullhead ADSP sensor bringup (init.msm8992.sensor.sh) is not used.
+
+# Kernel 3.10 has CONFIG_RT_GROUP_SCHED: a cpu cgroup with cpu.rt_runtime_us 0 refuses every
+# SCHED_FIFO/RR request (EPERM). Android 12 creates these groups with 0, so SurfaceFlinger, audio and
+# the Bluetooth stack (alarm.cc timer thread, FATAL) could not get real-time threads. Budgets per
+# 1 s period; the sum (890 ms) stays under the root group's 950 ms.
+on init
+    write /dev/cpuctl/top-app/cpu.rt_runtime_us 200000
+    write /dev/cpuctl/foreground/cpu.rt_runtime_us 200000
+    write /dev/cpuctl/rt/cpu.rt_runtime_us 200000
+    write /dev/cpuctl/system/cpu.rt_runtime_us 100000
+    write /dev/cpuctl/system-background/cpu.rt_runtime_us 50000
+    write /dev/cpuctl/background/cpu.rt_runtime_us 50000
+    write /dev/cpuctl/camera-daemon/cpu.rt_runtime_us 50000
+    write /dev/cpuctl/nnapi-hal/cpu.rt_runtime_us 20000
+    write /dev/cpuctl/dex2oat/cpu.rt_runtime_us 20000
+
+# Safety net for older vendor images which still ship the undeclared ConfigStore HAL.
+on property:init.svc.vendor.configstore-hal=restarting
+    stop vendor.configstore-hal
+
+# Stop retries if cnd is started explicitly for diagnosis.
+on property:init.svc.cnd=restarting
+    stop cnd
+
+# Safety net: v14 shipped clearkey 1.2, which aborted at register and init restarted it every
+# 5 s after the first MediaDrm call. 1.4 matches its manifest; if it still fails, do not loop
+# (hwservicemanager can start it again on the next request).
+on property:init.svc.vendor.drm-clearkey-hal-1-4=restarting
+    stop vendor.drm-clearkey-hal-1-4

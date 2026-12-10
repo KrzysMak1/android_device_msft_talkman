@@ -1,7 +1,7 @@
 /*
  * talkman-vk-sfwin — one-shot Vulkan 1.0 present on a real SF Surface.
  *
- * As root/shell: SurfaceComposerClient + SurfaceControl (Android 11),
+ * As root/shell: SurfaceComposerClient + SurfaceControl (Android 12L),
  * ANativeWindow from getSurface(), instance 1.0 with VK_KHR_surface +
  * VK_KHR_android_surface, device VK_KHR_swapchain, FIFO, clear magenta,
  * vkQueuePresentKHR once, then destroy.
@@ -22,7 +22,7 @@
 #include <gui/SurfaceComposerClient.h>
 #include <gui/SurfaceControl.h>
 #include <log/log.h>
-#include <ui/DisplayConfig.h>
+#include <ui/DisplayMode.h>
 #include <ui/DisplayState.h>
 #include <ui/PixelFormat.h>
 #include <utils/Errors.h>
@@ -34,7 +34,6 @@
 #define VK_API_VERSION_1_0 VK_MAKE_VERSION(1, 0, 0)
 #endif
 
-using android::DisplayConfig;
 using android::ISurfaceComposerClient;
 using android::NO_ERROR;
 using android::ProcessState;
@@ -44,6 +43,7 @@ using android::String8;
 using android::Surface;
 using android::SurfaceComposerClient;
 using android::SurfaceControl;
+using android::ui::DisplayMode;
 using android::ui::DisplayState;
 
 static void talkman_log(const char* fmt, ...)
@@ -231,17 +231,17 @@ static int make_sf_window(sp<SurfaceComposerClient>* out_client,
     if (dpy == nullptr) {
         talkman_err("getInternalDisplayToken failed; using 256x256");
     } else {
-        DisplayConfig config;
-        err = SurfaceComposerClient::getActiveDisplayConfig(dpy, &config);
-        if (err == NO_ERROR && config.resolution.isValid() &&
-            config.resolution.getWidth() > 0 &&
-            config.resolution.getHeight() > 0) {
-            w = static_cast<uint32_t>(config.resolution.getWidth());
-            h = static_cast<uint32_t>(config.resolution.getHeight());
+        DisplayMode mode;
+        err = SurfaceComposerClient::getActiveDisplayMode(dpy, &mode);
+        if (err == NO_ERROR && mode.resolution.isValid() &&
+            mode.resolution.getWidth() > 0 &&
+            mode.resolution.getHeight() > 0) {
+            w = static_cast<uint32_t>(mode.resolution.getWidth());
+            h = static_cast<uint32_t>(mode.resolution.getHeight());
             talkman_log("display config %ux%u @ %.2f Hz", w, h,
-                        config.refreshRate);
+                        mode.refreshRate);
         } else {
-            talkman_log("getActiveDisplayConfig => %d; using 256x256",
+            talkman_log("getActiveDisplayMode => %d; using 256x256",
                         (int)err);
         }
         DisplayState ds;
