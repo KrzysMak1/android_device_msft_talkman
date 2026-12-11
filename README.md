@@ -20,7 +20,7 @@ Related repositories (all under https://github.com/KrzysMak1):
 |---|---|---|
 | `android_device_msft_talkman` | `lineage-19.1` | This device tree |
 | `android_kernel_mmo_msm8994` | `lineage-19.1` | Linux 3.10 kernel with our changes (GPL-2.0) |
-| `talkman_camera_app` | `main` | "Aparat Lumia" camera app, Open Camera fork (GPL-3.0+) |
+| `talkman_camera_app` | `talkman` | "Aparat Lumia" camera app, Open Camera fork (GPL-3.0+) |
 | `talkman-port-notes` | `main` | Reverse-engineering reports, patches for other repositories, flashing tools (planned) |
 
 There is no `android_vendor_msft_talkman`: the vendor tree is generated on your machine by
@@ -72,6 +72,8 @@ work), per-component READMEs (`camera/*/README.md`, `power/README.md`, `telephon
   makefiles; it does not yet regenerate everything: see "Known gaps" in `extract/sources.md`.
 * The prebuilt camera helpers under `camera/**/rom/` and the camera app APK
   (`apps/lumiacamera/AparatLumia.apk`) are binaries; sources are in this tree and in `talkman_camera_app`.
+  This APK contains no Microsoft fonts, sounds or icons: it reads them from `/vendor/etc/lumiacamera/`,
+  where `extract-all.sh` puts them. This build is **not yet tested on a phone**.
 * Some documents (`changes.md`, `docs/xphone-*`) still describe the 18.1 branch; the 18.1 install
   procedure is kept as `docs/INSTALL-18.1-historical.md`.
 * Camera constants measured on one unit (DNG matrices, noise model) are used as defaults for all units.
