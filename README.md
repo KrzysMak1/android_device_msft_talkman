@@ -11,6 +11,14 @@ Adreno 418) running **LineageOS 19.1**. Branch: `lineage-19.1`.
 This is **not** an official LineageOS product. The phone did not ship with Android.
 The device tree starts from the community LineageOS 18.1 work (see [CREDITS.md](CREDITS.md)).
 
+The main difference from the 18.1 tree is the camera: the exposure, white balance, autofocus,
+lens shading, colour, gamma and Rich Capture (ARC) processing of the Windows 10 Mobile camera were
+reverse-engineered and re-implemented, and they use the Windows tuning files read from your own
+phone. The research behind it is in [talkman-port-notes](https://github.com/KrzysMak1/talkman-port-notes).
+
+**Quick links:** [build](#how-to-build) · [collect the proprietary files](docs/EXTRACT.md) ([PL](docs/EXTRACT.pl.md)) ·
+[install](docs/INSTALL.md) · [what works](#what-works-and-what-does-not-v27-tested-on-one-rm-1104) · [credits](CREDITS.md)
+
 Almost no proprietary file is included. You collect them from sources you obtain yourself, and a
 script checks every file by SHA-256: see [docs/EXTRACT.md](docs/EXTRACT.md). The exceptions, all
 listed in [CREDITS.md](CREDITS.md):
@@ -40,6 +48,8 @@ There is no `android_vendor_msft_talkman`: the vendor tree is generated on your 
 
 ## What works and what does not (v27, tested on one RM-1104)
 
+`v27` is the 27th test build of this 19.1 tree that was flashed on the phone.
+
 Source in git is not a pass: every row below was checked on the phone. Other units of the RM-1104
 (and the RM-1105 / RM-1118) are **not tested**; the camera code reads per-unit calibration from the
 phone at run time and checks its structure.
@@ -57,7 +67,7 @@ phone at run time and checks its structure.
 | Off-mode (power-off) charging | not working: an experiment caused a boot loop and is disabled (see `power/README.md`) |
 | Qi charging, USB-PD, USB OTG, Display Dock, Continuum | not working / not started (hardware has no PD) |
 | Rear camera (IMX230): preview, stills, Windows-derived AE/AWB/LSC/gamma/colour/ARC, OIS, flash (on/off only) | works, quality work continues |
-| Rear camera: phase-detect AF (PDAF), native Windows sensor modes (DCC 2/3/11/12), continuous AF quality | **in progress** (PDAF data is not yet received in the native mode; native modes are off by default) |
+| Rear camera: phase-detect AF (PDAF), native Windows sensor modes (DCC 2/3/11/12), continuous AF quality | **in progress**: the native modes work but are off by default; PDAF data now arrives in the native viewfinder, but the phase does not yet follow the lens position, so PDAF stays off |
 | Front camera | preview works; image quality work continues |
 | Iris scanner | not supported |
 | Sensors (accelerometer, light, proximity, magnetometer, gyroscope, barometer) | work; calibration of several not verified |
@@ -147,6 +157,14 @@ Linux, ext4 file system, at least 300 GB free, 16 GB RAM or more. Do not use NTF
 
 Set `ANDROID_SERIAL` to the adb serial of your phone before using the scripts in `vulkan/`;
 they no longer contain a default.
+
+---
+
+## Reporting problems
+
+Open an issue in this repository. Say which model (RM-1104 / RM-1105 / RM-1118), which build, and
+attach a log (`adb logcat`, `adb shell dmesg`) **after removing your IMEI, phone number and serial
+number** from it.
 
 ---
 
