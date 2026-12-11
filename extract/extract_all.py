@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Rebuild vendor/msft/talkman/proprietary/ from sources you obtain yourself.
 
-Normally started through extract-all.sh. Pure Python 3 standard library, no network,
-safe to run with `python3 -I`. External tool: 7z (7-Zip) for disk images.
+Normally started through extract-all.sh. Python 3 standard library, no network, safe to run
+with `python3 -I`. External tool: 7z (7-Zip) for disk images. The only extra Python package is
+"unicorn" (needed for the two camera colour tables, group "lcm"; see docs/EXTRACT.md).
 
 Every produced file is checked against sha256-manifest.txt before it is installed.
 Running it twice is harmless: files that already match are left alone.
@@ -12,6 +13,7 @@ import hashlib
 import json
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -20,6 +22,7 @@ import zipfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import winfw  # noqa: E402
+import wintables  # noqa: E402
 
 DEVICE = os.path.dirname(HERE)
 ANDROID_ROOT = os.path.abspath(os.path.join(DEVICE, '..', '..', '..'))
@@ -37,6 +40,7 @@ GROUPS = {
     'clark-patched': ('--clark <TheMuppets/proprietary_vendor_motorola checkout>', True),
     'community': ('--community <Android4Lumia950/android_vendor_msft_talkman checkout>', True),
     'lumia': ('--lumia <folder or image with the files of your own Lumia 950>', True),
+    'lcm': ('--lumia (the camera tuning files are needed first) and the Python package "unicorn", see docs/EXTRACT.md', True),
     'lumia-appx': ('--lumia <folder or PROGRAMS partition holding CommonFiles/Xaps/displaysettings.appx> (only the Settings colour-profile pictures)', True),
     'wifi': ('--wifi <firmware-6.bin from linux-firmware, see sources.md>', True),
     'generated': ('--wifi <firmware-6.bin from linux-firmware, see sources.md>', True),
@@ -354,6 +358,26 @@ def stage_bundled(ctx):
 # -------------------------------------------------------------------- lumia
 
 
+def read_package_member(path, member):
+    """Bytes of `member` from an .appx / .appxbundle (zip files), or None."""
+    import io
+    if not zipfile.is_zipfile(path):
+        return None
+    with zipfile.ZipFile(path) as zf:
+        try:
+            return zf.read(member)
+        except KeyError:
+            pass
+        for name in zf.namelist():
+            if name.lower().endswith(('.appx', '.msix')):
+                try:
+                    with zipfile.ZipFile(io.BytesIO(zf.read(name))) as inner:
+                        return inner.read(member)
+                except (KeyError, zipfile.BadZipFile):
+                    continue
+    return None
+
+
 def stage_lumia(ctx, paths, fwrepo):
     rows = ctx.todo('lumia', 'lumia-appx')
     if not rows:
@@ -365,7 +389,7 @@ def stage_lumia(ctx, paths, fwrepo):
     for r in rows:
         k = r.source.split(':')
         if k[0] == 'win':
-            wanted.update(k[2].split('|'))
+            wanted.update((k[3] if k[1] == 'table' else k[2]).split('|'))
     wanted.update(['104541*.dcc'] if any(r.source.startswith('win:ois') for r in rows) else [])
     for p in paths:
         p = os.path.abspath(p)
@@ -408,14 +432,26 @@ def stage_lumia(ctx, paths, fwrepo):
                     data = cand
                     break
         elif k[1] == 'appx':
-            # win:appx:<package>:<path inside the package> - the .appx is a zip file
+            # win:appx:<package>:<path inside the package> - the .appx is a zip file; an .appxbundle is a
+            # zip of .appx files, so the path is looked up in every package inside it as well
             f = ws.find(k[2])
-            if f and zipfile.is_zipfile(f):
-                with zipfile.ZipFile(f) as zf:
-                    try:
-                        data = zf.read(k[3])
-                    except KeyError:
-                        data = None
+            data = read_package_member(f, k[3]) if f else None
+        elif k[1] == 'table':
+            # win:table:<generator in wintables.py>:<file>|<file> - a C header with tables read from Windows files
+            files = [ws.find(n) for n in k[3].split('|')]
+            if all(files):
+                try:
+                    data = wintables.GENERATORS[k[2]](*[open(f, 'rb').read() for f in files])
+                except (ValueError, struct.error, IndexError) as e:
+                    ctx.note('%s: %s' % (r.path, e))
+        elif k[1] == 'cdata':
+            # win:cdata:<file> - a Windows file written as the C source the ROM is built from
+            f = ws.find(k[2])
+            if f:
+                try:
+                    data = winfw.pn547_c_array(open(f, 'rb').read())
+                except ValueError as e:
+                    ctx.note('%s: %s' % (k[2], e))
         elif k[1] == 'split':
             f = ws.find(k[2])
             if f:
@@ -449,6 +485,54 @@ def stage_lumia(ctx, paths, fwrepo):
         if data is not None:
             ctx.install(r, data=data)
     shutil.rmtree(work, ignore_errors=True) if not ctx.args.keep_work else None
+
+
+# ----------------------------------------------------------------------- lcm
+
+
+def stage_lcm(ctx):
+    """camera/windows_color/windows-{rear,front}-color.lcm: colour tables computed from your phone's files.
+
+    The original Microsoft code of qccamcore8992.sys (windows-iq-mapped.bin) runs on this PC in the
+    Unicorn CPU emulator and reads the camera tuning file (windows-rear.dcc / windows-front.dcc).
+    About one minute per table. See extract/lcmgen.py.
+    """
+    rows = ctx.todo('lcm')
+    if not rows:
+        print('[lcm] nothing to do')
+        return
+    by_path = {r.path: r for r in ctx.rows}
+    iq = by_path.get('vendor/etc/camera/windows-iq-mapped.bin')
+    pending = []
+    for r in rows:
+        which = r.source.split(':')[1]                  # lcm:rear / lcm:front
+        dcc = by_path.get('vendor/etc/camera/windows-%s.dcc' % which)
+        if not (iq and dcc and status_of(iq, ctx.out) == 'ok' and status_of(dcc, ctx.out) == 'ok'):
+            ctx.note('lcm: %s needs windows-iq-mapped.bin and windows-%s.dcc first (give --lumia, see docs/EXTRACT.md)'
+                     % (os.path.basename(r.path), which))
+            continue
+        pending.append((r, which, iq, dcc))
+    if not pending:
+        return
+    try:
+        import lcmgen
+        import unicorn  # noqa: F401
+    except ImportError:
+        ctx.note('lcm: the Python package "unicorn" is missing. Install it with: '
+                 'python3 -m pip install --target extract/.pylib unicorn   (then run again)')
+        return
+    for r, which, iq, dcc in pending:
+        print('[lcm] computing %s (about one minute) ...' % os.path.basename(r.path))
+        with open(iq.target(ctx.out), 'rb') as f:
+            image = f.read()
+        with open(dcc.target(ctx.out), 'rb') as f:
+            tuning = f.read()
+        try:
+            data = lcmgen.make_lcm(image, tuning, 0 if which == 'rear' else 1)
+        except (RuntimeError, ValueError) as e:
+            ctx.note('lcm: %s could not be computed: %s' % (os.path.basename(r.path), e))
+            continue
+        ctx.install(r, data=data)
 
 
 # ---------------------------------------------------------------------- wifi
@@ -620,7 +704,8 @@ def main(argv=None):
                     help='folder with files copied from your Lumia 950, or an NTFS/FAT image (can be repeated)')
     ap.add_argument('--community', metavar='DIR', help='checkout of Android4Lumia950/android_vendor_msft_talkman (lineage-18.1-julian)')
     ap.add_argument('--fwrepo', metavar='DIR', help='checkout of Android4Lumia950/firmware-microsoft-talkman (optional extra place to look)')
-    ap.add_argument('--wifi', metavar='FILE', help='linux-firmware ath10k/QCA6174/hw3.0/firmware-6.bin (pinned revision)')
+    ap.add_argument('--wifi', metavar='FILE', help='linux-firmware ath10k/QCA6174/hw3.0/firmware-6.bin (pinned revision; '
+                    'default: wifi/firmware-reference/firmware-6.bin of this device tree)')
     ap.add_argument('--device-dir', metavar='DIR', help='device/msft/talkman folder that receives the @device/ files '
                     '(default: the folder this script belongs to)')
     ap.add_argument('--out', default=DEFAULT_OUT, help='destination (default: vendor/msft/talkman/proprietary)')
@@ -653,8 +738,13 @@ def main(argv=None):
                 stage_community(ctx, args.community)
             if args.lumia or args.fwrepo:
                 stage_lumia(ctx, args.lumia, args.fwrepo)
-            if args.wifi:
-                stage_wifi(ctx, args.wifi)
+            wifi_pkg = args.wifi
+            default_pkg = os.path.join(DEVICE_DIR[0], 'wifi', 'firmware-reference', 'firmware-6.bin')
+            if not wifi_pkg and os.path.isfile(default_pkg):
+                wifi_pkg = default_pkg
+            if wifi_pkg:
+                stage_wifi(ctx, wifi_pkg)
+            stage_lcm(ctx)
             stage_bundled(ctx)
             stage_vendor_tree(ctx)
             stage_widevine(ctx)

@@ -541,7 +541,7 @@ PRODUCT_PACKAGES += \
 # CNSS (cnss_pci.c QCA6174_FW_3_0/3_2) request_firmware("qwlan30.bin") with
 # firmware_class.path=/vendor/firmware. talkman-vendor.mk copies talkman
 # native SGMT qwlan30.bin / otp30.bin and the validated board file there.
-# The 1068368 B Windows file in device/wifi is a single-binary container;
+# The 1068368 B Windows qwlan30.bin is a single-binary container (not in this tree);
 # the active split-file loader uses the ABI-matched payloads in vendor instead.
 # See wifi/README-firmware.md for the pinned 4.4.1.309 package and validation.
 # WCNSS_qcom_cfg.ini is talkman 2x2. MAC is not baked: talkman_wlan_mac
@@ -597,6 +597,10 @@ $(call inherit-product, vendor/msft/talkman/talkman-ois.mk)
 endif
 ifneq ($(wildcard vendor/msft/talkman/talkman-camera-xml.mk),)
 $(call inherit-product, vendor/msft/talkman/talkman-camera-xml.mk)
+endif
+# Windows fonts/sounds/icons of the camera app (extracted from the owner's phone, see docs/EXTRACT.md).
+ifneq ($(wildcard vendor/msft/talkman/talkman-lumiacamera.mk),)
+$(call inherit-product, vendor/msft/talkman/talkman-lumiacamera.mk)
 endif
 
 # R05: original Windows OIS mode at camera open (see camera/actuators/talkman-ois.rc).

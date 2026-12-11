@@ -1,7 +1,7 @@
 # Pliki własnościowe do Lumii 950 (talkman) – jak je zdobyć
 
 Ten poradnik jest dla Ciebie, jeśli chcesz zbudować LineageOS dla Lumii 950 samodzielnie.
-Do budowy potrzeba około 500 plików, których **nie wolno nam publikować**. Zbierasz je
+Do budowy potrzeba około 550 plików, których **nie wolno nam publikować**. Zbierasz je
 ze źródeł, które sam sobie zdobywasz. Jeden skrypt kładzie je we właściwym miejscu i je sprawdza.
 
 Wersja angielska: [EXTRACT.md](EXTRACT.md). Tabela pochodzenia plików (po angielsku): [../extract/sources.md](../extract/sources.md).
@@ -21,9 +21,9 @@ Komputer z Linuksem (albo Windows z WSL). Około 10 GB wolnego miejsca na dysku.
 | git | pobiera pliki Clark | pakiet `git` |
 | **Źródło A: obraz fabryczny Nexusa 5X** | pliki Qualcomma (modem, GPS, grafika, ...) | https://developers.google.com/android/images (Nexus 5X, `8.1.0 (OPM3, Jan 2018)`) |
 | **Źródło B: pliki Moto X Style („clark”)** | biblioteki aparatu, menedżer termiczny | GitHub `TheMuppets/proprietary_vendor_motorola` |
-| **Źródło C: Twoja własna Lumia 950** | firmware modemu, dźwięku, aparatu i dotyku | Twój telefon, model RM-1104 |
+| **Źródło C: Twoja własna Lumia 950** | firmware modemu, dźwięku, aparatu i dotyku, czcionki i dźwięki Windows, firmware NFC | Twój telefon, model RM-1104 |
 | Źródło D (małe): repozytorium vendor społeczności | 14 dodatkowych plików | GitHub `Android4Lumia950/android_vendor_msft_talkman` |
-| Źródło E (maleńkie): firmware Wi-Fi | jeden publiczny plik | `linux-firmware` (patrz krok 1.5) |
+| Pakiet Pythona `unicorn` | liczy dwie tabele kolorów aparatu | `python3 -m pip install --target extract/.pylib unicorn` (raz, krok 1.5) |
 
 Możesz zacząć od jednego źródła. Skrypt powie, czego jeszcze brakuje.
 
@@ -91,9 +91,12 @@ sudo mount -o ro /dev/sdX37 /mnt/mainos
 ```
 
    Zamień `sdX37` na partycję z etykietą `MainOS` (w RM-1104 miała numer 37).
-   Potem w kroku 2 użyj `--lumia /mnt/mainos/Windows/System32`.
+   Potem w kroku 2 użyj `--lumia /mnt/mainos`. Telefon ma jeszcze jedną partycję, **PROGRAMS**.
+   Są na niej aplikacje Aparat i Ustawienia z Windows. Zamontuj ją tak samo (`/mnt/programs`)
+   i podaj jako drugie `--lumia /mnt/programs`.
    * **Na Windows** skopiuj pliki z listy w [../extract/sources.md](../extract/sources.md)
-     (tabela „Lumia 950 files”) z `Windows\System32` i `Windows\System32\Drivers` do jednego nowego
+     (tabela „Lumia 950 files”) z `Windows\System32`, `Windows\System32\Drivers`, `Windows\Fonts`
+     i `Windows\Media` oraz dwa pakiety z `PROGRAMS\CommonFiles\Xaps` do jednego nowego
      folderu, np. `lumia-files`. Przenieś ten folder na komputer z Linuksem.
      Podfoldery nie mają znaczenia. Liczą się tylko nazwy plików.
 
@@ -120,19 +123,20 @@ git clone https://github.com/Android4Lumia950/firmware-microsoft-talkman.git
 git clone --branch lineage-18.1-julian https://github.com/Android4Lumia950/android_vendor_msft_talkman.git
 ```
 
-### 1.5 Firmware Wi-Fi (źródło E)
+### 1.5 Dwa małe dodatki
 
-Układ Wi-Fi potrzebuje jednego publicznego pliku z projektu `linux-firmware`:
-`ath10k/QCA6174/hw3.0/firmware-6.bin`.
-Dokładna wersja ma taką sumę:
+* **Firmware Wi-Fi:** nic nie trzeba robić. Jedyny potrzebny publiczny plik
+  (`linux-firmware`, `ath10k/QCA6174/hw3.0/firmware-6.bin`) jest już w tym repozytorium
+  (`wifi/firmware-reference/`), a skrypt sam go używa.
+* **Pakiet Pythona `unicorn`:** dwie tabele kolorów aparatu (`windows-*-color.lcm`) są liczone
+  na Twoim komputerze z plików Twojego telefonu. Do tego potrzebny jest `unicorn` (emulator procesora).
+  Zainstaluj go raz:
 
 ```
-04d3bad5efa3f9fbe3ba53fd3e25fa9b0585ed227eea8111303b4e08861f979d
+python3 -m pip install --target extract/.pylib unicorn
 ```
 
-Jeśli Twoje drzewo urządzenia ma już `wifi/firmware-reference/firmware-6.bin`, użyj tego pliku.
-W przeciwnym razie znajdź właściwą rewizję w historii gita linux-firmware
-(`git log -- ath10k/QCA6174/hw3.0/firmware-6.bin`) i sprawdź ją przez `sha256sum`.
+(Bez niego wszystko inne działa. Skrypt powie, że brakuje tylko tych dwóch tabel.)
 
 ---
 
@@ -148,10 +152,10 @@ cd device/msft/talkman
 ./extract/extract-all.sh \
     --bullhead  ~/Downloads/bullhead-opm3.171019.014-factory-79f53247.zip \
     --clark     ~/proprietary_vendor_motorola \
-    --lumia     /mnt/mainos/Windows/System32 \
+    --lumia     /mnt/mainos \
+    --lumia     /mnt/programs \
     --lumia     ~/installer/DATA/modem.img \
-    --community ~/android_vendor_msft_talkman \
-    --wifi      ~/firmware-6.bin
+    --community ~/android_vendor_msft_talkman
 ```
 
 Skrypt:
@@ -166,6 +170,15 @@ Skrypt:
 * wycina `windows-factory-{rear,front}.bin` z plików `.dcc` aparatu Twojego telefonu oraz, jeśli wśród
   źródeł `--lumia` jest partycja `PROGRAMS` (`CommonFiles\Xaps\displaysettings.appx`), cztery obrazy
   profilu kolorów do `extract/out/` (używa ich `patches/apply.sh`),
+* kopiuje czcionki Segoe, dźwięki aparatu i dwie ikony, które pokazuje aplikacja aparatu (z `Windows\Fonts`,
+  `Windows\Media` i pakietu Aparat z `PROGRAMS`) do `vendor/msft/talkman/proprietary/vendor/etc/lumiacamera/`;
+  ROM instaluje je jako `/vendor/etc/lumiacamera/`,
+* liczy dwie tabele kolorów aparatu `camera/windows_color/windows-{rear,front}-color.lcm`
+  (około dwóch minut; potrzebny `unicorn`, krok 1.5),
+* zapisuje źródło firmware układu NFC `nfc/src/libpn547_fw.c` z `Windows\System32\nxppn547fw.dat`,
+  cztery małe tabele aparatu (nagłówki C) ze sterowników aparatu i pliku strojenia Twojego telefonu,
+  a `wifi/WCNSS_cfg.dat` bierze z obrazu Nexusa 5X. Te wygenerowane pliki trafiają do drzewa urządzenia
+  i są ignorowane przez git (lista: blok „Generated by extract-all.sh” w `.gitignore`),
 * można go uruchamiać ponownie w dowolnej chwili. Pliki, które są już dobre, są pomijane.
 
 Dla obrazu Nexusa potrzebuje około 4 GB miejsca tymczasowego (w `extract/.work`, na końcu jest usuwane).
@@ -242,6 +255,10 @@ Suma pliku w Twoim źródle nie jest oczekiwana. Dla Clark uruchom jeszcze raz l
 Model telefonu albo wersja Windows różni się od RM-1104, kompilacja 10586, której użyli autorzy.
 Pliki nie są wymienne. Najbardziej wrażliwe są pliki `.dcc` aparatu, OIS i `*-mapped.bin`.
 
+**`lcm: the Python package "unicorn" is missing`**
+Uruchom `python3 -m pip install --target extract/.pylib unicorn` (krok 1.5) i włącz skrypt ponownie.
+Potrzebują go tylko te dwie tabele kolorów.
+
 **`MISSING ... windows-icaros-mapped.bin` lub `windows-crt-mapped.bin`**
 Skrypt nie znalazł `Icaros.dll` albo `msvcr120.dll`. Są w `Windows\System32`. Dodaj ten folder przez `--lumia`.
 
@@ -288,5 +305,6 @@ nie uruchomi albo aparat się wysypie, a błąd będzie trudny do znalezienia.
 Nie. Pliki muszą być identyczne bajt w bajt.
 
 **Czy skrypt może zniszczyć moje pliki?**
-Zapisuje tylko w `vendor/msft/talkman/proprietary/`, `ims/prebuilt/` i `extract/`.
+Zapisuje tylko w `vendor/msft/talkman/proprietary/`, `ims/prebuilt/`, `extract/` oraz wygenerowane
+pliki drzewa urządzenia (te oznaczone `@device/` w `extract/sha256-manifest.txt`).
 Istniejące, poprawne pliki nie są ruszane.

@@ -1,5 +1,10 @@
 System-wide Windows base color transfer for Lumia950 RM1104
 
+The two tables `windows-rear-color.lcm` / `windows-front-color.lcm` are NOT stored in this
+repository. `extract/extract-all.sh` computes them on your PC from your own phone's
+`qccamcore8992.sys` and camera tuning files (`extract/lcmgen.py`, needs the Python package
+`unicorn`, see `docs/EXTRACT.md`) and writes them into this directory before the build.
+
 This is base CCM, not full Windows calibration or optical1:1 parity. The
 source is the owner's stock qccamcore8992.sys plus0AEACA05.dcc(rear) and
 0A214000/1.dcc(front). Original full parsers, converter, response projection,

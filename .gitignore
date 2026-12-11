@@ -12,7 +12,15 @@ drm/prebuilt/vendor/lib/mediadrm/
 drm/prebuilt/vendor/lib64/mediadrm/
 extract/out/
 extract/.work/
+extract/.pylib/
 extract/last-report.txt
+camera/windows_color/*.lcm
+camera/sensors/ducati/ducati_dcc_tables.h
+camera/windows_gamma/windows_base_gamma_data.h
+camera/windows_gamma/windows_ltm_luts.h
+camera/windows_aec/tone_axis.h
+nfc/src/libpn547_fw.c
+wifi/WCNSS_cfg.dat
 
 # Fetched by microg/fetch-microg.sh (over the 100 MB GitHub limit).
 microg/prebuilt/GmsCore.apk

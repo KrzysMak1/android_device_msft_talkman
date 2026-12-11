@@ -2,7 +2,7 @@
 # Hashes are not copyrighted content. This file lets extract-all.sh check what you extracted.
 # columns (TAB separated): sha256  size  group  path  source
 # path is relative to vendor/msft/talkman/proprietary/ ; "@device/" = relative to device/msft/talkman/
-# groups: bullhead=256, bullhead-patched=1, camera-modified=12, clark=137, clark-patched=1, community=14, generated=1, ims-derived=5, lumia=80, lumia-appx=4, stale=2, unknown=6, vendor-tree=12, widevine-patched=2, wifi=2
+# groups: bullhead=257, bullhead-patched=1, camera-modified=12, clark=137, clark-patched=1, community=14, generated=1, ims-derived=5, lcm=2, lumia=101, lumia-appx=4, stale=2, unknown=6, vendor-tree=13, widevine-patched=2, wifi=2
 # "@vendor/" = relative to vendor/msft/talkman/ (makefiles, from extract/vendor-tree/); "@extract/" = relative to extract/
 ca9d33e01df3b21e5a0308448b2d9d257122fa04345b0738e9cb1cad0ef0ad34	35152	bullhead	bin/ATFWD-daemon	system.img:/bin/ATFWD-daemon
 a5635032f2a995042176edd575a0bdbffeab4f094e16c371b9e559e54172d937	11296	bullhead	bin/btnvtool	system.img:/bin/btnvtool
@@ -539,3 +539,28 @@ bade74a2ce65e81aaab0fd80c378086f779c3651b72d3b88c0b8dd1b1ca0af3e	2647192	widevin
 1909f5c4c16554d8c6f8e6749670613fea2563e0bf20b4c9af90c1bf755f8e03	109447	lumia-appx	@extract/out/lumia_color_preview_2.jpg	win:appx:displaysettings.appx:Assets/Images/2_WXGA_Color.jpg
 dde8a6d2882f503d733806953b9bfe32c4d3e6fc950bade5ff196a9d34416ae3	238881	lumia-appx	@extract/out/lumia_color_preview_3.jpg	win:appx:displaysettings.appx:Assets/Images/3_WXGA_Color.jpg
 52d34aa73ec68281ea1dd8e0994c93679ce69e9a4002bd03ab12884f74c573c4	123717	lumia-appx	@extract/out/lumia_color_preview_4.jpg	win:appx:displaysettings.appx:Assets/Images/4_WXGA_Color.jpg
+67135ad7bb6b2be84e9503026e4db990985c8e99493db11354b8b650c0db139d	184552	lcm	@device/camera/windows_color/windows-rear-color.lcm	lcm:rear
+2e0cdf02432462d0018d76702402c589ca51933350432a3ee1e24a0da18665b3	281992	lcm	@device/camera/windows_color/windows-front-color.lcm	lcm:front
+0421eb2168c8028239110c859e6b9f767e4ad8c92a69f7698d59d397283e122c	10906	bullhead	@device/wifi/WCNSS_cfg.dat	system.img:/etc/firmware/wlan/qca_cld/WCNSS_cfg.dat
+fab10a82e70cdc5689cfce38b184da2113b7da103d2fc9f3303ee49ae6d2bc55	207800	lumia	@device/nfc/src/libpn547_fw.c	win:cdata:nxppn547fw.dat
+3a1248aa74759967b86bf4af654eaaacb82059df1def4bee08b191e011d53c79	692832	lumia	vendor/etc/lumiacamera/fonts/segoeui.ttf	win:copy:segoeui.ttf
+7b2c00663a6007e76f94bc2bd03ffafe68d568bb781f5d49e6f7d7b6b6f311e1	662776	lumia	vendor/etc/lumiacamera/fonts/segoeuil.ttf	win:copy:segoeuil.ttf
+8120ffc116514d73ef164d54ca91e6ade7df6c202977d05921f5f209dfa2e965	650240	lumia	vendor/etc/lumiacamera/fonts/segoeuisl.ttf	win:copy:segoeuisl.ttf
+9b0e72582200877cf29698c71870ff23fc3203e67461f88c3e62d358a5be8dce	743308	lumia	vendor/etc/lumiacamera/fonts/seguisb.ttf	win:copy:seguisb.ttf
+ad875b167d72bcc9a79c655afd7575d2ab9a504f923b85ad6f92d036890e8842	709860	lumia	vendor/etc/lumiacamera/fonts/segoeuib.ttf	win:copy:segoeuib.ttf
+673d77aec352005aeb034e929ba916323f5327a85ff7f837e18af11e3e9629b7	233132	lumia	vendor/etc/lumiacamera/fonts/seguibl.ttf	win:copy:seguibl.ttf
+bb121eeac3c92e0adc3358ab8207e10b8e43c3bb9d09f0e0d86e3ff6991fcc8e	201532	lumia	vendor/etc/lumiacamera/fonts/segmdl2.ttf	win:copy:segmdl2.ttf
+cb8c2a630e451be0dabc4f3d5741386e92c444133a1434dcf4ae18f3c236e6de	19448	lumia	vendor/etc/lumiacamera/fonts/CamMDL2.ttf	win:appx:Microsoft.WindowsCamera.appxbundle:Assets/Icons/CamMDL2.ttf
+ef89f6f89b5e52884afd999cda5f193224b43c59eb9817f7e16acbe6b0160498	8806	lumia	vendor/etc/lumiacamera/sounds/win_shutter.wav	win:copy:shutter.wav
+e1120b8fc15bc2f47f03ffe72cfd9d61ed6e8a7dc52d2c8dec123fa9a4ebd457	2312	lumia	vendor/etc/lumiacamera/sounds/win_shutterstart.wav	win:copy:shutterstart.wav
+5c9cdeb0e8c768a342b8cd71e3b95c95ebc416bc62e6d26bcd78d3c49413e1fe	2392	lumia	vendor/etc/lumiacamera/sounds/win_shutterstop.wav	win:copy:shutterstop.wav
+07407736d495ef6c7a2ba62536c74e278323edaecb3a91d56f438672502de392	1156	lumia	vendor/etc/lumiacamera/sounds/win_videostart.wav	win:copy:videostart.wav
+5c9cdeb0e8c768a342b8cd71e3b95c95ebc416bc62e6d26bcd78d3c49413e1fe	2392	lumia	vendor/etc/lumiacamera/sounds/win_videostop.wav	win:copy:videostop.wav
+ff82edf137e1eacf0c31cb0c88e4296d3c2b09aad1b7825c3428d198b4959e89	4592	lumia	vendor/etc/lumiacamera/sounds/win_aflock.wav	win:copy:aflock.wav
+7b3be15b908a4397bb014ae732e30e0e516524ecbd43172e2c165bd918ad3f08	2420	lumia	vendor/etc/lumiacamera/icons/win_jit_moments.png	win:appx:Microsoft.WindowsCamera.appxbundle:Assets/Icons/jit_moments.png
+3672671688211945d145f948423c72320a791346db2e995c9d4ef0a4a196fed1	2093	lumia	vendor/etc/lumiacamera/icons/win_jit_rich_capture.png	win:appx:Microsoft.WindowsCamera.appxbundle:Assets/Icons/jit_rich_capture.png
+81cd70d9d37533e1f4030c40504077b8810a5c12f18a086ffbf4923f42cf5f4b	1208	vendor-tree	@vendor/talkman-lumiacamera.mk	vendor-tree/talkman-lumiacamera.mk
+1f2d8bfdf996dccef07ae5076417994c3b6839e9a8d25c547a33293ea51d2ba1	28715	lumia	@device/camera/sensors/ducati/ducati_dcc_tables.h	win:table:ducati:0A214000.dcc
+628633e196fd42344f5bc9d5a71f9daaa3fe5bf1091ebf7ee180110f85e97310	29036	lumia	@device/camera/windows_gamma/windows_base_gamma_data.h	win:table:gamma:qccamrearsensor_primarySMIApp8992.sys|qccamfrontsensor_secondarySMIApp8992.sys
+816c563b98237609a09729cf13d98c324297e94e7c8a4db6c6c1f3e15626f471	5332	lumia	@device/camera/windows_aec/tone_axis.h	win:table:tone:qccamrearsensor_primarySMIApp8992.sys|qccamfrontsensor_secondarySMIApp8992.sys
+bea8fdb4bcb1162f6b9e87d42037eb27004541da06e515e29ec4c47fc9a1bc9f	1885	lumia	@device/camera/windows_gamma/windows_ltm_luts.h	win:table:ltm:qccamcore8992.sys

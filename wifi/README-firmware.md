@@ -9,8 +9,8 @@ hw3.0 firmware API6 package in the official linux-firmware repository. Its
 metadata identifies WMI operation version4 (TLV) and HTT operation version3
 (TLV). The running driver reports firmware4.4.1.309.
 
-The original package and its redistribution terms are preserved in
-`firmware-reference/`. The exact SHA256 is pinned by
+The original package and its redistribution terms are kept in
+`firmware-reference/`; `extract-all.sh` uses that file by default. The exact SHA256 is pinned by
 `extract-verified-firmware.py`. To reproduce the two source payloads, run:
 
 ```
@@ -24,12 +24,19 @@ the complete package hash, version, bounds and protocol ABI. It does not
 change board data, calibration, MAC provisioning, modem firmware or NV.
 The vendor makefile already copies these two native files to `/vendor/firmware`.
 
-The `qwlan30.bin` directly in this device directory is the preserved original
-Windows **single-binary container**, not the active split-loader input. Its
-four entries include mission OTP/firmware and separate UTF test entries.
-The UTF entries must not be installed as mission firmware. The Windows mission
-payloads were tried and rolled back because automatic Wi-Fi connectivity failed
-with this Android host driver.
+The phone's own Windows driver ships a different `qwlan30.bin`
+(`Windows\System32\Drivers\qwlan30.bin`, 1068368 bytes, SHA-256
+`3b7e5f8279ac3ae9f2abd9ebc4265da1dda57cc5fc2464d5f4d0806d89e575ba`): a single-binary
+container, not the split-loader input. Its four entries include mission OTP/firmware and
+separate UTF test entries. The UTF entries must not be installed as mission firmware. The
+Windows mission payloads were tried and rolled back because automatic Wi-Fi connectivity
+failed with this Android host driver. That container (and the Windows `bdwlan30.bin`, 8124 bytes,
+SHA-256 `53016024e0311024fa661cf10c607370e2ce296f350d487429dc402562f7b395`) is not part of this
+repository and the build does not use it. `bdwlan30.bin` (board data) comes from
+the Nexus 5X image, the Bluetooth `rampatch_tlv_3.2.tlv` / `nvm_tlv_3.2.bin` from the Clark
+files; `extract/extract-all.sh` collects all of them (see `docs/EXTRACT.md`).
+`WCNSS_cfg.dat` is the Qualcomm default of the Nexus 5X image (`system.img`,
+`/etc/firmware/wlan/qca_cld/WCNSS_cfg.dat`); the script puts it into this directory.
 
 Verified on the development phone: simultaneous LTE and connected Wi-Fi without
 the former modem assertion, including a normal reboot with automatic real USIM

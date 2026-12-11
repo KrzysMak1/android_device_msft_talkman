@@ -89,7 +89,9 @@ SHA-256 of the 968 listed bytes:
 SHA-256 of the 970-byte ACPI return (two trailing zeros):
 `31953e8d482afa9e9553045cac8460611d816b9cebe46c731816b2b67c11b5d9`
 
-Blob: `docs/nfc-pn547-talkman-eeprom.bin`
+The 970-byte buffer is not stored in this repository (it is Microsoft/NXP data from the Windows
+ACPI table and nothing in the build reads it). Rebuild it from the iasl listing of `SSDT.asl`
+and compare it with the two hashes above.
 
 Cityman (`AcpiTables/8994/src/SSDT.asl`) differs **only** at bytes 0–3
 (`City` vs `Talk`). Bytes `0x08`–end are identical. RF is shared; the board
@@ -164,7 +166,7 @@ on a tag — do not guess a different chip.
 
 | Object | Path | What it is |
 |---|---|---|
-| EEPROM Config | this file / `nfc-pn547-talkman-eeprom.bin` | Clock + RF + core. ACPI `_DSM` 3. |
+| EEPROM Config | this file | Clock + RF + core. ACPI `_DSM` 3. |
 | Windows FW | `woa/Lumia-Drivers/.../NFC/nxppn547fw.dat` | 34590-byte PN547 download. INF FirmwareMap 5 and 8. |
 | Android FW array | `nfc/src/libpn547_fw.c` `gphDnldNfc_DlSequence` | **34590** bytes (`DlSeqSz` `0x871E`). Byte-identical to `nxppn547fw.dat`. |
 

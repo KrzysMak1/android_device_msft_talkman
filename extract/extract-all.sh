@@ -7,6 +7,8 @@
 #
 # Every source is optional and the script can be run again and again.
 # Other options: --community DIR, --wifi FILE, --fwrepo DIR, --verify-only, --out DIR.
+# The two camera colour tables need the Python package unicorn:
+#   python3 -m pip install --target extract/.pylib unicorn
 # Run with --help for the full list. Guide: docs/EXTRACT.md
 #
 # SPDX-License-Identifier: Apache-2.0

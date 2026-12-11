@@ -8,6 +8,7 @@ What lives here:
   * extract_ois    - cut the OIS .kar firmware out of a camera DCC file
   * pe_map         - memory-map a Windows PE file (.sys/.dll) the way the camera code expects
   * ath10k_split   - split the public linux-firmware ath10k package into qwlan30.bin / otp30.bin
+  * pn547_c_array  - write the NXP PN547 firmware (nxppn547fw.dat) as the C source the NFC library is built from
 """
 import hashlib
 import json
@@ -271,6 +272,24 @@ def pe_rebase(image, new_base):
 # Load addresses the camera tools expect for the mapped Windows images.
 # msvcr120.dll is mapped as if Windows loaded it at 0x40000000.
 PE_REBASE = {'msvcr120.dll': 0x40000000}
+
+
+# --------------------------------------------------------------------- NFC
+
+
+def pn547_c_array(dat):
+    """C source of libpn547_fw.so (nfc/src/libpn547_fw.c) for the NXP PN547 download image
+    `nxppn547fw.dat` (Windows\\System32\\nxppn547fw.dat). The text is exactly what the maintainers built from."""
+    if len(dat) != 34590:
+        raise ValueError('nxppn547fw.dat has an unexpected size (%d)' % len(dat))
+    rows = ['0x%02x' % b for b in dat]
+    lines = [', '.join(rows[i:i + 16]) for i in range(0, len(rows), 16)]
+    body = ',\n'.join(lines)
+    size = '0x%02x, 0x%02x' % (len(dat) & 255, len(dat) >> 8)
+    return ('/* Talkman PN547 download image from WOA nxppn547fw.dat (FirmwareMap 5 and 8). */\n'
+            'const unsigned char gphDnldNfc_DlSequence[] = {\n' + body + '\n};\n\n'
+            'const unsigned char* gphDnldNfc_DlSeq = gphDnldNfc_DlSequence;\n\n'
+            'const unsigned char gphDnldNfc_DlSeqSz[] = {\n    ' + size + '\n};\n').encode('ascii')
 
 
 # ------------------------------------------------------------------- Wi-Fi
