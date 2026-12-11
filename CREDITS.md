@@ -40,7 +40,11 @@ the original source and checked by SHA-256.
 | **ET-dev-ops** | https://github.com/ET-dev-ops/Lumia950XL-Camera | Reverse-engineering reports of the Windows 10 Mobile camera drivers (DCC format, mode selection, CSI programming, AEC command order) | **No licence**; used as reading material only |
 | **leojukic03** | https://github.com/leojukic03/lumia-iris-notes | CSI and regulator facts from Windows for the iris camera | **No licence**; reading material only |
 | **andrew-lE2A** | https://github.com/andrew-lE2A/LumiaFaceID | Iris scanner facts (Toshiba CK71) for a later stage | No licence for most files; iris kernel driver GPL-2.0 |
-| Microsoft / Nokia | (Windows 10 Mobile on the user's own phone) | Firmware, camera DCC tuning files, drivers (`qccamcore8992.sys`, `Icaros.dll`, `msvcr120.dll`) are read from the **user's own phone** by `extract-all.sh --lumia`. Our camera code re-implements and calls this behaviour. No Microsoft file is stored here | Microsoft proprietary |
+| Microsoft / Nokia | (Windows 10 Mobile on the user's own phone) | Firmware, camera DCC tuning files, drivers (`qccamcore8992.sys`, `Icaros.dll`, `msvcr120.dll`) are read from the **user's own phone** by `extract-all.sh --lumia`. Our camera code re-implements and calls this behaviour. No Microsoft file is stored here, except the derived items listed in the next rows | Microsoft proprietary |
+| Microsoft (fonts and UI assets of Windows 10 Mobile / Windows Camera) | user's own phone, `extract/sources.md` group `lumia` | Segoe UI fonts (`segoeui*.ttf`, `seguisb`, `seguibl`), Segoe MDL2 (`segmdl2.ttf`), the Windows Camera icon font `CamMDL2.ttf`, shutter / video / AF-lock sounds from `Windows\Media` and two first-use icons from the Windows Camera appxbundle (`Microsoft.WindowsCamera.appxbundle`); the four Settings colour-profile pictures from `displaysettings.appx`. All are read from the user's own phone and used unchanged by the camera app and Settings; none is stored here | Microsoft proprietary |
+| Microsoft / NXP | `Windows\System32\nxppn547fw.dat` of the user's phone | NXP PN547 NFC firmware download image, converted by `extract/winfw.py` to the C array `libpn547_fw.c` on the user's machine; not stored here | NXP / Microsoft proprietary |
+| Microsoft (Icaros GPU code) | `Icaros.dll` of the user's phone | The GLSL shaders in `camera/windows_arc/rom/talkman-icaros-gpu*` were translated by this project from the Icaros DXBC shaders; the binaries are built by the project and shipped as ROM helper files. They embed behaviour and constants of the Microsoft code | Microsoft proprietary (derived) |
+| Motorola (Moto X Style / Pure "clark") | see section 3 | The autofocus tuning tables in `camera/actuators/talkman_bu24210/libactuator_talkman_bu24210_{camera,camcorder}.c` were extracted from the Clark `libactuator_mot_lc898212xd_*.so` and are compiled into the project's BU24210 actuator library (`rom/`) | Motorola / Qualcomm proprietary (derived) |
 
 ## 3. Vendor files (not stored here)
 
@@ -57,6 +61,7 @@ the original source and checked by SHA-256.
 |---|---|---|---|
 | **Open Camera** by Mark Harman | https://opencamera.org.uk , https://sourceforge.net/projects/opencamera/ (base commit `0dd4cbe78872df2c6e4eb6cee3fb0d5637b0f52e`) | Base of "Aparat Lumia" (`apps/lumiacamera/`). Source history and our changes: https://github.com/KrzysMak1/talkman_camera_app | GPL-3.0-or-later |
 | **microG** (GmsCore, FakeStore) | https://github.com/microg/GmsCore | `microg/` installs the unmodified official release `v0.3.18.252432` (GmsCore downloaded by `microg/fetch-microg.sh`, SHA-256 checked) | Apache-2.0 |
+| **Unicorn** engine (Python package `unicorn`) | https://www.unicorn-engine.org | The only extra build-time dependency of the extract flow: `extract/lcmgen.py` runs the original Windows camera code in the emulator on the user's machine (`pip install unicorn`). Not included in this repository | GPL-2.0 |
 | WPinternals | https://github.com/ReneLergner/WPinternals | Named in `docs/EXTRACT.md` as a way to read the phone; not included | MIT |
 | libqmi / ModemManager | https://github.com/linux-mobile-broadband/libqmi | Referenced as protocol knowledge for the QMI work | LGPL-2.1 |
 | Widevine | Google | The Oreo Widevine plugin from the Nexus 5X image is patched at the user's side by `extract-all.sh` (`widevine-patched` group, same recipe as `drm/patch_widevine.py`) | Google proprietary |
@@ -72,7 +77,16 @@ the original source and checked by SHA-256.
 | CAF / Qualcomm Innovation Center | `hardware/qcom/{audio,bt,display,gps,media}` msm8994 HAL code that the patches build on | BSD-3-Clause / Apache-2.0 |
 | Microsoft / Nokia (Windows 10 Mobile "Color profile" app and display driver) | Behaviour and some panel constants re-implemented in `LumiaColorProfileController`; the four preview pictures are read from the user's own phone, not shipped | Microsoft proprietary |
 
-## 6. People
+## 6. Licences
+
+The device tree itself (makefiles, scripts, our own source files) is licensed under the
+**Apache License 2.0**, as the LineageOS device trees are; see [LICENSE](LICENSE). A file that
+carries its own licence header or a `MODULE_LICENSE_*` marker keeps that licence (for example the
+CAF-derived camera HAL, BSD-style; kernel headers and patches, GPL-2.0). Files derived from
+community repositories without a licence are listed in section 2. Third-party binaries and
+firmware stay under their owners' terms.
+
+## 7. People
 
 * The maintainers of this repository, who did the 19.1 port, camera work, telephony, power and audio changes,
   with the help of AI assistants (Claude, Codex, Grok) used for code, review and documentation.

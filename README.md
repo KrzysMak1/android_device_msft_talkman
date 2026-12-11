@@ -11,8 +11,18 @@ Adreno 418) running **LineageOS 19.1**. Branch: `lineage-19.1`.
 This is **not** an official LineageOS product. The phone did not ship with Android.
 The device tree starts from the community LineageOS 18.1 work (see [CREDITS.md](CREDITS.md)).
 
-No proprietary file is included. You collect them from sources you obtain yourself, and a script
-checks every file by SHA-256: see [docs/EXTRACT.md](docs/EXTRACT.md).
+Almost no proprietary file is included. You collect them from sources you obtain yourself, and a
+script checks every file by SHA-256: see [docs/EXTRACT.md](docs/EXTRACT.md). The exceptions, all
+listed in [CREDITS.md](CREDITS.md):
+
+- 6 Qualcomm files in `extract/bundled/` (apps and `libtime_genoff.so` copied unchanged from the
+  community 18.1 ROM; the exact origin is unknown, see the origin note in `extract/bundled/README.md`);
+- `drm/prebuilt/vendor/lib*/libprotobuf-cpp-lv29.so`: the AOSP VNDK v29 protobuf-lite library with a
+  renamed SONAME (Apache-2.0);
+- `microg/prebuilt/FakeStore.apk`: microG FakeStore (Apache-2.0), see `microg/prebuilt/NOTICE.md`;
+- `prebuilts/kernel`: a kernel image built from the published kernel source (GPL-2.0);
+- `camera/**/rom/` helper binaries built by this project; some of them embed data derived from
+  Windows or Motorola files (see CREDITS.md, sections 2 and 3).
 
 Related repositories (all under https://github.com/KrzysMak1):
 
@@ -21,7 +31,7 @@ Related repositories (all under https://github.com/KrzysMak1):
 | `android_device_msft_talkman` | `lineage-19.1` | This device tree |
 | `android_kernel_mmo_msm8994` | `lineage-19.1` | Linux 3.10 kernel with our changes (GPL-2.0) |
 | `talkman_camera_app` | `talkman` | "Aparat Lumia" camera app, Open Camera fork (GPL-3.0+) |
-| `talkman-port-notes` | `main` | Reverse-engineering reports, patches for other repositories, flashing tools (planned) |
+| `talkman-port-notes` | `main` | Reverse-engineering reports, patches for other repositories, flashing tools (`flash-route/`, `flash-12l*`, `tools/`); https://github.com/KrzysMak1/talkman-port-notes |
 
 There is no `android_vendor_msft_talkman`: the vendor tree is generated on your machine by
 `extract/extract-all.sh`.
@@ -133,7 +143,7 @@ Linux, ext4 file system, at least 300 GB free, 16 GB RAM or more. Do not use NTF
 
 6. Install: read [docs/INSTALL.md](docs/INSTALL.md) first (19.1, work in progress). The boot flow
    (LK2ND, TWRP, partitions) is described in [docs/INSTALL-18.1-historical.md](docs/INSTALL-18.1-historical.md).
-   **Back up everything first.** The 19.1 flashing tools will be in `talkman-port-notes`.
+   **Back up everything first.** The 19.1 flashing tools are in `talkman-port-notes` (https://github.com/KrzysMak1/talkman-port-notes, branch `main`).
 
 Set `ANDROID_SERIAL` to the adb serial of your phone before using the scripts in `vulkan/`;
 they no longer contain a default.
