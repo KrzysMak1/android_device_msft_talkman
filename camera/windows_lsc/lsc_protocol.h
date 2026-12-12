@@ -20,6 +20,9 @@
 #define COLOR_SRGB_STILL_MAGIC 0x33534343U
 #define LSC_ORIGINAL_CCT_MAGIC 0x314f534cU
 #define LSC_ORIGINAL_CCT_META_MAGIC 0x324f534cU
+/* Same 20-byte lsc_request layout; blue_q8 carries IEEE-754 float scene lux. */
+#define LSC_ORIGINAL_CCT_LUX_MAGIC 0x334f534cU
+#define LSC_ORIGINAL_CCT_LUX_META_MAGIC 0x344f534cU
 struct color_original_request {uint32_t magic,sequence,analog_q8,digital_q8;uint8_t original_awb[112];};
 _Static_assert(sizeof(struct color_original_request)==128,"original AWB color input");
 struct color_request {uint32_t magic,sequence,response_q8,analog_q8,digital_q8;};

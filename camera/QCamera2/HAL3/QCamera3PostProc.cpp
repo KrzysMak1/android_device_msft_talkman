@@ -1264,7 +1264,7 @@ int32_t QCamera3PostProcessor::encodeData(qcamera_hal3_jpeg_data_t *jpeg_job_dat
     /* R02: original Windows ARC still image replaces the ISP snapshot YUV for
      * full-FOV 4:3 stills when its same-frame RAW is available; any failure
      * keeps the native snapshot unchanged. */
-    if (talkmanArcEnabled() && main_stream->getMyType() == CAM_STREAM_TYPE_SNAPSHOT &&
+    if (hal_obj->talkmanHalArcEnabled() && main_stream->getMyType() == CAM_STREAM_TYPE_SNAPSHOT &&
             metadata != NULL) {
         cam_format_t fmt = CAM_FORMAT_MAX;
         main_stream->getFormat(fmt);

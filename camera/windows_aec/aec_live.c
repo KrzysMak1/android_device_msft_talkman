@@ -40,6 +40,7 @@ struct ae_state {
  unsigned face_submitted,face_calculated;
  struct talkman_gain_stats_history gain_stats;
  uint32_t gain_stats_last_dg;
+ unsigned gain_stats_pending;
 };
 static struct ae_state state[2];static uint64_t next_epoch;
 struct fps_input {void *owner;uint32_t min,max;};static struct fps_input fps_inputs[4];
@@ -53,17 +54,20 @@ EXPORT int talkman_windows_aec_gamma_state_v1(unsigned profile,uint64_t start,ui
  if(s->owner&&s->active&&!s->manual&&!s->ev&&s->start==start&&s->limits.version==1&&s->limits.profile==profile){*generation=s->generation;status=0;}
  pthread_mutex_unlock(&guard);return status;
 }
-static void invalidate(struct ae_state *s){++s->generation;s->pending=s->have=s->applied=0;s->gain_stats=(struct talkman_gain_stats_history){0};s->gain_stats_last_dg=0;}
-static int front_face_enabled(void){
+static void invalidate(struct ae_state *s){++s->generation;s->pending=s->have=s->applied=0;s->gain_stats=(struct talkman_gain_stats_history){0};s->gain_stats_last_dg=0;s->gain_stats_pending=0;}
+static int face_enabled(unsigned profile){
  char value[PROP_VALUE_MAX]={0};
- __system_property_get("persist.camera.talkman.winfrontface",value);
+ __system_property_get(profile?"persist.camera.talkman.winfrontface":
+     "persist.camera.talkman.winrearface",value);
  return value[0]=='1'&&!value[1];
 }
-static void front_face_update(void *ctx,unsigned type,const void *parameter){
+static void face_update(void *ctx,unsigned type,const void *parameter){
  const uint32_t ll=get32(ctx,0x43b0),vt=get32(ctx,0x43ac),fl=get32(ctx,0x4398);
- if(!talkman_timing_mode_valid(1,ll,vt,fl))return;
+ unsigned profile=0;
+ while(profile<2&&!talkman_timing_mode_valid(profile,ll,vt,fl))++profile;
+ if(profile==2||!face_enabled(profile))return;
  pthread_mutex_lock(&guard);
- struct ae_state *s=state+1;
+ struct ae_state *s=state+profile;
  if(s->owner!=ctx||!s->active){pthread_mutex_unlock(&guard);return;}
  if((type!=21&&type!=47)||!parameter||s->manual||((const uint8_t *)ctx)[0x4458]){
   s->face=(struct talkman_front_face){0};
@@ -127,6 +131,11 @@ static int gain_stats_enabled(unsigned profile){
  dlclose(h);
  return enabled;
 }
+static int gain_stats_watchdog_enabled(void){
+ char value[PROP_VALUE_MAX]={0};
+ __system_property_get("persist.camera.talkman.wingainstatswd",value);
+ return value[0]=='1'&&!value[1];
+}
 static int gain_stats_observe(uint32_t session,uint64_t start,uint64_t now,
  struct talkman_isp_program_snapshot *isp){
  void *h=dlopen("/vendor/lib/libtalkman_windows_gamma.so",RTLD_NOW|RTLD_LOCAL|RTLD_NOLOAD);
@@ -176,7 +185,7 @@ EXPORT void talkman_windows_aec_submit_v1(unsigned profile,uint64_t start,uint32
  const struct talkman_exposure_program *program,const void *bg,const void *hist){
  if(profile>1||!program||!bg||!hist||!frame||!talkman_windows_aec_mode_v1())return;
  pthread_once(&once,start_thread);if(!__atomic_load_n(&thread_ready,__ATOMIC_ACQUIRE))return;
- const int use_face=profile==1&&front_face_enabled();
+ const int use_face=face_enabled(profile);
  uint64_t now=now_us();struct talkman_aec_timing clock={0};uint32_t exposure=0;
  if(talkman_aec_mode_v1(profile,start,now,&clock)||talkman_register_program_exposure(&clock,profile,start,now,program,&exposure))return;
  const int compensate=gain_stats_enabled(profile);
@@ -192,11 +201,15 @@ EXPORT void talkman_windows_aec_submit_v1(unsigned profile,uint64_t start,uint32
   struct talkman_isp_program_snapshot isp={0};
   const int missing=gain_stats_observe(s->session,start,now,&isp);
   digital_q8=talkman_gain_stats_update(&s->gain_stats,frame,&program->gain,missing?NULL:&isp);
+  const int settled=digital_q8!=0;
+  if(gain_stats_watchdog_enabled())
+   digital_q8=talkman_gain_stats_watchdog(&s->gain_stats_pending,digital_q8,&program->gain,missing?NULL:&isp);
+  else s->gain_stats_pending=0;
   if((diag[0]=='1'&&!diag[1])||digital_q8!=s->gain_stats_last_dg||frame%30==0)
    LOG("WIN_GAIN_STATS session=%08x frame=%u requestedQ8=%u analogQ8=%u sensorDgQ8=%u ispBits=%08x ispGen=%u ispSeq=%u submitUs=%llu digitalQ8=%u status=%s physical_frame_bound=false",
        s->session,frame,program->gain.requested_q8,program->gain.analog_q8,program->gain.digital_q8,
        isp.effective_bits,isp.generation,isp.sequence,(unsigned long long)isp.last_submit_us,digital_q8,
-       digital_q8?"accepted":missing?"isp-unavailable":"unsettled");
+       digital_q8?settled?"accepted":"watchdog":missing?"isp-unavailable":"unsettled");
   s->gain_stats_last_dg=digital_q8;
   if(!digital_q8){
    /* Skip the mixed-domain frame. The existing result age limit
@@ -225,8 +238,8 @@ EXPORT void talkman_windows_aec_submit_v1(unsigned profile,uint64_t start,uint32
  if(!use_face)s->face=(struct talkman_front_face){0};
  if(s->face_submitted!=face_active||(face_active&&frame%30==0)){
   s->face_submitted=face_active;
-  LOG("WIN_FRONT_FACE_INPUT profile=1 frame=%u active=%u edges=%u/%u/%u/%u",
-      frame,face_active,edges[0],edges[1],edges[2],edges[3]);
+  LOG("WIN_%s_FACE_INPUT profile=%u frame=%u active=%u edges=%u/%u/%u/%u",
+      profile?"FRONT":"REAR",profile,frame,face_active,edges[0],edges[1],edges[2],edges[3]);
  }
  s->pending=1;s->last_frame=frame;pthread_cond_signal(&ready);pthread_mutex_unlock(&guard);
 }
@@ -275,8 +288,8 @@ static void *math_loop(void *unused){
     const unsigned face_active=q->version==TALKMAN_AEC_FACE_VERSION;
     if(s->face_calculated!=face_active){
      s->face_calculated=face_active;
-     LOG("WIN_FRONT_FACE_SOLVER profile=1 frame=%u active=%u timeUs=%u",
-         r.frame,face_active,get32(r.original_AE,0));
+     LOG("WIN_%s_FACE_SOLVER profile=%u frame=%u active=%u timeUs=%u",
+         chosen?"FRONT":"REAR",chosen,r.frame,face_active,get32(r.original_AE,0));
     }
     if(s->reports++<24){uint16_t ag;memcpy(&ag,r.original_AE+0x12,2);LOG("ORIGINAL_AEC_SOLVER profile=%u frame=%u timeUs=%u analogQ8=%u digitalQ8=%u factoryISO=%u converged=%u EVsixths=%d minUs=%u maxUs=%u mode=%d original_code=true",chosen,r.frame,get32(r.original_AE,0),ag,get32(r.original_AE,0x1c),get32(r.original_AE,0x44),r.original_AE[0x3a],q->ev_sixths,q->limits.min_exposure_us,q->limits.max_exposure_us,talkman_windows_aec_mode_v1());}
    }else if(s->failures++<8)LOG("ORIGINAL_AEC_UNAVAILABLE profile=%u transport=%d status=%u valid=%d timeUs=%u iso=%u flags=%u/%u",chosen,error,r.status,valid,get32(r.original_AE,0),get32(r.original_AE,0x44),r.original_AE[0x10],r.original_AE[0x3a]);
@@ -321,8 +334,8 @@ void talkman_windows_aec_native(void *ctx,unsigned type,const void *parameter,vo
   pthread_mutex_unlock(&ev_guard);
   if(reports++<16)LOG("WINDOWS_EV_REQUEST requested=%d nativeStatus=%d nativeEV=%d",req,status,(int32_t)get32(ctx,0x12c4));
  }
- if(ctx&&(type==17||type==21||type==40||type==47)&&talkman_windows_aec_mode_v1()&&front_face_enabled())
-  front_face_update(ctx,type,parameter);
+ if(ctx&&(type==17||type==21||type==40||type==47)&&talkman_windows_aec_mode_v1())
+  face_update(ctx,type,parameter);
  if(!ctx||(!status&&type!=35&&type!=2)||(type!=2&&type!=16&&type!=35&&type!=40&&type!=42&&type!=57))return;
  if(type==16&&parameter){
   uint32_t lo=get32(parameter,8),hi=get32(parameter,12);unsigned slot=4;

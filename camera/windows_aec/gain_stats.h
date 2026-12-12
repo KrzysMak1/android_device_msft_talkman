@@ -47,4 +47,42 @@ static inline uint32_t talkman_gain_stats_update(struct talkman_gain_stats_histo
     return history->consecutive == 3 ? (uint32_t)(isp_gain * 256.f + .5f) : 0;
 }
 
+
+/* Windows ConvertExposureStatsToNokiaStats (qccamcore 0x539028) forces
+ * LastExposurePending to FALSE once m_framePendingCounter exceeds 10 (log
+ * "NokiaElfsPlugIn: m_framePendingCounter > 10"), so NIPS is never starved by
+ * a permanently pending frame. Android has no per-frame embedded exposure to
+ * compare, only the PROGRAM filter above; on the phone that filter stayed
+ * "unsettled" in steady state (the ISP program is re-queued every frame), so
+ * the original AEC got almost no statistics. This opt-in watchdog
+ * (persist.camera.talkman.wingainstatswd=1, default off) mirrors the Windows
+ * counter: after TALKMAN_GAIN_STATS_PENDING_MAX consecutive rejected frames the
+ * next frame is accepted in the ISP-effective domain (sensor DG 1x, ISP
+ * residual 1.0, finite effective gain), exactly the domain the filter would
+ * have returned. Returns the Q8 digital gain, or 0 to keep skipping the frame.
+ * `digital_q8` is the result of talkman_gain_stats_update(). */
+#define TALKMAN_GAIN_STATS_PENDING_MAX 10u
+static inline uint32_t talkman_gain_stats_watchdog(unsigned *pending, uint32_t digital_q8,
+    const struct talkman_gain_snapshot *gain, const struct talkman_isp_program_snapshot *isp)
+{
+    if (!pending)
+        return digital_q8;
+    if (digital_q8 || !isp) {
+        *pending = 0;
+        return digital_q8;
+    }
+    if (++*pending <= TALKMAN_GAIN_STATS_PENDING_MAX)
+        return 0;
+    *pending = 0; /* Windows: m_framePendingCounter = 0 together with the forced FALSE */
+    if (!isp->generation || !isp->last_submit_us || gain->version != 1 ||
+        gain->analog_q8 < 256 || gain->analog_q8 > 2048 || gain->digital_q8 != 256 ||
+        isp->residual_bits != 0x3f800000u)
+        return 0;
+    float isp_gain;
+    memcpy(&isp_gain, &isp->effective_bits, sizeof(isp_gain));
+    if (!(isp_gain >= 1.f && isp_gain <= 16.f))
+        return 0;
+    return (uint32_t)(isp_gain * 256.f + .5f);
+}
+
 #endif

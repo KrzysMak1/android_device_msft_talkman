@@ -7,7 +7,7 @@
  * Kelvin mode6, ordinary preview controls. No arbitrary sensor profile or face/flash input
  * or applied-frame claim.
  */
-struct original_awb_engine {uintptr_t tuning,adapter,statistics,settings;};
+struct original_awb_engine {uintptr_t tuning,adapter,statistics,settings;int re16_controls;};
 typedef uintptr_t (*awb_f8)(uintptr_t,uintptr_t,uintptr_t,uintptr_t,uintptr_t,uintptr_t,uintptr_t,uintptr_t);
 static int original_awb_reset(struct original_awb_engine *e){
  if(e->adapter){FN(f1,0x497354)(e->adapter);pool_free((void *)e->adapter);e->adapter=0;}
@@ -61,8 +61,13 @@ static int original_awb_statistics(struct original_awb_engine *e,const struct ta
 static int original_awb_frame(struct original_awb_engine *e,const struct talkman_awb_request *q,struct talkman_awb_reply *r){
  int status=original_awb_statistics(e,q);if(status)return status;
  const struct talkman_awb_grid *g=&q->grid;uintptr_t s=e->statistics;
- uint64_t effective=(uint64_t)q->exposure_us*q->analog_q8*q->digital_q8/65536u;
- uint32_t exposure[2]={0,(uint32_t)effective},controls[4]={q->preview_control,0,0,0};
+ /* 0x4977b8 reads only exposure[0]. A zero selects the aperture table
+  * installed by 0x497af0 from the profile's tuning, with 2.2 as fallback.
+  * In the standalone no-flash experiment the zero control selects the
+  * normal solver branch. Mode 1 disables skipping without relying on the
+  * unbound skip/reset metadata at input+0x13c/+0x140. */
+ uint32_t exposure[2]={0,0},controls[4]={q->preview_control,0,0,0};
+ if(e->re16_controls){controls[0]=0;controls[1]=1;}
  uintptr_t input=FN(f1,0x4942ac)(s);
  /* Original settings ABI: AWB mode at+ac, Kelvin at+b0. Modes1..5
   * execute the original factory preset responses. Mode6 original

@@ -27,7 +27,7 @@ struct ltm_frame {
     float strength, tone_strength;
     uint64_t time_us;
     unsigned reports;
-    int restore;
+    int restore, re16;
 };
 
 static struct ltm_frame slots[8];
@@ -38,6 +38,17 @@ static int enabled(const char *key)
     char value[PROP_VALUE_MAX] = {0};
     __system_property_get(key, value);
     return value[0] == '1' && !value[1];
+}
+
+#define RE16_LTM_PROPERTY "persist.vendor.camera.talkman.re16.ltm"
+
+static int32_t ltm_blend_i32(const void *chroma, unsigned off_a, unsigned off_b, float weight)
+{
+    float fb = 1.f - weight;
+    float fa = 1.f - fb;
+    int32_t a = (int32_t)tone_word(chroma, off_a);
+    int32_t b = (int32_t)tone_word(chroma, off_b);
+    return (int32_t)((float)a * fa + (float)b * fb + .5f);
 }
 
 static uint64_t now_us(void)
@@ -142,31 +153,53 @@ EXPORT int talkman_ltm_aec(void *module, void *ctx, void *event, event_fn origin
         }
     }
     if (slot && chroma) {
-        if (slot->chromatix != chroma || slot->session != session || now - slot->time_us > 250000u)
+        int re16 = enabled(RE16_LTM_PROPERTY);
+        if (slot->chromatix != chroma || slot->session != session ||
+            slot->re16 != re16 || now - slot->time_us > 250000u)
             *slot = (struct ltm_frame){.context = ctx, .chromatix = chroma,
-                                      .session = session, .restore = slot->restore};
+                                      .session = session, .restore = slot->restore,
+                                      .re16 = re16};
         if (!slot->frames || (int32_t)(aec.frame - slot->aec.frame) > 0) {
             if (slot->frames < 20)
                 ++slot->frames;
             float weight;
             memcpy(&weight, (const uint8_t *)chroma + 0xe4c8, sizeof(weight));
             if (weight >= 0 && weight <= 1) {
-                unsigned gts = (unsigned)((1.f - (1.f - weight)) * 256 + (1.f - weight) * 320 + .5f);
+                unsigned gts, gain_start, gain_end;
+                int dlux_start, dlux_end;
+                if (re16) {
+                    int32_t bgts = ltm_blend_i32(chroma, 0xe7b0, 0xe4d4, weight);
+                    int32_t bgs = ltm_blend_i32(chroma, 0xe7b4, 0xe4d8, weight);
+                    int32_t bge = ltm_blend_i32(chroma, 0xe7b8, 0xe4dc, weight);
+                    gts = bgts > 0 ? (unsigned)bgts : 0u;
+                    gain_start = bgs > 0 ? (unsigned)bgs : 0u;
+                    gain_end = bge > 0 ? (unsigned)bge : 0u;
+                    dlux_start = ltm_blend_i32(chroma, 0xe7bc, 0xe4e0, weight);
+                    dlux_end = ltm_blend_i32(chroma, 0xe7c0, 0xe4e4, weight);
+                } else {
+                    gts = (unsigned)((1.f - (1.f - weight)) * 256 + (1.f - weight) * 320 + .5f);
+                    gain_start = 461u;
+                    gain_end = 4096u;
+                    dlux_start = 5;
+                    dlux_end = 20;
+                }
                 float product = ((float)ag * dg) / 65536.f;
                 float previous = slot->strength;
                 float previous_tone = slot->tone_strength;
                 int had_tone = slot->tone.aec_frame && slot->tone.aec_frame == slot->aec.frame;
-                slot->strength = windows_ltm_strength(product, aec.index, slot->aec.index,
-                    slot->frames, aec.settled, previous, gts);
+                slot->strength = windows_ltm_strength_params(product, aec.index, slot->aec.index,
+                    slot->frames, aec.settled, previous, gts, gain_start, gain_end,
+                    dlux_start, dlux_end);
                 if (!tone.epoch) {
                     slot->tone = tone;
                     slot->tone_strength = 0;
                 } else if (tone.epoch != slot->tone.epoch ||
                            (int32_t)(tone.source_frame - slot->tone.source_frame) > 0) {
                     int contiguous = tone.epoch == slot->tone.epoch;
-                    slot->tone_strength = windows_ltm_strength(tone.gain_q8 / 256.f, tone.index,
-                        contiguous ? slot->tone.index : 0, tone.count, tone.settled,
-                        contiguous ? previous_tone : 0, gts);
+                    slot->tone_strength = windows_ltm_strength_params(tone.gain_q8 / 256.f,
+                        tone.index, contiguous ? slot->tone.index : 0, tone.count, tone.settled,
+                        contiguous ? previous_tone : 0, gts, gain_start, gain_end,
+                        dlux_start, dlux_end);
                     slot->tone = tone;
                 } else if (tone_same_result(&tone, &slot->tone)) {
                     slot->tone.aec_frame = aec.frame;
@@ -203,17 +236,27 @@ EXPORT int talkman_ltm_dmi(void *ctx, void *state, writer_fn original)
         return original(ctx, state);
 
     uint64_t now = now_us();
+    int re16 = enabled(RE16_LTM_PROPERTY);
     int replace = enabled("persist.camera.talkman.winltmalgo") &&
-        enabled("persist.camera.talkman.winltm") && frame.time_us &&
+        enabled("persist.camera.talkman.winltm") && frame.time_us && frame.re16 == re16 &&
         now >= frame.time_us && now - frame.time_us <= 250000u &&
         frame.chromatix && rear_profile(ctx, state) == frame.chromatix;
     if (!replace && !frame.restore)
         return original(ctx, state);
 
+    /* libmmcamera_isp_ltm44.so:write_lut_to_dmi (0x3594) writes:
+     *   +0x050 -> DMI 0x20/21 (MC), +0x150 -> 0x22/23 (MS),
+     *   +0x250 -> DMI 0x26/27 (SS), +0x350 -> 0x24/25 (SC),
+     *   +0x450 -> 0x28/29 (mask), +0x550 -> 0x2a/2b (weights).
+     * Legacy pre-RE16 code swapped SC (+0x350) and SS (+0x250). */
     uint32_t *mc = (void *)((uint8_t *)state + 0x50);
-    uint32_t *sc = (void *)((uint8_t *)state + 0x250);
-    uint32_t *ss = (void *)((uint8_t *)state + 0x350);
+    uint32_t *sc = (void *)((uint8_t *)state + (re16 ? 0x350 : 0x250));
+    uint32_t *ss = (void *)((uint8_t *)state + (re16 ? 0x250 : 0x350));
     uint32_t saved_mc[64], saved_sc[64], saved_ss[64];
+    uint8_t *ms = (uint8_t *)state + 0x150;
+    uint8_t *mask = (uint8_t *)state + 0x450;
+    uint8_t *weight = (uint8_t *)state + 0x550;
+    uint32_t saved_ms[64], saved_mask[64], saved_weight[18];
     struct windows_tone_sample sample;
     int windows = replace && frame.tone.epoch && frame.tone.aec_frame == frame.aec.frame &&
         talkman_tone_sample(0, frame.session, &frame.aec, now, &sample) &&
@@ -226,9 +269,21 @@ EXPORT int talkman_ltm_dmi(void *ctx, void *state, writer_fn original)
         windows_ltm_pack(mc, windows_ltm_mc, strength);
         memcpy(sc, windows_ltm_sc, sizeof(saved_sc));
         windows_ltm_pack(ss, windows_ltm_ss, strength);
+        if (re16) {
+            /* Clark load_default_tables (0x4c2a) selects the weights with
+             * is_split. Match Windows 0x5266d6 using the donor topology. */
+            const uint32_t *weights = tone_word(state, 0x3280) ?
+                windows_ltm_weight_1x1 : windows_ltm_weight_3x3;
+            memcpy(saved_ms, ms, sizeof(saved_ms));
+            memcpy(saved_mask, mask, sizeof(saved_mask));
+            memcpy(saved_weight, weight, sizeof(saved_weight));
+            memcpy(ms, windows_ltm_ms, sizeof(saved_ms));
+            memcpy(mask, windows_ltm_mask, sizeof(saved_mask));
+            memcpy(weight, weights, sizeof(saved_weight));
+        }
     }
-    /* Writer 0x3594 normally skips SS after frame 5. Select its full
-     * six-bank path for the experimental queue and the native restore. */
+    /* Writer 0x3594 normally queues only MC and SS after frame 5.
+     * Select its six-bank path for the experimental queue and native restore. */
     uint32_t writer_flags[2], full_write[2] = {0};
     memcpy(writer_flags, (uint8_t *)state + 0x48, sizeof(writer_flags));
     memcpy((uint8_t *)state + 0x48, full_write, sizeof(full_write));
@@ -238,21 +293,27 @@ EXPORT int talkman_ltm_dmi(void *ctx, void *state, writer_fn original)
         memcpy(mc, saved_mc, sizeof(saved_mc));
         memcpy(sc, saved_sc, sizeof(saved_sc));
         memcpy(ss, saved_ss, sizeof(saved_ss));
+        if (re16) {
+            memcpy(ms, saved_ms, sizeof(saved_ms));
+            memcpy(mask, saved_mask, sizeof(saved_mask));
+            memcpy(weight, saved_weight, sizeof(saved_weight));
+        }
     }
     pthread_mutex_lock(&guard);
     slot = find_slot(ctx, 0);
     if (slot) {
-        /* A partial queue failure may have copied some experimental banks. */
+        /* This donor returns 0 even on success. Keep a full restore pending
+         * when the return value cannot rule out a partial queue failure. */
         slot->restore = replace || !status;
         if (replace)
             ++slot->reports;
     }
     pthread_mutex_unlock(&guard);
-    if (status && replace && (frame.reports < 24 || frame.reports % 60 == 0))
-        LOG("WINDOWS_LTM_DMI session=%08x aecSof=%u index=%d AG=%u DG=%u settled=%u frames=%u strength=%.6f SC=windows indexSource=%s windowsSourceFrame=%u windowsGainQ8=%u proxyIndex=%d",
+    if (replace && (frame.reports < 24 || frame.reports % 60 == 0))
+        LOG("WINDOWS_LTM_DMI session=%08x aecSof=%u index=%d AG=%u DG=%u settled=%u frames=%u strength=%.6f SC=windows re16Ltm=%d indexSource=%s windowsSourceFrame=%u windowsGainQ8=%u proxyIndex=%d queue=attempted",
             frame.session, frame.aec.frame, windows ? frame.tone.index : frame.aec.index,
             frame.ag, frame.dg, windows ? frame.tone.settled : frame.aec.settled,
-            windows ? frame.tone.count : frame.frames, strength,
+            windows ? frame.tone.count : frame.frames, strength, re16,
             windows ? "windows" : "clark", windows ? frame.tone.source_frame : 0,
             windows ? frame.tone.gain_q8 : 0, frame.aec.index);
     return status;

@@ -183,6 +183,7 @@ public:
     bool needRotationReprocess();
     bool needReprocess(uint32_t postprocess_mask);
     bool needJpegRotation();
+    bool talkmanHalArcEnabled() const;
     /* R02: true when the still crop (sensor output coords) maps to the whole
      * active array, i.e. no digital zoom. */
     bool talkmanFullFieldOfView(metadata_buffer_t *metadata);
@@ -236,6 +237,8 @@ private:
     int32_t setMobicat();
 
     int32_t getSensorOutputSize(cam_dimension_t &sensor_dim);
+    uint64_t talkmanRoiMapStart() const;
+    void updateTalkmanRoiMap(uint64_t start);
     int32_t setHalFpsRange(const CameraMetadata &settings,
             metadata_buffer_t *hal_metadata);
     int32_t extractSceneMode(const CameraMetadata &frame_settings, uint8_t metaMode,
@@ -359,6 +362,8 @@ private:
 
     /* sensor output size with current stream configuration */
     QCamera3CropRegionMapper mCropRegionMapper;
+    QCamera3CropRegionMapper mLegacyCropRegionMapper;
+    cam_dimension_t mRoiMapRawDim = {};
 
     static const QCameraMap<camera_metadata_enum_android_control_effect_mode_t,
             cam_effect_mode_type> EFFECT_MODES_MAP[];

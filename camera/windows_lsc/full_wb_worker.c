@@ -7,11 +7,19 @@
 #include <android/log.h>
 #include "original_color_math.h"
 static int calculate_full_lsc(const struct lsc_request *request,struct lsc_reply *reply) {
- int direct=request->magic==LSC_ORIGINAL_CCT_MAGIC||request->magic==LSC_ORIGINAL_CCT_META_MAGIC;
+ int direct_lux=request->magic==LSC_ORIGINAL_CCT_LUX_MAGIC||request->magic==LSC_ORIGINAL_CCT_LUX_META_MAGIC;
+ int direct=direct_lux||request->magic==LSC_ORIGINAL_CCT_MAGIC||request->magic==LSC_ORIGINAL_CCT_META_MAGIC;
  if((!direct&&request->magic!=LSC_MAGIC&&request->magic!=LSC_META_MAGIC)||request->gain_q8<256||request->gain_q8>65535)return 1;
  int16_t cct=-1;
- if(direct){if(request->red_q8<1000||request->red_q8>20000||request->blue_q8)return 2;cct=(int16_t)request->red_q8;}
- else {
+ float lux=-1.0f;
+ if(direct){
+  if(request->red_q8<1000||request->red_q8>20000)return 2;
+  if(direct_lux){
+   memcpy(&lux,&request->blue_q8,sizeof(lux));
+   if(!isfinite(lux)||lux<0.0f)return 2;
+  } else if(request->blue_q8)return 2;
+  cct=(int16_t)request->red_q8;
+ } else {
   if(request->red_q8<32||request->red_q8>512||request->blue_q8<32||request->blue_q8>512)return 1;
   int16_t response[2]={(int16_t)request->red_q8,(int16_t)request->blue_q8};uint32_t projection[5]={0xffff,0,0,0,0};
   FN(f3,0x4a785c)((uintptr_t)response,(uintptr_t)projection,awb+0x3a4);
@@ -19,11 +27,10 @@ static int calculate_full_lsc(const struct lsc_request *request,struct lsc_reply
   if(FN(f10,0x4a8048)((uintptr_t)lut,28,256,response[0],256,response[1],~0u,~0u,(uintptr_t)&cct,0))return 2;
   if(cct<1000||cct>20000)return 3;
  }
- /* Native Qualcomm lux_idx is NOT illuminance in lux. Use the original,
-  * explicitly supported gain-based fallback, never mislabel lux_idx as lux.
-  */
- uintptr_t selected=(request->magic==LSC_META_MAGIC||request->magic==LSC_ORIGINAL_CCT_META_MAGIC)?metadata_core:core;
- if(FN(lsc_frame_fn,0x4d5420)(selected,-1.0f,(uint32_t)cct,request->gain_q8,0,0,
+ /* Real NIPS scene illuminance (LuxLevelFloat from AWB+0x48) activates the
+  * priority-1 DCC 0006/03 lux table in 0x4d5420; -1.0f keeps gain fallback. */
+ uintptr_t selected=(request->magic==LSC_META_MAGIC||request->magic==LSC_ORIGINAL_CCT_META_MAGIC||request->magic==LSC_ORIGINAL_CCT_LUX_META_MAGIC)?metadata_core:core;
+ if(FN(lsc_frame_fn,0x4d5420)(selected,lux,(uint32_t)cct,request->gain_q8,0,0,
                    (uintptr_t)empty_analysis,0,0,0,0))return 4;
  const uint8_t *r=(const uint8_t *)(selected+0x5c);
  if(!r[0x14]||*(uint32_t *)(r+0xc)!=17||*(uint32_t *)(r+0x10)!=13)return 5;

@@ -70,8 +70,16 @@ static int query_lsc(unsigned sensor,const struct lsc_request *input,struct lsc_
   if(!isfinite(output->gains[i])||output->gains[i]<.99f||output->gains[i]>=8.0f)return -1;
  return 0;
 }
-int talkman_lsc_query_sensor(unsigned sensor,const struct lsc_request *input,struct lsc_reply *output){return query_lsc(sensor,input,output,input&&(input->magic==LSC_ORIGINAL_CCT_MAGIC||input->magic==LSC_ORIGINAL_CCT_META_MAGIC)?LSC_ORIGINAL_CCT_MAGIC:LSC_MAGIC);}
-int talkman_lsc_metadata_query(unsigned sensor,const struct lsc_request *input,struct lsc_reply *output){return query_lsc(sensor,input,output,input&&(input->magic==LSC_ORIGINAL_CCT_MAGIC||input->magic==LSC_ORIGINAL_CCT_META_MAGIC)?LSC_ORIGINAL_CCT_META_MAGIC:LSC_META_MAGIC);}
+static uint32_t lsc_wire_magic(const struct lsc_request *input,int meta) {
+ if(!input)return meta?LSC_META_MAGIC:LSC_MAGIC;
+ if(input->magic==LSC_ORIGINAL_CCT_LUX_MAGIC||input->magic==LSC_ORIGINAL_CCT_LUX_META_MAGIC)
+  return meta?LSC_ORIGINAL_CCT_LUX_META_MAGIC:LSC_ORIGINAL_CCT_LUX_MAGIC;
+ if(input->magic==LSC_ORIGINAL_CCT_MAGIC||input->magic==LSC_ORIGINAL_CCT_META_MAGIC)
+  return meta?LSC_ORIGINAL_CCT_META_MAGIC:LSC_ORIGINAL_CCT_MAGIC;
+ return meta?LSC_META_MAGIC:LSC_MAGIC;
+}
+int talkman_lsc_query_sensor(unsigned sensor,const struct lsc_request *input,struct lsc_reply *output){return query_lsc(sensor,input,output,lsc_wire_magic(input,0));}
+int talkman_lsc_metadata_query(unsigned sensor,const struct lsc_request *input,struct lsc_reply *output){return query_lsc(sensor,input,output,lsc_wire_magic(input,1));}
 int talkman_lsc_query(const struct lsc_request *input,struct lsc_reply *output){return talkman_lsc_query_sensor(0,input,output);}
 __attribute__((visibility("default")))
 int talkman_color_query(unsigned sensor,const struct color_request *input,struct color_reply *output){

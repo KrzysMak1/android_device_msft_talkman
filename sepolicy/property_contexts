@@ -34,7 +34,9 @@ persist.camera.sensor.debug                   u:object_r:vendor_talkman_camera_p
 persist.camera.stats.debug                    u:object_r:vendor_talkman_camera_prop:s0 exact string
 persist.camera.tnr.preview                    u:object_r:vendor_talkman_camera_prop:s0 exact string
 persist.camera.tnr.video                      u:object_r:vendor_talkman_camera_prop:s0 exact string
+persist.camera.talkman.afroimap               u:object_r:vendor_talkman_camera_prop:s0 exact string
 persist.camera.talkman.                       u:object_r:vendor_talkman_camera_prop:s0 prefix string
+persist.vendor.camera.talkman.re16.           u:object_r:vendor_talkman_camera_prop:s0 prefix string
 persist.hwc.mdpcomp.enable                    u:object_r:vendor_talkman_display_prop:s0 exact string
 ro.vendor.extension_library                   u:object_r:vendor_talkman_perf_prop:s0 exact string
 persist.qcril.disable_retry                   u:object_r:vendor_talkman_qcril_prop:s0 exact string

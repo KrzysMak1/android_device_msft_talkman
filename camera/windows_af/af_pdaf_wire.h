@@ -44,6 +44,31 @@ static inline int af_pd_motor_enabled(void)
           af_pd_property("persist.camera.talkman.pdafprobe")));
 }
 
+static inline int af_pd_win_enabled(void)
+{
+    return af_pd_property("persist.camera.talkman.pdafwin");
+}
+
+static inline unsigned af_pd_min_confidence(void)
+{
+    char value[PROP_VALUE_MAX] = {0};
+    __system_property_get("persist.camera.talkman.pdafconf", value);
+    return af_pd_parse_min_confidence(value);
+}
+
+static inline int af_pd_orient_mode(void)
+{
+    char value[PROP_VALUE_MAX] = {0};
+    __system_property_get("persist.camera.talkman.pdaforient", value);
+    if (value[1] != '\0')
+        return AF_PD_ORIENT_DEFAULT;
+    if (value[0] == '1')
+        return AF_PD_ORIENT_HW_0101;
+    if (value[0] == '2')
+        return AF_PD_ORIENT_SW_FLIP180;
+    return AF_PD_ORIENT_DEFAULT;
+}
+
 static inline uint64_t af_pd_now(void)
 {
     struct timespec now;
@@ -58,7 +83,7 @@ static inline int af_pd_sample_valid(const struct af_pd_sample *sample, uint32_t
     return sample->magic == AF_PD_WIRE_MAGIC && frame && frame == sample->frame &&
         (sample->identity & 0xffff0000u) &&
         (!identity || (sample->identity >> 16) == (identity >> 16)) &&
-        sample->motor <= 1 && sample->layout <= AF_PD_LAYOUT_DCC12 && sample->received_us &&
+        sample->motor <= 1 && sample->layout <= AF_PD_LAYOUT_MAX && sample->received_us &&
         now >= sample->received_us && now - sample->received_us <= AF_PD_MAX_AGE_US;
 }
 

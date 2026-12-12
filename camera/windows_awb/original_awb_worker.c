@@ -2,6 +2,8 @@
 #define main original_lsc_worker_main
 #include "../windows_lsc/native_lsc_worker.c"
 #undef main
+#include <android/log.h>
+#include <sys/system_properties.h>
 #include "original_awb_engine.h"
 #include "completed_awb.h"
 #include "original_kelvin_engine.h"
@@ -68,7 +70,15 @@ int main(int argc,char **argv){
    }else if(size==sizeof(q->wb)&&(q->wb.magic==TALKMAN_AWB_MAGIC||q->wb.magic==TALKMAN_AWB_FULL_REQUEST_MAGIC)){
     int complete_reply=q->wb.magic==TALKMAN_AWB_FULL_REQUEST_MAGIC;q->wb.magic=TALKMAN_AWB_MAGIC;
     if(c->protocol&&c->protocol!=1){close_math_client(c);continue;}
-    if(!c->protocol){int status=c->wb.tuning?original_awb_reset(&c->wb):original_awb_construct(&c->wb);if(status){close_math_client(c);continue;}c->protocol=1;}
+    char value[PROP_VALUE_MAX]={0};
+    __system_property_get("persist.vendor.camera.talkman.re16.awb",value);
+    int re16=value[0]=='1'&&!value[1];
+    if(!c->protocol||c->wb.re16_controls!=re16){
+     int status=c->wb.tuning?original_awb_reset(&c->wb):original_awb_construct(&c->wb);
+     if(status){close_math_client(c);continue;}
+     c->wb.re16_controls=re16;c->protocol=1;
+     __android_log_print(ANDROID_LOG_INFO,"TalkmanWindowsAWB","RE16_AWB_CONTROLS profile=%d enabled=%d control0=%u control1=%u aperture=profile-tuning",front_mode,re16,re16?0u:q->wb.preview_control,re16?1u:0u);
+    }
     talkman_completed_awb_reset(&c->completed_wb);
     struct talkman_awb_reply r={.magic=q->wb.magic,.sequence=q->wb.sequence,.frame=q->wb.frame};r.status=original_awb_frame(&c->wb,&q->wb,&r);
     if(!r.status)talkman_completed_awb_record(&c->completed_wb,front_mode,&q->wb,&r,(const uint8_t *)(c->wb.adapter+8));

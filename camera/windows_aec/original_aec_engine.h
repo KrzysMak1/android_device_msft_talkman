@@ -13,6 +13,7 @@ struct original_aec_engine {
  uintptr_t aec,config,results,commands,caps,hardware;
  struct talkman_aec_limits limits;
  uint32_t factory_iso,configured;
+ int run3a;
  unsigned face_active;
  struct tone_shadow *tone_shadow;
  /* Windows Nips3A bracketing (CNips3A::Run3A tail): frame info object, applied
@@ -33,6 +34,11 @@ static void original_aec_release(struct original_aec_engine *e){
  if(e->configured&&e->wb.settings){FN(f3,0x48bf5c)(e->wb.settings,0,0);memset((void *)e->wb.settings,0,0x3ac);FN(f1,0x48c71c)(e->wb.settings);}
  free((void *)e->commands);free((void *)e->caps);free((void *)e->hardware);if(e->frameinfo)pool_free((void *)e->frameinfo);e->frameinfo=0;free(e->bracket_tuning);e->bracket_tuning=NULL;
  e->aec=e->results=e->config=e->commands=e->caps=e->hardware=0;e->configured=0;e->face_active=0;
+}
+static int original_run3a_enabled(void){
+ char value[PROP_VALUE_MAX]={0};
+ __system_property_get("persist.camera.talkman.run3aglue",value);
+ return !(value[0]=='0'&&!value[1]);
 }
 static int original_bracketing_enabled(void){char v[PROP_VALUE_MAX]={0};__system_property_get("persist.camera.talkman.bracketing",v);return v[0]=='1';}
 static int original_aec_limits_valid(const struct talkman_aec_limits *l){
@@ -88,7 +94,7 @@ static int original_aec_construct(struct original_aec_engine *e,const struct tal
   * this preserves the original physical AG/DG ranges and factory ISP cap. */
  int32_t bounds[5]={0,-1,-1,-1,(int32_t)((uint64_t)iso*l->max_total_q8/256u)};
  if(FN(f3,0x48e490)(s,(uintptr_t)bounds,0))return 8;
- FN(f3,0x48cc5c)(s,0,0);e->limits=*l;e->configured=1;return 0;
+ FN(f3,0x48cc5c)(s,0,0);e->limits=*l;e->run3a=original_run3a_enabled();e->configured=1;return 0;
 }
 /* NokiaElfsPlugIn::EnableAutomaticAECBracketing53e550 for mode 0 (Auto) and 1 (OFF),
  * Windows MFT arguments: TAECBracketingMode 1, ints -1 (the constructor defaults). */
@@ -146,13 +152,14 @@ static int original_aec_frame(struct original_aec_engine *e,const struct talkman
  if(memcmp(&e->limits,&q->limits,sizeof(e->limits)))return 2;
  if(face_active||e->face_active){
   uintptr_t s=e->wb.settings;
-  /* SetAWB/AECRoICoordinates. Override the one-shot setting guard so each
-   * frame uses the current FD input. Zero count clears both solver views. */
-  FN(f4,0x48d970)(s,face_active,(uintptr_t)&face,1);
+  /* The face selector flag (r3=1) yields to the original touch-ROI lock.
+   * Preserve front AWB face metering. The rear switch controls AE only. */
+  if(q->profile==1)
+   FN(f4,0x48d970)(s,face_active,(uintptr_t)&face,1);
   FN(f4,0x48deb4)(s,face_active,(uintptr_t)&face,1);
-  /* The AWB adapter treats count zero as no update. Its signed-negative
-   * path clears the persistent packed ROI count without reading a rectangle. */
-  if(!face_active)
+  /* The AWB adapter treats count zero as no update. Use its explicit
+   * signed-negative path to clear the persistent packed ROI count. */
+  if(q->profile==1&&!face_active)
    FN(f3,0x499478)(e->wb.adapter,UINT32_MAX,0);
   e->face_active=face_active;
  }
@@ -162,10 +169,16 @@ static int original_aec_frame(struct original_aec_engine *e,const struct talkman
   * settings offsets4438dc/e0/e4; native input is the measured n/6 control. */
  float ev=(float)q->ev_sixths/6.f;memcpy((void *)(s+0x10),&ev,4);memcpy((void *)(s+0x1a0),&ev,4);memcpy((void *)(s+0x150),&ev,4);
  ae_w8(d,0xaa,1);ae_w8(d,0xab,1);ae_w8(d,0xac,0);
- const unsigned counters[]={0x54,0x58,0x90,0x94};for(unsigned i=0;i<4;++i)ae_w32(d,counters[i],ae_u32(d,counters[i])+1);
+ /* CNips3A::Run3A 452100:50-84: d+0x54/58/88/8c/90/94/98/9c advance once per frame; d+0xb2/0xb6 take
+  * aStatistics+0x145 (LastExposurePending) and +0x146 (flash). Pending frames never reach this engine
+  * (gain_stats skips them) and flash uses the native route, so both are 0. */
+ const unsigned counters[]={0x54,0x58,0x90,0x94,0x88,0x8c,0x98,0x9c};
+ for(unsigned i=0;i<(e->run3a?8u:4u);++i)ae_w32(d,counters[i],ae_u32(d,counters[i])+1);
+ if(e->run3a){ae_w8(d,0xb2,0);ae_w8(d,0xb6,0);}
  FN(f3,0x4960f0)(d,r+8,0);FN(f3,0x48efa4)(r,e->wb.adapter+8,0);
  uint8_t skip=*(uint8_t *)(e->wb.adapter+0x78);ae_w8(d,0xb7,skip);
- if(!skip){ae_w32(d,0x74,ae_u32(d,0x74)+1);ae_w32(d,0x90,0);ae_w8(d,0xb4,0);}
+ /* Run3A never clears d+0xb4 here: it is the previous AE pass's aec+0x16c, written after AE below. */
+ if(!skip){ae_w32(d,0x74,ae_u32(d,0x74)+1);ae_w32(d,0x90,0);if(!e->run3a)ae_w8(d,0xb4,0);}
  FN(f3,0x4960f0)(d,r+8,0);
  if(*(uint8_t *)(d+0xa4)&&ae_u32(d,0x4c)!=5&&!q->locked){
   FN(f3,0x48cc5c)(s,ae_u32(d,0x3c),0);
@@ -174,8 +187,22 @@ static int original_aec_frame(struct original_aec_engine *e,const struct talkman
   ae_w32(d,0xc,ae_u32(d,0x3c));uint32_t stage=ae_u32(d,0x4c);ae_w8(d,0x15,stage==3||stage==4||stage==5);
   if(*(uint8_t *)(d+0xb5))ae_w8(d,0x14,1);
   FN(f6,0x4891b0)(e->aec,input,s+4,previous,d+8,e->commands+0xa4);
+  /* Run3A 452100:222-241: ISP DG cap by 3A stage d+0x3c (viewfinder 0/1/3 uses s+0x3a0). */
   uint32_t cap=ae_u32(s,*(uint8_t *)(s+0x328)?0x394:0x38c);
+  if(e->run3a){
+   uint32_t mode=ae_u32(d,0x3c);
+   if(mode==0||mode==1||mode==3)cap=ae_u32(s,0x3a0);
+   else if(mode!=2&&mode!=4&&mode!=6&&mode!=7)cap=ae_u32(s,0x39c);
+  }
   FN(f3,0x48ee84)(r,e->aec+0x120,cap);ae_w32(d,0x5c,ae_u32(d,0x5c)+1);ae_w8(d,0xae,0);
+  /* Run3A 452100:236-258 post-AE bookkeeping (0x4929b4 zone feedback and the 0x9c9 flag have no consumer here). */
+  if(e->run3a){
+   if(*(uint8_t *)(d+0x35))ae_w8(d,0x13,0);
+   ae_w8(d,0xaf,0);ae_w32(d,0x88,0);ae_w32(d,0x6c,ae_u32(d,0x6c)+1);
+   if(*(uint8_t *)(d+0xb4))ae_w32(d,0x84,ae_u32(d,0x84)+1);
+   ae_w8(d,0xb4,*(uint8_t *)(e->aec+0x16c));
+   FN(f3,0x4960f0)(d,r+8,0);
+  }
  }
  if(ae_u32(ae_u32(e->aec,8),4))return 3;
  if(ae_u32(e->commands,0x6c)){

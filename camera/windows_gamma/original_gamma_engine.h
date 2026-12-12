@@ -45,8 +45,11 @@ static int original_gamma_construct(struct original_gamma_engine *e,uintptr_t tu
 failed:
     original_gamma_destroy(e); return 2;
 }
-static int original_gamma_frame(struct original_gamma_engine *e,
-        const struct original_gamma_input *q,uint8_t byte_curve[256],
+/* The AE result byte at CResults+0x1950 is independent of the normalized
+ * statistics flag. The PE adapter handles the sign and the in-place LUT
+ * resampling. Callers with an original per-frame AE result can pass its byte. */
+static int original_gamma_frame_with_descriptor(struct original_gamma_engine *e,
+        const struct original_gamma_input *q,uint8_t descriptor_flag,uint8_t byte_curve[256],
         uint16_t rgb_vfe[768])
 {
     if (!e || !e->adapter || !q || !byte_curve || !rgb_vfe ||
@@ -60,6 +63,7 @@ static int original_gamma_frame(struct original_gamma_engine *e,
     uint32_t input[3]={q->normalized_flag,q->analog_q8,q->digital_q8};
     uint32_t control=q->temporal_control;
     memcpy(e->settings+0x150,&q->exposure_adjustment,sizeof(float));
+    e->descriptor[0x0c]=descriptor_flag;
     FN(f5,0x48bba8)(e->adapter,(uintptr_t)input,
             (uintptr_t)(e->settings+0x140),(uintptr_t)e->descriptor,
             (uintptr_t)&control);
@@ -71,5 +75,11 @@ static int original_gamma_frame(struct original_gamma_engine *e,
     for (unsigned c=0;c<3;++c)
         memcpy(rgb_vfe+c*256,e->block+c*0x400,512);
     return 0;
+}
+static int original_gamma_frame(struct original_gamma_engine *e,
+        const struct original_gamma_input *q,uint8_t byte_curve[256],
+        uint16_t rgb_vfe[768])
+{
+    return original_gamma_frame_with_descriptor(e,q,0,byte_curve,rgb_vfe);
 }
 #endif

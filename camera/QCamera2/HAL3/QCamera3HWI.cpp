@@ -56,6 +56,7 @@
 #include "QCamera3VendorTags.h"
 #include "QCamera2Factory.h"
 #include "TalkmanWindowsSizes.h"
+#include "../../sensors/imx230_long_exposure/native_roi_profile.h"
 #include "TalkmanIsoSharpness.h"
 #include <cutils/properties.h>
 
@@ -906,6 +907,37 @@ int32_t QCamera3HardwareInterface::getSensorOutputSize(cam_dimension_t &sensor_d
     ALOGI("%s: sensor output dimension = %d x %d", __func__, sensor_dim.width, sensor_dim.height);
 
     return rc;
+}
+
+uint64_t QCamera3HardwareInterface::talkmanRoiMapStart() const
+{
+    if (!talkmanNativeModes(mCameraId) ||
+            !property_get_bool(TALKMAN_ROI_MAP_PROP, false) || mInputStream)
+        return 0;
+    for (uint32_t i = 0; i < mStreamConfigInfo.num_streams; ++i) {
+        const cam_stream_type_t type = mStreamConfigInfo.type[i];
+        if (type == CAM_STREAM_TYPE_SNAPSHOT || type == CAM_STREAM_TYPE_RAW)
+            return 0;
+    }
+    const cam_rect_t &active = gCamCapability[mCameraId]->active_array_size;
+    return active.width == 5344 && active.height == 3744 ? talkman_roi_now() : 0;
+}
+
+void QCamera3HardwareInterface::updateTalkmanRoiMap(uint64_t start)
+{
+    if (!start)
+        return;
+    struct talkman_roi_profile profile;
+    const struct talkman_native_mode *mode = talkman_roi_read(start, &profile);
+    if (!mode)
+        return;
+
+    const cam_rect_t &active = gCamCapability[mCameraId]->active_array_size;
+    mCropRegionMapper.update(active.width, active.height, mode->width, mode->height,
+            true, mode->binning);
+    ALOGI("TALKMAN_ROIMAP old=%dx%d new=%ux%u slot=%u gen=%llu",
+            mRoiMapRawDim.width, mRoiMapRawDim.height, mode->width, mode->height,
+            mode->slot, static_cast<unsigned long long>(profile.generation));
 }
 
 /*==============================================================================
@@ -2583,6 +2615,8 @@ int QCamera3HardwareInterface::processCaptureRequest(
                 ? talkman_native_readout(sensor_dim.width, sensor_dim.height) : nullptr;
         mCropRegionMapper.update(active.width, active.height, sensor_dim.width, sensor_dim.height,
                 windowsCrop || nativeReadout, nativeReadout ? nativeReadout->binning : 1);
+        mLegacyCropRegionMapper = mCropRegionMapper;
+        mRoiMapRawDim = sensor_dim;
 
         for (size_t i = 0; i < request->num_output_buffers; i++) {
             const camera3_stream_buffer_t& output = request->output_buffers[i];
@@ -2648,6 +2682,7 @@ int QCamera3HardwareInterface::processCaptureRequest(
         }
 
         //Then start them.
+        const uint64_t roiMapStart = talkmanRoiMapStart();
         CDBG_HIGH("%s: Start META Channel", __func__);
         rc = mMetadataChannel->start();
         if (rc < 0) {
@@ -2715,6 +2750,7 @@ int QCamera3HardwareInterface::processCaptureRequest(
                 return rc;
             }
         }
+        updateTalkmanRoiMap(roiMapStart);
         mWokenUpByDaemon = false;
         mPendingRequest = 0;
         mFirstConfiguration = false;
@@ -3249,6 +3285,11 @@ int QCamera3HardwareInterface::flush()
 
     mFlush = false;
 
+    // A restart needs confirmation for its own stream-on transaction.
+    mCropRegionMapper = mLegacyCropRegionMapper;
+    const uint64_t roiMapStart = !mFirstConfiguration && !mFirstRequest
+            ? talkmanRoiMapStart() : 0;
+
     // Start the Streams/Channels
     int rc = NO_ERROR;
     if (mMetadataChannel) {
@@ -3290,6 +3331,7 @@ int QCamera3HardwareInterface::flush()
         }
     }
 
+    updateTalkmanRoiMap(roiMapStart);
     pthread_mutex_unlock(&mMutex);
 
     return 0;
@@ -7997,6 +8039,14 @@ bool QCamera3HardwareInterface::needReprocess(uint32_t postprocess_mask)
         }
     }
     return needRotationReprocess();
+}
+
+bool QCamera3HardwareInterface::talkmanHalArcEnabled() const
+{
+    // Camera2 RAW goes to the client. Only the internal RAW dump channel
+    // supplies the same-frame RAW cache used by the HAL ARC renderer.
+    return talkmanArcEnabled() && (mRawDumpChannel != NULL ||
+            !property_get_bool("persist.camera.talkman.halarcrawguard", false));
 }
 
 bool QCamera3HardwareInterface::talkmanFullFieldOfView(metadata_buffer_t *metadata)

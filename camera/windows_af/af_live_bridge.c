@@ -25,6 +25,7 @@
 #include "af_lens_command.h"
 #include "af_lens_frame.h"
 #include "af_bf_hpf.h"
+#include "af_caf_controls.h"
 #include "af_measure_cache.h"
 #include "af_rgb_cache.h"
 #include "original_af_ae.h"
@@ -47,7 +48,15 @@ struct af_live {
  struct af_lens_frame lens_frame;
  int frame_gate,windows_hpf,pd_motor,physical_ack,native_pdaf,native_modes,legacy_pdaf;uint32_t pending_terminal;
  struct af_region viewport;int cropped,roi_extended;
- int caf,caf_locked;uint32_t runmode,caf_terminal;uint64_t caf_hold;
+ int caf,caf_locked,caf_busy,caf_rgb;uint32_t runmode,caf_terminal;uint64_t caf_hold;
+ /* RE16 B2/B3: frames spent waiting in phase 2 (restored donor config not yet
+  * echoed by a BF frame), last logged begin() refusal, single-AF ROI fallback. */
+ uint32_t restore_wait;int restore_wait_off;char refusal[28];char refusal_logged[28];int roi_fallback;
+ /* roi_why: why the last ROI request was rejected (0 none, 1 kind/count, 2 outside the sensor).
+  * cfg_stale/stale_cfg: donor config restored by a timed-out restore (not refreshed since);
+  * wait_timeouts/caf_off: consecutive restore timeouts, Windows CAF disabled for the session. */
+ int roi_why,cfg_stale,wait_timeouts,caf_off;uint8_t stale_cfg[0xf8];
+ unsigned pd_grid_misses;
 };
 static struct af_live slots[4];
 static void (*pack)(void *,void *);static void (*focus_status)(void *,int,int);
@@ -65,6 +74,16 @@ static int af_opt_in(const char *property){
 }
 static int af_regions_enabled(void){return af_opt_in("persist.camera.talkman.afregions");}
 static int af_video_enabled(void){return af_opt_in("persist.camera.talkman.afvideocaf");}
+/* Kill-switch props (default ON, "0" disables): unambiguous bug fixes.
+ *  afreadout    restore the Windows session when the sensor readout changes
+ *               even without native modes (RE16 B2a)
+ *  afrestorewait give up an unanswered restore after AF_RESTORE_WAIT_FRAMES (B3) */
+static int af_default_on(const char *property){
+ char value[PROP_VALUE_MAX]={0};__system_property_get(property,value);
+ return strcmp(value,"0")!=0;
+}
+#define AF_RESTORE_WAIT_FRAMES 120u
+#define AF_RESTORE_MAX_TIMEOUTS 2
 #define OIS_RUNTIME "/sys/module/msm_actuator/parameters/talkman_eaca_ois_runtime"
 static int windows_ois_enabled(void){return af_opt_in("persist.camera.talkman.winois");}
 static int windows_ois_send(char command){
@@ -92,6 +111,31 @@ static int af_roi_supported(const struct af_live *s){
 static int af_view_supported(const struct af_live *s){return s->full||(s->cropped&&af_regions_enabled());}
 static struct af_region af_sensor_view(const struct af_live *s){
  return (struct af_region){0,0,get32(s->object,0x3b64),get32(s->object,0x3b60)};
+}
+/* Windows touch/face AF window: 20% x 35% of the viewport (DCC 0AEACA05 AF
+ * block), centred on the touch rectangle and shifted to stay inside the view.
+ * Same normalized centre/size convention as struct af_reply.window. The
+ * engine itself produces this window, but only after its first measured
+ * frame; a command-1 reset reply still carries the 55%x55% default, so the
+ * single-AF BF window must be seeded from the touch here (see begin()). */
+#define AF_TOUCH_WINDOW_W 0.20f
+#define AF_TOUCH_WINDOW_H 0.35f
+static int af_touch_window(const struct af_live *s,float window[4]){
+ if(!s->roi_active)return 0;
+ const struct af_region sensor=af_sensor_view(s);
+ if(!sensor.width||!sensor.height)return 0;
+ struct af_region view=sensor;
+ if(s->cropped&&af_regions_enabled())view=s->viewport;
+ const struct af_region roi=af_region_clip(s->roi,view);
+ if(!roi.width||!roi.height)return 0;
+ const float w=AF_TOUCH_WINDOW_W*((float)view.width/sensor.width),h=AF_TOUCH_WINDOW_H*((float)view.height/sensor.height);
+ const float left=(float)view.x/sensor.width,top=(float)view.y/sensor.height;
+ const float right=left+(float)view.width/sensor.width,bottom=top+(float)view.height/sensor.height;
+ float cx=((float)roi.x+roi.width*.5f)/sensor.width,cy=((float)roi.y+roi.height*.5f)/sensor.height;
+ if(cx<left+w*.5f)cx=left+w*.5f;else if(cx>right-w*.5f)cx=right-w*.5f;
+ if(cy<top+h*.5f)cy=top+h*.5f;else if(cy>bottom-h*.5f)cy=bottom-h*.5f;
+ window[0]=cx;window[1]=cy;window[2]=w;window[3]=h;
+ return 1;
 }
 static struct af_live *find(void *obj,int create){
  for(unsigned i=0;i<4;++i)if(slots[i].object==obj)return slots+i;
@@ -171,15 +215,18 @@ static int exchange(struct af_live *s,struct af_request *q,struct af_reply *r){
  ssize_t sent;
  const int rdi=q->command==2&&af_pd_rdi_enabled();
  const unsigned width=get32(s->object,0x3b64),height=get32(s->object,0x3b60);
- enum af_pd_layout layout=af_pd_rdi_layout(width,height);
+ const int pd_win=af_pd_win_enabled();
+ enum af_pd_layout layout=pd_win?af_pd_rdi_layout_win(width,height):af_pd_rdi_layout(width,height);
  if(rdi){
   if(s->native_pdaf)
    layout=af_pd_native_rdi_layout(width,height);
   else if(s->legacy_pdaf&&width==4992&&height==3744)
-   layout=AF_PD_LAYOUT_FULL; /* v25 mode 0, AF sees the cropped CAMIF view. */
+   layout=pd_win?AF_PD_LAYOUT_FULL_WIN_4992:AF_PD_LAYOUT_FULL; /* v25 mode 0, AF sees the cropped CAMIF view. */
  }
- if(q->command==2&&(layout==AF_PD_LAYOUT_WIDE||(rdi&&layout!=AF_PD_LAYOUT_LEGACY))&&
+ const int pd_layout_ok=layout==AF_PD_LAYOUT_WIDE||(rdi&&layout!=AF_PD_LAYOUT_LEGACY);
+ if(q->command==2&&!q->busy&&pd_layout_ok&&
     af_pd_enabled()&&af_measure_attach_pd(s,q->frame,rdi?layout:AF_PD_LAYOUT_LEGACY,&phase)){
+  s->pd_grid_misses=0;
   /* The normalized Clark position is only a contrast AF seed. An
    * acknowledged DAC plus the existing frame gate is required for phase. */
   phase.motor=s->pd_motor&&s->frame_gate&&s->physical_ack;
@@ -188,6 +235,15 @@ static int exchange(struct af_live *s,struct af_request *q,struct af_reply *r){
   sent=sendmsg(s->fd,&message,MSG_NOSIGNAL);
   wire_bytes+=sizeof(phase);
  }else{
+  if(q->command==2&&!q->busy&&af_pd_enabled()&&af_pd_property("persist.camera.talkman.pdafgrid")){
+   const unsigned misses=++s->pd_grid_misses;
+   if(misses==1||misses%60==0){
+    const unsigned pd_reports=af_measure_pd_reports(s);
+    const char *reason=!pd_layout_ok?"layout-unsupported":!pd_reports?"no-rdi-divert":"frame-unmatched";
+    LOG("PDAF_GRID_MISS frame=%u layout=%u rdi=%d orient=%d pdReports=%u size=%ux%u reason=%s",
+        q->frame,(unsigned)layout,rdi,af_pd_orient_mode(),pd_reports,width,height,reason);
+   }
+  }
   sent=send(s->fd,wire,wire_bytes,MSG_NOSIGNAL);
  }
  if(sent!=(ssize_t)wire_bytes||recv(s->fd,reply,reply_bytes,MSG_TRUNC)!=(ssize_t)reply_bytes){disconnect_worker(s);return -3;}
@@ -218,6 +274,7 @@ static void publish(struct af_live *s,void *out,int status){
  put32(s->object,0xc,(uint32_t)status);focus_status(s->object,status,1);put32(s->object,0x10,(uint32_t)status);pack(s->object,out);
 }
 static void restore(struct af_live *s,void *out,const char *reason,uint32_t frame){
+ s->restore_wait=0;s->roi_fallback=0;s->pd_grid_misses=0;s->restore_wait_off=!af_default_on("persist.camera.talkman.afrestorewait");
  if(s->caf){s->caf_hold=now_us()+2000000u;s->caf=0;s->caf_locked=0;s->caf_terminal=0;}
  s->pending_terminal=0;
  disconnect_worker(s);s->physical_ack=0;s->phase=2;s->frames=s->invalid_frames=0;clear_output(s,out,frame);
@@ -255,6 +312,17 @@ static void publish_result(struct af_live *s,void *out,uint32_t frame,uint32_t s
  if(state!=s->last_status){LOG("ORIGINAL_AF_STATE mode=%s frame=%u state=%u physical=%u inputAccepted=1 generation=%u",s->caf?"continuous":"single",frame,state,s->physical,s->geometry.generation);s->last_status=state;}
  publish(s,out,status);
 }
+/* RE16 B2b: a silent return from begin() left no trace why a tap fell back to
+ * the native AF. Log each distinct reason once (CAF retries every frame). */
+static void begin_refused(struct af_live *s,int caf,const char *why){
+ snprintf(s->refusal,sizeof(s->refusal),"%s",why);
+ /* CAF retries every frame: log a reason once until a begin() succeeds. A tap
+  * (single AF) is rare: log every refusal so each tap leaves a trace. */
+ if(caf){if(!strcmp(s->refusal_logged,why))return;snprintf(s->refusal_logged,sizeof(s->refusal_logged),"%s",why);}
+ LOG("ORIGINAL_AF_BEGIN_REFUSED mode=%s reason=%s objectMode=%u owned=%d full=%d cropped=%d roiOk=%d roiActive=%d roi=%u/%u/%u/%u sensor=%ux%u",
+     caf?"continuous":"single",why,get32(s->object,0x3d5c),s->owned,s->full,s->cropped,s->roi_ok,s->roi_active,
+     s->roi.x,s->roi.y,s->roi.width,s->roi.height,get32(s->object,0x3b64),get32(s->object,0x3b60));
+}
 static int begin(struct af_live *s,void *out,int caf){
  /* The lens range is this module's own calibration (kernel-verified NVM). */
  static uint32_t range_logged;
@@ -269,8 +337,16 @@ static int begin(struct af_live *s,void *out,int caf){
   range_failed_logged=1;
   LOG("LENS_RANGE kernel range unavailable (errno=%d); keeping min=%u max=%u",errno,talkman_af_lens_min(),talkman_af_lens_max());
  }
- if(!utilities()||!s->owned||!af_view_supported(s)||!af_roi_supported(s)||get32(s->object,0x3d5c)!=(caf?3u:2u))return 0;
- uint32_t index=get32(s->object,0x10d4);if(index>999)return 0;
+ const char *why=!utilities()?"utilities":!s->owned?"not-owned":!af_view_supported(s)?"viewport":
+  !af_roi_supported(s)?(s->roi_ok?"extended-roi-disabled":s->roi_why==1?"roi-invalid-request":"roi-outside-sensor"):
+  get32(s->object,0x3d5c)!=(caf?3u:2u)?"mode":(caf&&s->caf_off)?"caf-disabled-after-timeouts":NULL;
+ uint32_t index=get32(s->object,0x10d4);if(!why&&index>999)why="lens-index";
+ /* RE16 B3: do not restart on the stale donor config a timed-out restore left
+  * in 0x3c18; wait until the donor rewrote it (sensor configuration event). */
+ if(!why&&s->cfg_stale){
+  if(!memcmp(s->object+0x3c18+4,s->stale_cfg+4,sizeof(s->stale_cfg)-4))why="config-stale";else s->cfg_stale=0;
+ }
+ if(why){begin_refused(s,caf,why);return 0;}
  s->native_modes=af_pd_property(TALKMAN_NATIVE_MODES_PROP)&&
      native_sensor_flag("talkman_sensor_native_modes_v1");
  s->native_pdaf=s->native_modes&&native_sensor_flag("talkman_sensor_native_pdaf_v1");
@@ -279,17 +355,29 @@ static int begin(struct af_live *s,void *out,int caf){
   s->physical=s->native_modes?
       talkman_af_dac_from_index(index):talkman_af_range_dac_from_index_legacy(index);
  struct af_request q={.command=1,.mode=caf?1u:0u,
-  .controls=caf&&s->runmode==2&&af_video_enabled()?4u:0u};struct af_reply r={0};q.frame=get32(s->object,0x5984);
- if(exchange(s,&q,&r))return 0;
+  .controls=caf?af_caf_controls(s->runmode,af_video_enabled()):0u};struct af_reply r={0};q.frame=get32(s->object,0x5984);
+ const int rc=exchange(s,&q,&r);
+ if(rc){char why[28];snprintf(why,sizeof(why),"worker-exchange-%d",rc);begin_refused(s,caf,why);return 0;}
  struct af_geometry g;
+ /* Single AF after a tap: the command-1 reply is the engine's default
+  * centred window (the touch window only appears after its first measured
+  * frame), so seed the very first BF configuration from the touch window.
+  * Continuous AF already receives it from the engine; no touch = unchanged. */
+ float touch[4];
+ const int touched=!caf&&af_touch_window(s,touch);
+ if(touched)memcpy(r.window,touch,sizeof(touch));
  /* Config IDs are the requesting SOF, not arbitrary generation numbers.
   * The real AF port also uses this field as skip-until-frame scheduling.
   */
- if(af_geometry_make(&g,&r,get32(s->object,0x3b64),get32(s->object,0x3b60),q.frame?q.frame:1)){disconnect_worker(s);return 0;}
+ if(af_geometry_make(&g,&r,get32(s->object,0x3b64),get32(s->object,0x3b60),q.frame?q.frame:1)){begin_refused(s,caf,"geometry");disconnect_worker(s);return 0;}
+ s->refusal[0]=0;s->refusal_logged[0]=0;
  if(!s->phase||s->phase==2)memcpy(s->backup,s->object+0x3c18,0xf8);
- s->geometry=g;s->phase=1;s->frames=s->invalid_frames=0;s->last_frame=0;s->last_status=~0u;
+ s->geometry=g;s->phase=1;s->frames=s->invalid_frames=0;s->last_frame=0;s->last_status=~0u;s->pd_grid_misses=0;
  uint64_t start=now_us();s->deadline=start+6000000u;s->search_deadline=caf?0:start+20000000u;
  s->caf=caf;s->caf_locked=0;s->caf_terminal=0;
+ /* Both opt-in (default off) so each can be A/B tested; single AF never sets them. */
+ s->caf_busy=caf&&af_opt_in("persist.camera.talkman.cafbusy");
+ s->caf_rgb=caf&&af_opt_in("persist.camera.talkman.cafrgb");
  char frame_gate[PROP_VALUE_MAX]={0};__system_property_get("persist.camera.talkman.afframe",frame_gate);
  s->frame_gate=!strcmp(frame_gate,"1");s->pending_terminal=0;
  s->pd_motor=s->frame_gate&&af_pd_motor_enabled();
@@ -300,8 +388,9 @@ static int begin(struct af_live *s,void *out,int caf){
  clear_output(s,out,q.frame);af_geometry_config(&g,s->object+0x3c18);config_output(s);
  if(move(s,&r,q.frame)){restore(s,out,"initial-actuator-ACK",q.frame);return 1;}
  publish(s,out,3);
+ if(touched)LOG("ORIGINAL_AF_TOUCH_WINDOW mode=single window=%.4f/%.4f/%.4f/%.4f",touch[0],touch[1],touch[2],touch[3]);
  if(s->roi_extended)LOG("ORIGINAL_AF_EXTENDED_ROI crop=%d rect=%u/%u/%u/%u",s->cropped,s->roi.x,s->roi.y,s->roi.width,s->roi.height);
- LOG("ORIGINAL_AF_BEGIN mode=%s controls=%u frame=%u physical=%u ROI=%u/%u/%u/%u grid=%ux%u pixels=%u generation=%u touch=%d requested=%u/%u/%u/%u aux=measured-global-histogram-when-matched",caf?"continuous":"single",caf?(s->runmode==2?4u:0u):1u,q.frame,s->physical,g.left,g.top,g.width,g.height,g.h,g.v,g.pixels,g.generation,s->roi_active,s->roi.x,s->roi.y,s->roi.width,s->roi.height);return 1;
+ LOG("ORIGINAL_AF_BEGIN mode=%s controls=%u frame=%u physical=%u ROI=%u/%u/%u/%u grid=%ux%u pixels=%u generation=%u touch=%d requested=%u/%u/%u/%u aux=measured-global-histogram-when-matched",caf?"continuous":"single",caf?q.controls:1u,q.frame,s->physical,g.left,g.top,g.width,g.height,g.h,g.v,g.pixels,g.generation,s->roi_active,s->roi.x,s->roi.y,s->roi.width,s->roi.height);return 1;
 }
 __attribute__((visibility("default")))
 int talkman_af_set(void *parameter,void *out,void *obj,set_fn original){
@@ -321,7 +410,7 @@ int talkman_af_set(void *parameter,void *out,void *obj,set_fn original){
   int previously_owned=s->owned;
   Dl_info info={0};const void *p=(void *)(uintptr_t)get32(parameter,16);
   s->owned=p&&dladdr(p,&info)&&info.dli_fname&&strstr(info.dli_fname,"libactuator_talkman_bu24210_")!=NULL;
-  s->roi_ok=1;s->physical_ack=0;
+  s->roi_ok=1;s->roi_why=0;s->physical_ack=0;s->caf_off=0;s->wait_timeouts=0;
   if(!previously_owned&&windows_ois_enabled())windows_ois_apply(s,s->runmode);
  }
  if(s&&type==13){
@@ -331,6 +420,7 @@ int talkman_af_set(void *parameter,void *out,void *obj,set_fn original){
   struct af_region sensor=af_sensor_view(s),view=sensor,roi={0};
   int expanded=af_regions_enabled()&&s->owned;
   int ok=(expanded?kind<=2:(kind==0||kind==2))&&count<=(expanded?5u:1u);
+  int why_roi=ok?0:1;
   if(s->cropped&&expanded)view=s->viewport;
   if(ok&&count){
    if(expanded){
@@ -342,13 +432,14 @@ int talkman_af_set(void *parameter,void *out,void *obj,set_fn original){
    }else{
     memcpy(&roi,(const uint8_t *)parameter+24,sizeof(roi));
    }
-   ok=af_region_inside(roi,sensor.width,sensor.height);
+   ok=af_region_inside(roi,sensor.width,sensor.height);if(!ok)why_roi=2;
   }
+  if(!ok&&s->roi_fallback&&(s->phase==1||s->phase==3)){ok=1;count=0;memset(&roi,0,sizeof(roi));} /* fallback session: keep ignoring the bad ROI */
   int active=ok&&count!=0;
   if((s->phase==1||s->phase==3)&&(!ok||active!=s->roi_active||
      (active&&memcmp(&roi,&s->roi,sizeof(roi)))))
    restore(s,out,"ROI-change",get32(obj,0x5984));
-  s->roi_ok=ok;s->roi_active=active;s->roi=roi;
+  s->roi_ok=ok;s->roi_active=active;s->roi=roi;s->roi_why=ok?0:why_roi;
   s->roi_extended=expanded&&(kind==1||count>1);
  }
  if(s&&type==21){
@@ -415,18 +506,42 @@ int talkman_af_set(void *parameter,void *out,void *obj,set_fn original){
   if(!s->caf_locked)LOG("ORIGINAL_CAF_LOCK value=1 source=autoFocus terminal=%u phase=%d",s->caf_terminal,s->phase);
   s->caf_locked=1;
  }
- if(s&&type==6&&!s->caf&&enabled()&&begin(s,out,0)){pthread_mutex_unlock(&guard);return 1;}
+ if(s&&type==6&&!s->caf&&enabled()){
+  int started=begin(s,out,0);
+  /* persist.camera.talkman.afroifallback=1 (default off): a tap whose ROI is
+   * outside the CAMIF (HAL mapper still on RAW coordinates, afroimap=0) starts
+   * the Windows single AF on its default centred window instead of handing the
+   * request to the native AF. The ROI is kept ignored while this session runs. */
+  if(!started&&!s->roi_ok&&!strncmp(s->refusal,"roi-",4)&&af_opt_in("persist.camera.talkman.afroifallback")){
+   const int old_ok=s->roi_ok,old_active=s->roi_active,old_fallback=s->roi_fallback;
+   LOG("ORIGINAL_AF_ROI_FALLBACK reason=%s roi=%u/%u/%u/%u sensor=%ux%u ignored=1",s->refusal,s->roi.x,s->roi.y,s->roi.width,s->roi.height,get32(obj,0x3b64),get32(obj,0x3b60));
+   s->roi_ok=1;s->roi_active=0;s->roi_fallback=1;started=begin(s,out,0);
+   if(!started){s->roi_ok=old_ok;s->roi_active=old_active;s->roi_fallback=old_fallback;}
+  }
+  if(started){pthread_mutex_unlock(&guard);return 1;}
+ }
  if(s&&type==6&&enabled())LOG("NATIVE_AF_REQUEST mode=%u owner=%d fullViewport=%d sensor=%ux%u crop=%u/%u/%u/%u pp=%u/%u/%u/%u out=%u/%u",get32(obj,0x3d5c),s->owned,s->full,get32(obj,0x3b64),get32(obj,0x3b60),get32(obj,0x5940),get32(obj,0x5944),get32(obj,0x5948),get32(obj,0x594c),get32(obj,0x5950),get32(obj,0x5954),get32(obj,0x5958),get32(obj,0x595c),get32(obj,0x5960),get32(obj,0x5964));
  unsigned old_width=type==3?get32(obj,0x3b64):0,old_height=type==3?get32(obj,0x3b60):0;
  int result=original(parameter,out,obj);
  if(s&&type==3){
   s->physical_ack=0;memset(&s->aec,0,sizeof(s->aec));s->sensor_start=now_us();
-  if(s->owned&&s->native_modes){
+  /* RE16 B2a: the readout can change while a session started in the other
+   * mode is running (CAF begun while the sensor was still in the 4992x3744
+   * capture mode, native_modes=0 there). The BF grid then never matches the
+   * session geometry. Restore for every owned session, not only native modes
+   * (afreadout=0 keeps the old native-modes-only behaviour). */
+  if(s->owned&&(s->native_modes||af_default_on("persist.camera.talkman.afreadout"))){
    unsigned width=get32(obj,0x3b64),height=get32(obj,0x3b60);
    if(width!=old_width||height!=old_height){
-    LOG("NATIVE_AF_READOUT from=%ux%u to=%ux%u mode=%u",
-        old_width,old_height,width,height,get32(obj,0x3d5c));
-    if(s->phase==1||s->phase==3){
+    if(enabled())LOG("NATIVE_AF_READOUT from=%ux%u to=%ux%u mode=%u nativeModes=%d phase=%d caf=%d",
+        old_width,old_height,width,height,get32(obj,0x3d5c),s->native_modes,s->phase,s->caf);
+    s->cfg_stale=0;   /* the donor just rebuilt its configuration for the new readout */
+    /* Without native modes only a CAF session is restored: a locked single
+     * (tap) AF in phase 3 would sit in phase 2 publishing "AF failed" to the
+     * HAL while the photo is taken. Phase 2 itself must also pick up the new
+     * donor config (preview -> capture -> preview before the BF echoed). */
+    const int running=(s->phase==1||s->phase==3)&&(s->native_modes||s->caf);
+    if(running||s->phase==2){
      /* The saved BF ROI belongs to the old CAMIF. Publish the new
       * donor configuration before requesting another Windows grid. */
      memcpy(s->backup,s->object+0x3c18,sizeof(s->backup));
@@ -459,7 +574,24 @@ void talkman_af_process_live(void *stats,void *out,void *obj,process_fn original
  if(!s||!s->phase){pthread_mutex_unlock(&guard);original(stats,out,obj);return;}
  uint32_t frame=get32(stats,4);const struct talkman_bf_frame *bf=(const void *)(uintptr_t)get32(stats,0x14);
  if(s->phase==2){
-  if((get32(stats,0)&4)&&bf&&bf->config_id==get32(obj,0x3c18)){s->phase=0;pthread_mutex_unlock(&guard);original(stats,out,obj);return;}
+  if((get32(stats,0)&4)&&bf&&bf->config_id==get32(obj,0x3c18)){s->phase=0;s->restore_wait=0;s->wait_timeouts=0;s->cfg_stale=0;pthread_mutex_unlock(&guard);original(stats,out,obj);return;}
+  /* RE16 B3: an unanswered restore (the BF frames never echo the restored
+   * generation, e.g. stale backup after a readout change) used to keep the
+   * session in phase 2 forever: no Windows CAF restart, native AF blocked.
+   * Give up after AF_RESTORE_WAIT_FRAMES and let the native path run; CAF
+   * restarts through the normal begin() after caf_hold. afrestorewait=0 disables. */
+  if(!s->restore_wait_off&&++s->restore_wait>AF_RESTORE_WAIT_FRAMES){
+   LOG("RESTORE_WAIT_TIMEOUT frame=%u waited=%u generation=%u bfGeneration=%u bfGrid=%ux%u timeouts=%d",frame,s->restore_wait,
+       get32(obj,0x3c18),bf?bf->config_id:0,bf?bf->h:0,bf?bf->v:0,s->wait_timeouts+1);
+   /* 0x3c18 still holds the donor config that never matched: remember it so
+    * begin() does not restart on it; repeated timeouts switch Windows CAF off
+    * for the session (native AF continues). */
+   memcpy(s->stale_cfg,s->object+0x3c18,sizeof(s->stale_cfg));s->cfg_stale=1;
+   if(++s->wait_timeouts>=AF_RESTORE_MAX_TIMEOUTS&&!s->caf_off){
+    s->caf_off=1;LOG("CAF_DISABLED_AFTER_TIMEOUTS timeouts=%d windows-caf=off-until-new-session",s->wait_timeouts);
+   }
+   s->phase=0;s->restore_wait=0;pthread_mutex_unlock(&guard);original(stats,out,obj);return;
+  }
   clear_output(s,out,frame);config_output(s);publish(s,out,2);pthread_mutex_unlock(&guard);return;
  }
  if(!enabled()||!af_view_supported(s)||!af_roi_supported(s)||(s->caf&&!caf_enabled())){restore(s,out,"disabled",frame);pthread_mutex_unlock(&guard);return;}
@@ -479,7 +611,7 @@ void talkman_af_process_live(void *stats,void *out,void *obj,process_fn original
  const int motor_ready=now_us()>=s->settling&&
      (!s->frame_gate||af_lens_frame_accept(&s->lens_frame,frame));
  const int new_frame=!s->last_frame||(int32_t)(frame-s->last_frame)>0;
- if(!window_ready||!motor_ready||!new_frame){
+ if(!window_ready||(!motor_ready&&!s->caf_busy)||!new_frame){
   if(++s->invalid_frames>90)restore(s,out,"configuration-or-statistics-timeout",frame);
   else{
    if((s->frames<=3||s->frames%30==0)&&have_bf){
@@ -501,7 +633,7 @@ void talkman_af_process_live(void *stats,void *out,void *obj,process_fn original
   pthread_mutex_unlock(&guard);return;
  }
  s->last_frame=frame;
- if(s->pending_terminal){
+ if(s->pending_terminal&&motor_ready&&(!s->caf_busy||s->caf_locked)){
   uint32_t state=s->pending_terminal;s->pending_terminal=0;
   s->invalid_frames=0;s->deadline=now_us()+6000000u;
   LOG("ORIGINAL_AF_SETTLED frame=%u discardedThrough=%u physical=%u",
@@ -510,7 +642,9 @@ void talkman_af_process_live(void *stats,void *out,void *obj,process_fn original
  }
  struct af_request q={.command=2,.frame=frame,.pixels=s->geometry.pixels,.controls=1};struct af_reply r={0};
  memcpy(&q.bf,bf,sizeof(q.bf));
- if(s->caf){q.mode=1;q.controls=s->runmode==2?4u:0u;}
+ if(s->caf){q.mode=1;q.controls=af_caf_controls(s->runmode,af_video_enabled());}
+ if(s->caf_busy)q.busy=!motor_ready;
+ if(s->caf_rgb)q.flags|=TALKMAN_AF_CAF_RGB;
  if(af_measure_attach_hist(s,&q)<0){pthread_mutex_unlock(&guard);return;}
  if(s->caf&&(!s->rgb_wire||s->rgb_wire->rgb.frame!=frame)){
   /* Original CAF scene/stability logic needs the same-frame RGB grid. */
@@ -522,11 +656,15 @@ void talkman_af_process_live(void *stats,void *out,void *obj,process_fn original
   restore(s,out,exchanged==-7?"posture-source-lost":"original-worker-input",frame);
   pthread_mutex_unlock(&guard);return;
  }
- /* A valid original input is forward progress. Slow real exposure plus a
-  * complete calibrated lens scan can exceed six seconds. Bound missing
-  * input separately from the total search, without forcing a focus success.
+ /* A valid settled input is forward progress. Slow real exposure plus a
+  * calibrated lens scan can exceed six seconds. Busy inputs update the
+  * engine but cannot extend the missing-progress watchdog.
   */
- s->invalid_frames=0;s->deadline=now_us()+6000000u;
+ if(q.busy){
+  if(++s->invalid_frames>90){restore(s,out,"CAF-motor-not-ready",frame);pthread_mutex_unlock(&guard);return;}
+ }else{
+  s->invalid_frames=0;s->deadline=now_us()+6000000u;
+ }
  if(q.flags&32u){
   if(!r.reserved){restore(s,out,"original-analysis-result",frame);pthread_mutex_unlock(&guard);return;}
   if(s->analysis_reports<8){LOG("ORIGINAL_AF_BRIGHTNESS frame=%u bfFrame=%u WBQ8=%u/%u analysisFnv=%08x source=real-global-BHIST wb=latest-measured-session-update",frame,q.frame,q.histogram.response_red,q.histogram.response_blue,r.reserved);++s->analysis_reports;}
@@ -536,8 +674,19 @@ void talkman_af_process_live(void *stats,void *out,void *obj,process_fn original
   restore(s,out,"original-window",frame);pthread_mutex_unlock(&guard);return;
  }
  if(memcmp(&next,&s->geometry,sizeof(next))){next.generation=frame?frame:1;s->geometry=next;af_geometry_config(&next,s->object+0x3c18);config_output(s);LOG("ORIGINAL_AF_WINDOW frame=%u ROI=%u/%u/%u/%u grid=%ux%u pixels=%u generation=%u",frame,next.left,next.top,next.width,next.height,next.h,next.v,next.pixels,next.generation);}
- if(move(s,&r,frame)){restore(s,out,"actuator-ACK",frame);pthread_mutex_unlock(&guard);return;}
  uint32_t state=r.original_result[0];
+ if(q.busy){
+  /* NIPS consumes scene history during motion. Keep the outstanding motor
+   * command and defer the public terminal decision until a settled frame. */
+  if(!s->pending_terminal&&(state==4||state==5))s->pending_terminal=state;
+  if(af_opt_in("persist.camera.talkman.afdiag"))
+   LOG("ORIGINAL_CAF_BUSY frame=%u busy=1 state=%u physical=%u action=%u target=%u dropped=%d",frame,state,q.physical,r.original_result[1],r.original_result[2],(int)(r.original_result[1]!=0));
+  publish(s,out,3);pthread_mutex_unlock(&guard);return;
+ }
+ if(s->caf_busy&&s->pending_terminal){
+  s->caf_terminal=s->pending_terminal;s->pending_terminal=0;
+ }
+ if(move(s,&r,frame)){restore(s,out,"actuator-ACK",frame);pthread_mutex_unlock(&guard);return;}
  if(s->frame_gate&&s->lens_frame.waiting_for_sof&&(state==4||state==5)){
   s->pending_terminal=state;publish(s,out,3);
  }else publish_result(s,out,frame,state);

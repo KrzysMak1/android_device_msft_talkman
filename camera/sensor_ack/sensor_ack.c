@@ -223,6 +223,7 @@ int tlio0(int fd,unsigned long request,void *argument){
 }
 
 #include "sensor_temperature.inc"
+#include "native_roi_observer.inc"
 
 /* The import rewrite always introduces tlit0 and tlcl0 together. The old
  * tlio0 import remains observation-only, even if the property is set. */
@@ -235,23 +236,22 @@ int tlit0(int fd, unsigned long request, void *argument)
 
     int saved = errno;
     pthread_mutex_lock(&temp_guard);
-    int result;
-    if (!temp_enabled()) {
+    const int temperature = temp_enabled();
+    if (!temperature)
         temp_disable();
-        errno = saved;
-        result = tlio0(fd, request, argument);
-        saved = errno;
-    } else {
-        uint32_t generation = ack_prepare(fd);
-        int rear = temp_is_rear(fd, generation);
-        if (!ack_sensor_request(request) && fd == temp_fd)
-            temp_stop("native-release");
-        errno = saved;
-        result = ioctl(fd, (int)request, argument);
-        saved = errno;
-        ack_observe(fd, request, argument, result, generation);
+    const uint32_t generation = temperature || ack_sensor_request(request)
+            ? ack_prepare(fd) : 0;
+    const int rear = (temperature || roi_tables.start) && temp_is_rear(fd, generation);
+    if (temperature && !ack_sensor_request(request) && fd == temp_fd)
+        temp_stop("native-release");
+    errno = saved;
+    const int result = ioctl(fd, (int)request, argument);
+    saved = errno;
+    ack_observe(fd, request, argument, result, generation);
+    if (temperature)
         temp_observe(fd, request, argument, result, rear);
-    }
+    if (roi_tables.start)
+        roi_observe(fd, request, argument, result, rear);
     pthread_mutex_unlock(&temp_guard);
     errno = saved;
     return result;
@@ -270,6 +270,8 @@ int tlcl0(int fd)
     pthread_mutex_lock(&temp_guard);
     if (fd == temp_fd)
         temp_stop("close");
+    if (fd == roi_fd)
+        roi_forget();
     errno = saved;
     int result = TEMP_CLOSE(fd);
     saved = errno;

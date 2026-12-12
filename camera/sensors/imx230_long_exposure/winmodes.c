@@ -5,11 +5,13 @@
 #include <android/log.h>
 #include <cutils/properties.h>
 #include <string.h>
+#include <dlfcn.h>
 #include <fcntl.h>
 #include <unistd.h>
 
 #include "clark_sensor_abi.h"
 #include "winmodes_policy.h"
+#include "native_roi_profile.h"
 
 #define TAG "TalkmanWinModes"
 
@@ -136,6 +138,27 @@ static int pick_with_windows_policy(void *context, unsigned *index)
     return rc;
 }
 
+static void register_roi_tables(const struct ducati_sensor_lib *lib)
+{
+    if (!native_preview_active || !property_get_bool(TALKMAN_ROI_MAP_PROP, 0))
+        return;
+    void *observer = dlopen("libtalkman_sensor_ack.so", RTLD_NOW | RTLD_NOLOAD);
+    if (!observer)
+        return;
+    talkman_roi_register_fn register_tables = (talkman_roi_register_fn)
+            dlsym(observer, "talkman_sensor_roi_tables_v1");
+    if (register_tables) {
+        const struct talkman_roi_tables tables = {
+            .wide = lib->resolutions.setting[talkman_native_mode(11)->slot].regs,
+            .full = lib->resolutions.setting[talkman_native_mode(12)->slot].regs,
+            .start = lib->start.regs,
+            .stop = lib->stop.regs,
+        };
+        register_tables(&tables);
+    }
+    dlclose(observer);
+}
+
 void talkman_winmodes_install(struct ducati_sensor_lib *lib, uintptr_t base)
 {
     const int native = property_get_bool(TALKMAN_NATIVE_MODES_PROP, 0);
@@ -170,6 +193,8 @@ void talkman_winmodes_install(struct ducati_sensor_lib *lib, uintptr_t base)
         __atomic_store_n(&native_modes_installed, !install_native_modes(lib), __ATOMIC_RELEASE);
         __android_log_print(native_modes_installed ? ANDROID_LOG_INFO : ANDROID_LOG_WARN,
             TAG, "NATIVEMODES_INIT installed=%d inck=24000000", native_modes_installed);
+        if (native_modes_installed)
+            register_roi_tables(lib);
         if (!native_modes_installed && !property_get_bool("persist.camera.talkman.winmodes", 0))
             return;
     } else if ((!strcmp(binned, "1") || !strcmp(binned, "2")) &&

@@ -102,12 +102,16 @@ static void af_measure_pd_event(struct af_measure_port *m,const void *event,uint
          af_pd_compact(compact,raw,AF_PD_PACKED_BYTES)==0;
  unsigned report=m->pd_reports++;
  if(report<8||(rdi&&report%120==0)){
-  unsigned phased=0,confident=0;
-  if(usable)af_pd_compact_census(compact,&phased,&confident);
+  const unsigned min_conf=af_pd_min_confidence();
+  unsigned phased=0,confident=0,confident_min=0;
+  if(usable){
+   af_pd_compact_census(compact,&phased,&confident);
+   af_pd_compact_census_min(compact,min_conf,&phased,&confident_min);
+  }
   LOG("PDAF_DIVERT frame=%u type=%u used=%u bytesused=%u capacity=%u usable=%d rdi=%d"
-      " stride=%u phased=%u confident=%u",
+      " stride=%u phased=%u confident=%u confidentMin=%u minConf=%u",
       frame,buffer.type,usable?(stride?stride:5)*(1+AF_PD_CELLS):0,used,capacity,usable,rdi,
-      stride,phased,confident);
+      stride,phased,confident,confident_min,min_conf);
  }
  if(report<8&&af_pd_property("persist.camera.talkman.pdafdiag")){
   LOG("PDAF2_DIVERT id=%08x frame=%u idx=%u memory=%u planes=%u"
@@ -123,6 +127,13 @@ static void af_measure_pd_event(struct af_measure_port *m,const void *event,uint
     .layout=rdi?AF_PD_LAYOUT_PENDING:AF_PD_LAYOUT_LEGACY};
  memcpy(sample->data,compact,sizeof(compact));
  if(rdi&&measure_cond_ok)pthread_cond_broadcast(&measure_ready);
+}
+static unsigned af_measure_pd_reports(struct af_live *s)
+{
+ pthread_mutex_lock(&measure_guard);
+ unsigned reports=measure_ports[s-slots].pd_reports;
+ pthread_mutex_unlock(&measure_guard);
+ return reports;
 }
 static int af_measure_attach_pd(struct af_live *s,uint32_t frame,
                                 enum af_pd_layout layout,struct af_pd_sample *out)

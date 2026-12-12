@@ -221,6 +221,8 @@ persist.camera.talkman.afframe=1
 persist.camera.talkman.afregions=1
 persist.camera.talkman.afvideocaf=1
 persist.camera.talkman.afposture=1
+# RE16: CAF reads the filled RGB planes (+0x110); without it NIPS sees zeros and retriggers every ~6 frames.
+persist.camera.talkman.cafrgb=1
 persist.camera.talkman.winasf=2
 persist.camera.talkman.winwnr=2
 persist.camera.talkman.detail=0

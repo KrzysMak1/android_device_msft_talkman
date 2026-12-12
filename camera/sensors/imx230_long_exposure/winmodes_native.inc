@@ -15,6 +15,7 @@
 #include "../../windows_af/af_pdaf.h"
 #include "native_guard.h"
 #include "native_ready.h"
+#include "pdaf_sensor_regs.h"
 
 static struct ducati_reg native_regs[TALKMAN_NATIVE_MODE_COUNT][256];
 static int native_modes_installed;
@@ -159,6 +160,13 @@ static int merge_native_mode(int fd, const struct talkman_native_mode *mode,
             native_word(table, 0x3156, g.dy))
             return -1;
     }
+    const int dcc_regs = property_get_bool(TALKMAN_PDAF_DCCREGS_PROP, 0);
+    char orient_val[PROPERTY_VALUE_MAX];
+    property_get(TALKMAN_PDAF_ORIENT_PROP, orient_val, "0");
+    const int orient_hw = talkman_pdaf_parse_orient(orient_val) == TALKMAN_PDAF_ORIENT_HW;
+    if ((dcc_regs || orient_hw) &&
+        talkman_pdaf_apply_mode_regs(table, 256, dcc_regs, orient_hw))
+        return -1;
     return 0;
 }
 

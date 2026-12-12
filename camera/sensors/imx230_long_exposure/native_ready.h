@@ -41,8 +41,8 @@ static inline int talkman_native_ready_publish(const char *path)
     return 0;
 }
 
-/* HAL side. Non-zero only while another process holds the write lock. */
-static inline int talkman_native_ready_check(const char *path)
+/* HAL side. Identify the daemon holding the write lock, if any. */
+static inline pid_t talkman_native_ready_pid(const char *path)
 {
     const int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
     if (fd < 0)
@@ -53,7 +53,12 @@ static inline int talkman_native_ready_check(const char *path)
     probe.l_whence = SEEK_SET;
     const int held = !fcntl(fd, F_GETLK, &probe) && probe.l_type == F_WRLCK;
     close(fd);
-    return held;
+    return held ? probe.l_pid : 0;
+}
+
+static inline int talkman_native_ready_check(const char *path)
+{
+    return talkman_native_ready_pid(path) > 0;
 }
 
 #endif

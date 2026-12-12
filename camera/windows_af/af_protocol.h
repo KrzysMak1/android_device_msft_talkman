@@ -7,6 +7,7 @@
 #define TALKMAN_AF_VERSION 4u
 #define TALKMAN_AF_ACCEL_VALID 8u
 #define TALKMAN_AF_POSTURE_LOST 15u
+#define TALKMAN_AF_CAF_RGB 128u /* CAF: AF input uses the 493368 RGB planes (+0x110); persist.camera.talkman.cafrgb */
 /* Explicit original-domain inputs. Unknown optional inputs use the original
  * constructor defaults, never fabricated measurements or native lux_idx as lux.
  * This wire format is private, versioned and has no kernel/hardware operations.

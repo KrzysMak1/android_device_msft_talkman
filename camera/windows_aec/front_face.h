@@ -146,7 +146,7 @@ static inline int talkman_windows_face_input(const struct talkman_aec_request *r
  uint16_t edges[4];
  uint32_t width, height;
  memcpy(edges, request->reserved, sizeof(edges));
- if (request->profile != 1 || !talkman_face_grid_size(&request->statistics.grid, &width, &height) ||
+ if (request->profile > 1 || !talkman_face_grid_size(&request->statistics.grid, &width, &height) ||
      edges[0] >= edges[2] || edges[1] >= edges[3] || edges[2] > width || edges[3] > height)
   return 0;
  /* SaveFaceRoi divides both edges before subtracting. Default TROI weight is zero. */

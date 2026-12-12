@@ -51,11 +51,15 @@ static inline int af_posture_convert(const float acceleration[3], float xyz[3])
     if (!isfinite(magnitude_squared) || magnitude_squared < 0.8f * 0.8f ||
         magnitude_squared > 1.2f * 1.2f)
         return 0;
-    /* Experimental device-axis mapping. NIPS consumes Z; screen-up is +Z
-     * in Android, hence a rear lens pointing up supplies negative Z. */
-    xyz[0] = x;
-    xyz[1] = y;
-    xyz[2] = z;
+    /* NIPS (0x4e6348) adds span * clamp(Z) to the anchor DAC and the NVM span
+     * (the positive upward posture offset stored in the module NVM) is, by VCM physics, the rear lens
+     * pointing UP: gravity pulls the lens toward the sensor, so more current.
+     * Windows sensors report gravity, not acceleration: screen-down (rear lens up) is +1 on Z, while Android's
+     * accelerometer gives -g there. Negate all axes to the Windows
+     * convention (only Z is consumed). */
+    xyz[0] = 0.0f - x; /* not -x: keep +0.0 bytes for a level axis */
+    xyz[1] = 0.0f - y;
+    xyz[2] = 0.0f - z;
     return 1;
 }
 
