@@ -19,6 +19,7 @@ camera/sensors/ducati/ducati_dcc_tables.h
 camera/windows_gamma/windows_base_gamma_data.h
 camera/windows_gamma/windows_ltm_luts.h
 camera/windows_aec/tone_axis.h
+camera/sensors/imx230_long_exposure/pdaf_dcc_regs.h
 nfc/src/libpn547_fw.c
 wifi/WCNSS_cfg.dat
 

@@ -9,6 +9,8 @@
 #include <string.h>
 #include <sys/system_properties.h>
 
+#include "talkman_cpp_re16_data.h"
+
 extern unsigned char talkman_cpp_chromatix_data[0x884c];
 static pthread_once_t init = PTHREAD_ONCE_INIT;
 
@@ -250,25 +252,52 @@ static void configure_wnr_fit(unsigned char *rows, const struct wnr_fit *fit)
     }
 }
 
+static bool re16_cpp_profile(void)
+{
+    /* Common Windows provider for the ordinary rear VF/video/still path.
+     * The HDR/HFR/night slots use additional Clark mode-specific tuning. */
+    const char *profiles[] = {
+        "video", "fullres_vf", "snapshot", "liveshot", "video_4k", "liveshot_video_4k",
+    };
+    for (size_t i = 0; i < sizeof(profiles) / sizeof(profiles[0]); ++i)
+        if (strcmp(TALKMAN_CPP_NAME, profiles[i]) == 0)
+            return true;
+    return false;
+}
+
 static void configure_cpp(void)
 {
     unsigned char *data = talkman_cpp_chromatix_data;
     int asf = data[ASF_CONTROL] == 1 ? property_mode("persist.camera.talkman.winasf") : 0;
     int wnr = data[WNR_CONTROL] == 1 ? property_mode("persist.camera.talkman.winwnr") : 0;
+    bool re16 = re16_cpp_profile() &&
+        property_mode("persist.vendor.camera.talkman.re16.cpp") == 1;
+    bool re16_asf = re16 && data[ASF_CONTROL] == 1;
+    bool re16_wnr = re16 && data[WNR_CONTROL] == 1;
     const bool fullres_vf = strcmp(TALKMAN_CPP_NAME, "fullres_vf") == 0;
-    if (asf == 1)
+    if (re16_asf) {
+        for (size_t i = 0; i < CURVE_ROWS; ++i)
+            memcpy(data + ASF_ROWS + i * ASF_STRIDE, re16_asf_rows[i], sizeof(re16_asf_rows[i]));
+    } else if (asf == 1)
         configure_asf(data + ASF_ROWS, TALKMAN_CPP_VIDEO);
     else if (asf == 2) {
         const struct asf_fit *fit = TALKMAN_CPP_VIDEO ? vf_asf_fit : still_asf_fit;
         configure_asf_fit(data + ASF_ROWS, fullres_vf ? fullres_vf_asf_fit : fit);
     }
-    if (wnr == 1)
+    if (re16_wnr) {
+        for (size_t i = 0; i < CURVE_ROWS; ++i)
+            memcpy(data + WNR_ROWS + i * WNR_STRIDE, re16_wnr_rows[i], sizeof(re16_wnr_rows[i]));
+    } else if (wnr == 1)
         configure_wnr(data + WNR_ROWS);
     else if (wnr == 2) {
         const struct wnr_fit *fit = TALKMAN_CPP_VIDEO && !fullres_vf ? vf_wnr_fit : still_wnr_fit;
         configure_wnr_fit(data + WNR_ROWS, fit);
     }
-    if (asf || wnr)
+    if (re16_asf || re16_wnr)
+        __android_log_print(ANDROID_LOG_INFO, "TalkmanCPP",
+            "TALKMAN_CPP_PROFILE %s re16Asf=%d re16Wnr=%d trigger=aec_gain",
+            TALKMAN_CPP_NAME, re16_asf, re16_wnr);
+    else if (asf || wnr)
         __android_log_print(ANDROID_LOG_INFO, "TalkmanCPP",
             "TALKMAN_CPP_PROFILE %s role=%s asf=%d wnr=%d trigger=aec_gain knots=1,2,4,8,32,64",
             TALKMAN_CPP_NAME, TALKMAN_CPP_VIDEO ? "vf-video" : "still", asf, wnr);
