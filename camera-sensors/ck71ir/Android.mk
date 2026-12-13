@@ -8,7 +8,7 @@ LOCAL_SRC_FILES := sensor_lib_ck71ir.c
 LOCAL_CFLAGS := -std=gnu11 -Wall -Wextra -Werror -fvisibility=hidden
 LOCAL_C_INCLUDES := $(LOCAL_PATH)/../imx230 $(TARGET_KERNEL_SOURCE)/include
 ifeq ($(strip $(CITYMAN_CAMERA_IRIS_DCC)),)
-$(error ck71ir requires CITYMAN_CAMERA_IRIS_DCC pointing to the pinned private 0C086101.dcc)
+$(error ck71ir requires CITYMAN_CAMERA_IRIS_DCC pointing to 0C086101.dcc (vendor/msft/cityman/camera-dcc))
 endif
 cityman_iris_header := $(call local-generated-sources-dir)/ck71ir_registers.generated.h
 LOCAL_GENERATED_SOURCES += $(cityman_iris_header)

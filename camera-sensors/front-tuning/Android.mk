@@ -8,15 +8,14 @@
 #   libchromatix_vs6955_hwqc_<mode>    DCC ISP_HW_QC matrix in all entries
 #   libchromatix_vs6955_common         only with CITYMAN_CAMERA_FRONT_BLACK
 #
-# The DCC matrices are written by gen-front-ccm.py into the build output,
-# never into the tree.  Which set the camera loads is chosen in
+# The DCC matrices are written by gen-front-ccm.py into the build output.  Which set the camera loads is chosen in
 # ../vs6955/Android.mk (CITYMAN_CAMERA_FRONT_CCM) and at runtime with
 # vendor.camera.front.ccm.  Options: README.md and ../vs6955/README.md.
 LOCAL_PATH := $(call my-dir)
 
 ifeq ($(CITYMAN_CAMERA_FRONT_VS6955),true)
 ifeq ($(strip $(CITYMAN_CAMERA_FRONT_DCC)),)
-$(error front-tuning requires CITYMAN_CAMERA_FRONT_DCC pointing to the pinned private 0A214000.dcc)
+$(error front-tuning requires CITYMAN_CAMERA_FRONT_DCC pointing to 0A214000.dcc (vendor/msft/cityman/camera-dcc))
 endif
 
 # mean (default) or 0..5: which of the six DCC matrices.  Part of the

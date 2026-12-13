@@ -131,7 +131,7 @@ CITYMAN_CAMERA_LUMIA20_BINNED=true
 
 # Host (no phone, no Android build)
 export CITYMAN_CAMERA_SENSOR_PROFILE=lumia20 CITYMAN_CAMERA_AF=true \
-       CITYMAN_CAMERA_LUMIA20_DCC=/path/to/private/0AEACA05.dcc
+       CITYMAN_CAMERA_LUMIA20_DCC=/path/to/vendor/msft/cityman/camera-dcc/0AEACA05.dcc
 CITYMAN_CAMERA_LUMIA20_BINNED=true ./test.sh KERNEL ARM_GCC_PREFIX OUT
 CITYMAN_CAMERA_LUMIA20_BINNED=true ./test-consumer.sh KERNEL ARM_GCC_PREFIX ANGLER_VENDOR_LIB OUT
 ```
@@ -167,7 +167,7 @@ reboot (camera services restarted).
    ```sh
    cd android-cityman/build-env-l23
    TARGET="libmmcamera_imx230 CITYMAN_CAMERA_LUMIA20_BINNED=true" ./run-build.sh build-rom.sh
-   # out/target/product/cityman/vendor/lib/libmmcamera_imx230.so (private: DCC data)
+   # out/target/product/cityman/vendor/lib/libmmcamera_imx230.so
    ```
 
 2. Install as a bind mount (`adb root`):
@@ -221,7 +221,7 @@ reboot (camera services restarted).
 - archienz, Talkman lane map 0x0423, 24 MHz MCLK and CCI findings:
   https://github.com/archienz/android_device_msft_talkman, `e33ff2c731ea`.
 - Android4Lumia950 (djokcho, EpicLPer, j0sh1x and the community), Lumia base.
-- Microsoft Lumia 950 XL camera calibration (private DCC, not committed) and
+- Camera module calibration (DCC, in `vendor/msft/cityman/camera-dcc`) and
   the Nubia IMX230 tables (private, comparison only; TheMuppets
   `proprietary_vendor_zte` `010f45bac6a3`).
 - Google angler OPM7.181205.001 camera daemon, used only as a private test

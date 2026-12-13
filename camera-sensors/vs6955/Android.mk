@@ -19,7 +19,7 @@ LOCAL_CFLAGS += -DCITYMAN_FRONT_BLUE_GAIN=$(or $(strip $(CITYMAN_CAMERA_FRONT_BL
 LOCAL_CFLAGS += -DCITYMAN_FRONT_HAVE_COMMON=$(if $(strip $(CITYMAN_CAMERA_FRONT_BLACK)),1,0)
 LOCAL_C_INCLUDES := $(LOCAL_PATH)/../imx230 $(TARGET_KERNEL_SOURCE)/include
 ifeq ($(strip $(CITYMAN_CAMERA_FRONT_DCC)),)
-$(error vs6955 requires CITYMAN_CAMERA_FRONT_DCC pointing to the pinned private 0A214000.dcc)
+$(error vs6955 requires CITYMAN_CAMERA_FRONT_DCC pointing to 0A214000.dcc (vendor/msft/cityman/camera-dcc))
 endif
 cityman_front_header := $(call local-generated-sources-dir)/vs6955_registers.generated.h
 LOCAL_GENERATED_SOURCES += $(cityman_front_header)

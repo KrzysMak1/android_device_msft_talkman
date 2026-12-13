@@ -21,7 +21,7 @@ $(cityman_sensor_header): $(CITYMAN_CAMERA_NUBIA_SENSOR_BLOB) $(LOCAL_PATH)/gene
 	python3 $(PRIVATE_GENERATOR) "$(PRIVATE_BLOB)" "$@"
 else ifeq ($(cityman_sensor_profile),lumia20)
 ifeq ($(strip $(CITYMAN_CAMERA_LUMIA20_DCC)),)
-$(error lumia20 requires CITYMAN_CAMERA_LUMIA20_DCC pointing to the pinned private 0AEACA05.dcc)
+$(error lumia20 requires CITYMAN_CAMERA_LUMIA20_DCC pointing to 0AEACA05.dcc (vendor/msft/cityman/camera-dcc))
 endif
 LOCAL_CFLAGS += -DCITYMAN_CAMERA_LUMIA20
 cityman_sensor_header := $(call local-generated-sources-dir)/lumia20_registers.generated.h

@@ -132,6 +132,12 @@ WCNSS_FILTER_USES_SIBS := true
 BOARD_QTI_CAMERA_32BIT_ONLY := true
 TARGET_PROCESS_SDK_VERSION_OVERRIDE += \
     /vendor/bin/mm-qcamera-daemon=27
+# Camera module tuning files (DCC) in the vendor tree, read at build time by
+# camera-sensors/*/generate-*.py. The environment can point them elsewhere.
+CITYMAN_CAMERA_DCC_DIR ?= vendor/msft/cityman/camera-dcc
+CITYMAN_CAMERA_LUMIA20_DCC ?= $(CITYMAN_CAMERA_DCC_DIR)/0AEACA05.dcc
+CITYMAN_CAMERA_FRONT_DCC ?= $(CITYMAN_CAMERA_DCC_DIR)/0A214000.dcc
+CITYMAN_CAMERA_IRIS_DCC ?= $(CITYMAN_CAMERA_DCC_DIR)/0C086101.dcc
 
 # Charger
 BOARD_CHARGER_ENABLE_SUSPEND := true

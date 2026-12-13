@@ -44,7 +44,8 @@ export CITYMAN_CAMERA_FRONT_DCC=/absolute/path/to/0A214000.dcc
 m libmmcamera_vs6955
 ```
 
-The private DCC and generated header stay outside Git. The result is
+The DCC is in `vendor/msft/cityman/camera-dcc` (the default of
+`CITYMAN_CAMERA_FRONT_DCC`); the generated header stays in the build output. The result is
 `/vendor/lib/libmmcamera_vs6955.so` (32-bit vendor module).
 
 ## Phone test plan
