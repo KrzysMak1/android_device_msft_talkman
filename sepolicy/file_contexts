@@ -131,7 +131,6 @@
 /vendor/bin/lowi-server            u:object_r:location_exec:s0
 /vendor/bin/slim_daemon            u:object_r:location_exec:s0
 
-/vendor/bin/hw/android\.hardware\.dumpstate@1\.0-service.cityman  u:object_r:hal_dumpstate_impl_exec:s0
 /vendor/bin/hw/android\.hardware\.thermal-service\.cityman        u:object_r:hal_thermal_default_exec:s0
 /vendor/bin/hw/android\.hardware\.power-service-qti            u:object_r:hal_power_default_exec:s0
 

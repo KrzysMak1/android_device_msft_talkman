@@ -310,10 +310,6 @@ PRODUCT_PACKAGES += \
     android.hardware.drm@1.0-service \
     android.hardware.drm-service.clearkey
 
-# Dumpstate HAL
-PRODUCT_PACKAGES += \
-    android.hardware.dumpstate@1.0-service.cityman
-
 # For android_filesystem_config.h
 PRODUCT_PACKAGES += \
    fs_config_files
