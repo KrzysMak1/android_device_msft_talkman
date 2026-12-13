@@ -194,3 +194,7 @@
 # Radio HAL wrappers (radio/)
 /(vendor|system/vendor)/bin/hw/android\.hardware\.radio@1\.4-service\.cityman          u:object_r:hal_radio_default_exec:s0
 /(vendor|system/vendor)/bin/hw/android\.hardware\.radio\.config@1\.1-service\.cityman  u:object_r:hal_radio_config_default_exec:s0
+
+# Android 17: AIDL light and memtrack services
+/vendor/bin/hw/android\.hardware\.light-service\.lineage    u:object_r:hal_light_default_exec:s0
+/vendor/bin/hw/vendor\.qti\.hardware\.memtrack-service      u:object_r:hal_memtrack_default_exec:s0

@@ -266,9 +266,7 @@ PRODUCT_PACKAGES += \
     android.hardware.graphics.composer@2.1-service \
     android.hardware.graphics.mapper@2.0-impl \
     hwcomposer.msm8994 \
-    memtrack.msm8994 \
-    android.hardware.memtrack@1.0-impl \
-    android.hardware.memtrack@1.0-service
+    vendor.qti.hardware.memtrack-service
 
 PRODUCT_PROPERTY_OVERRIDES += \
     debug.sf.disable_backpressure=1 \
@@ -405,11 +403,10 @@ PRODUCT_PACKAGES += \
 
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/keylayout/synaptics_rmi4_i2c.idc:$(TARGET_COPY_OUT_SYSTEM)/usr/idc/synaptics_rmi4_i2c.idc
-# Light HAL
+# Light HAL: Android 17 has no HIDL light, the LineageOS AIDL service drives
+# /sys/class/leds/lcd-backlight like lights.cityman did.
 PRODUCT_PACKAGES += \
-    lights.cityman \
-    android.hardware.light@2.0-impl \
-    android.hardware.light@2.0-service
+    android.hardware.light-service.lineage
     
 # MBN
 PRODUCT_COPY_FILES += \
