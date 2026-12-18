@@ -1,0 +1,11 @@
+// Arco 0.5.2, the camera app for this phone (github.com/giannoccarol/cityman-camera,
+// release v0.5.2, sha256 2a9b94bcc549aaeeade5a9c0d753642ee1c92996ba80dbc89e4f4037721fd050).
+// Kept with its own signature, so later releases install over it as updates.
+android_app_import {
+    name: "Arco",
+    apk: "Arco.apk",
+    presigned: true,
+    dex_preopt: {
+        enabled: false,
+    },
+}

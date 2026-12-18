@@ -172,6 +172,10 @@ PRODUCT_PROPERTY_OVERRIDES += \
 PRODUCT_PACKAGES += \
     charger_res_images
 
+# Arco camera app (prebuilt release, updatable from GitHub)
+PRODUCT_PACKAGES += \
+    Arco
+
 # Camera
 # Enable in a dedicated camera image after offline ABI checks and phone-test
 # coordination. The module can always be built explicitly with m.
