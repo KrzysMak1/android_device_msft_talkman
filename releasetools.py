@@ -21,6 +21,7 @@ import re
 def FullOTA_InstallBegin(info):
   OTA_RequireLumia(info)
   OTA_RequireExt4Metadata(info)
+  OTA_RequireCleanFromOlderAndroid(info)
   OTA_ProductLink(info)
   return
 
@@ -58,6 +59,35 @@ def OTA_RequireLumia(info):
 def FullOTA_InstallEnd(info):
   OTA_UpdateFirmware(info)
   OTA_UpdateBootchain(info)
+  return
+
+# Android 17 cannot start on the data of Android 16 or an older ROM, and the
+# Android 16 builds' GApps do not carry over. When the system partition holds
+# an older Android (SDK 36 or lower) and /data still holds Android data, stop
+# before writing anything: the user has to Format Data first. An empty or
+# unreadable system partition, a formatted /data and updates between Android
+# 17 builds pass.
+SYSTEM_BLOCK = "/dev/block/platform/soc.0/f9824900.sdhci/by-name/system"
+USERDATA_BLOCK = "/dev/block/platform/soc.0/f9824900.sdhci/by-name/userdata"
+OLDER_ANDROID_CHECK = (
+    "s=/tmp/cityman-oldsys; d=/data; sdk=; mkdir -p $s; "
+    "if mount -o ro %s $s 2>/dev/null; then "
+    "sdk=$(sed -n 's/^ro.build.version.sdk=//p' $s/system/build.prop $s/build.prop 2>/dev/null | head -n 1); "
+    "umount $s; fi; "
+    "if ! grep -q ' /data ' /proc/mounts; then d=/tmp/cityman-olddata; mkdir -p $d; "
+    "mount -o ro %s $d 2>/dev/null || exit 0; fi; "
+    "r=0; if [ -n \"$sdk\" ] && [ \"$sdk\" -le 36 ] && [ -e $d/system/packages.xml ]; then r=1; fi; "
+    "[ $d = /data ] || umount $d; exit $r" % (SYSTEM_BLOCK, USERDATA_BLOCK))
+
+def OTA_RequireCleanFromOlderAndroid(info):
+  info.script.AppendExtra('ui_print("Checking for Android 16 or older data...");')
+  info.script.AppendExtra(
+      '(run_program("/sbin/sh", "-c", "%s") == 0) || abort("%s");'
+      % (OLDER_ANDROID_CHECK.replace('\\', '\\\\').replace('"', '\\"'),
+         "This is Android 17 and the phone still has the data of Android 16 "
+         "or an older ROM. Android 17 needs a clean install: in TWRP do "
+         "Wipe > Format Data, wipe cache and Dalvik, then flash this zip "
+         "again. Nothing was written."))
   return
 
 # The cache partition is mounted as /metadata, ext4 only. A phone coming from
