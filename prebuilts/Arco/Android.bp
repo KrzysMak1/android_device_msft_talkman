@@ -5,6 +5,9 @@ android_app_import {
     name: "Arco",
     apk: "Arco.apk",
     presigned: true,
+    // Signed with signature v2 and targeting SDK 30 or later: the build must
+    // not touch the APK (check_prebuilt_presigned_apk.py).
+    preprocessed: true,
     dex_preopt: {
         enabled: false,
     },
