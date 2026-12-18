@@ -19,9 +19,10 @@ bluetooth.profile.pan.panu.enabled?=true
 bluetooth.profile.pbap.server.enabled?=true
 bluetooth.profile.sap.server.enabled?=true
 
-# NetBpfLoad on Android 16 checks the kernel version; the 3.10 kernel carries
-# the BPF ABI it needs (BTF, ringbuf, sk_storage, LRU, clsact) as backports.
-ro.bpf.kver_override=5.4.300
+# NetBpfLoad checks the kernel version (Android 16: 5.4, Android 17: 5.10) and
+# init reboots when it fails; the 3.10 kernel carries the BPF ABI it needs (BTF,
+# ringbuf, sk_storage, LRU, clsact) as backports.
+ro.bpf.kver_override=5.10.30
 
 # LineageOS Updater: list of builds in the API v2 format of the LineageOS 23
 # Updater, one file in the ota branch of the device repository, written by
