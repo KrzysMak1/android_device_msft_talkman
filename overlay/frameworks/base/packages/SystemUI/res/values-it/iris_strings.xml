@@ -18,36 +18,36 @@
 <resources xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
 
     <!-- Richiesta biometrica -->
-    <string name="accessibility_retry_face_auth">Riprova lo Sblocco con l\'iride</string>
+    <string name="accessibility_retry_face_auth" product="default">Riprova lo Sblocco con l\'iride</string>
     <string name="accessibility_scanning_face">Scansione dell\'iride</string>
     <string name="biometric_dialog_face_icon_description_authenticating">Ricerca dei tuoi occhi</string>
     <string name="biometric_dialog_face_icon_description_authenticated">Iride autenticata</string>
-    <string name="biometric_dialog_tap_confirm_with_face">Sbloccato con l\'iride</string>
-    <string name="biometric_dialog_tap_confirm_with_face_alt_1">Sbloccato con l\'iride. Premi per continuare.</string>
+    <string name="biometric_dialog_tap_confirm_with_face" product="default">Sbloccato con l\'iride</string>
+    <string name="biometric_dialog_tap_confirm_with_face_alt_1" product="default">Sbloccato con l\'iride. Premi per continuare.</string>
     <string name="biometric_dialog_tap_confirm_with_face_alt_2">Iride riconosciuta. Premi per continuare.</string>
     <string name="biometric_dialog_tap_confirm_with_face_alt_3">Iride riconosciuta. Premi l\'icona Sblocca e continua.</string>
-    <string name="biometric_dialog_tap_confirm_with_face_sfps">Sbloccato con l\'iride. Tocca per continuare.</string>
+    <string name="biometric_dialog_tap_confirm_with_face_sfps" product="default">Sbloccato con l\'iride. Tocca per continuare.</string>
     <string name="retry_face">Riprova autenticazione con l\'iride</string>
 
     <!-- Nuova registrazione -->
-    <string name="face_re_enroll_notification_title">Riconfigura lo Sblocco con l\'iride</string>
-    <string name="face_re_enroll_notification_name">Sblocco con l\'iride</string>
-    <string name="face_re_enroll_dialog_title">Configura lo Sblocco con l\'iride</string>
-    <string name="face_re_enroll_dialog_content">Per riconfigurare lo Sblocco con l\'iride, l\'attuale modello dell\'iride verrà eliminato.\n\nDovrai riconfigurare questa funzionalità per usare l\'iride per sbloccare il telefono.</string>
-    <string name="face_reenroll_failure_dialog_content">Impossibile configurare lo Sblocco con l\'iride. Vai alle Impostazioni e riprova.</string>
+    <string name="face_re_enroll_notification_title" product="default">Riconfigura lo Sblocco con l\'iride</string>
+    <string name="face_re_enroll_notification_name" product="default">Sblocco con l\'iride</string>
+    <string name="face_re_enroll_dialog_title" product="default">Configura lo Sblocco con l\'iride</string>
+    <string name="face_re_enroll_dialog_content" product="default">Per riconfigurare lo Sblocco con l\'iride, l\'attuale modello dell\'iride verrà eliminato.\n\nDovrai riconfigurare questa funzionalità per usare l\'iride per sbloccare il telefono.</string>
+    <string name="face_reenroll_failure_dialog_content" product="default">Impossibile configurare lo Sblocco con l\'iride. Vai alle Impostazioni e riprova.</string>
 
     <!-- Schermata di blocco -->
     <string name="keyguard_face_failed">Iride non riconosciuta</string>
-    <string name="keyguard_face_unlock_unavailable">Sblocco con l\'iride non disponibile</string>
-    <string name="keyguard_face_successful_unlock_swipe">Sbloccato con l\'iride. Scorri verso l\'alto per aprire.</string>
-    <string name="keyguard_face_successful_unlock_confirm_button">Sbloccato con l\'iride. Premi Conferma per continuare.</string>
-    <string name="keyguard_face_successful_unlock_press">Sbloccato con l\'iride. Premi l\'icona Sblocca per aprire.</string>
-    <string name="keyguard_face_successful_unlock_press_alt_1">Sbloccato con l\'iride. Premi per aprire.</string>
+    <string name="keyguard_face_unlock_unavailable" product="default">Sblocco con l\'iride non disponibile</string>
+    <string name="keyguard_face_successful_unlock_swipe" product="default">Sbloccato con l\'iride. Scorri verso l\'alto per aprire.</string>
+    <string name="keyguard_face_successful_unlock_confirm_button" product="default">Sbloccato con l\'iride. Premi Conferma per continuare.</string>
+    <string name="keyguard_face_successful_unlock_press" product="default">Sbloccato con l\'iride. Premi l\'icona Sblocca per aprire.</string>
+    <string name="keyguard_face_successful_unlock_press_alt_1" product="default">Sbloccato con l\'iride. Premi per aprire.</string>
     <string name="keyguard_face_successful_unlock_press_alt_2">Iride riconosciuta. Premi per aprire.</string>
     <string name="keyguard_face_successful_unlock_press_alt_3">Iride riconosciuta. Premi l\'icona Sblocca per aprire.</string>
-    <string name="keyguard_face_successful_unlock">Sbloccato con l\'iride</string>
+    <string name="keyguard_face_successful_unlock" product="default">Sbloccato con l\'iride</string>
     <string name="keyguard_face_successful_unlock_alt1">Iride riconosciuta</string>
-    <string name="accesssibility_keyguard_retry">Scorri verso l\'alto per riprovare lo Sblocco con l\'iride</string>
+    <string name="accesssibility_keyguard_retry" product="default">Scorri verso l\'alto per riprovare lo Sblocco con l\'iride</string>
 
     <!-- Bouncer (res-keyguard) -->
     <string name="bouncer_face_not_recognized">Iride non riconosciuta</string>

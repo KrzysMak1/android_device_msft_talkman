@@ -25,22 +25,22 @@
     <string name="security_settings_face_preference_title_new">Iride</string>
     <string name="security_settings_face_profile_preference_title_new">Iride per lavoro</string>
     <string name="private_space_face_unlock_title_new">Iride per spazio privato</string>
-    <string name="security_settings_face_preference_title">Sblocco con l\'iride</string>
-    <string name="security_settings_face_profile_preference_title">Sblocco con l\'iride per il lavoro</string>
+    <string name="security_settings_face_preference_title" product="default">Sblocco con l\'iride</string>
+    <string name="security_settings_face_profile_preference_title" product="default">Sblocco con l\'iride per il lavoro</string>
 
     <!-- Istruzioni prima della registrazione -->
-    <string name="security_settings_face_enroll_education_title">Come configurare lo Sblocco con l\'iride</string>
-    <string name="security_settings_face_enroll_education_title_accessibility">Configura lo Sblocco con l\'iride</string>
+    <string name="security_settings_face_enroll_education_title" product="default">Come configurare lo Sblocco con l\'iride</string>
+    <string name="security_settings_face_enroll_education_title_accessibility" product="default">Configura lo Sblocco con l\'iride</string>
     <string name="security_settings_face_enroll_education_title_unlock_disabled">Usa la tua iride per l\'autenticazione</string>
     <string name="security_settings_face_enroll_education_message">Tieni il telefono a 25-30 cm dal viso e guarda la parte alta del telefono, dove si trovano la fotocamera per l\'iride e la luce a infrarossi.\n\nTieni gli occhi ben aperti. Se gli occhiali creano riflessi, potrebbe essere necessario toglierli. Lo Sblocco con l\'iride funziona anche al buio grazie alla luce a infrarossi.</string>
     <string name="security_settings_face_enroll_education_message_accessibility" product="default">Tieni il telefono a 25-30 cm dal viso e guarda la parte alta del telefono. Tieni gli occhi aperti fino al termine della configurazione.</string>
-    <string name="security_settings_face_enroll_education_accessibility_dialog_message">Se lo Sblocco con l\'iride (accessibilità) non è attivo, alcuni passaggi di configurazione potrebbero non funzionare correttamente con TalkBack.</string>
+    <string name="security_settings_face_enroll_education_accessibility_dialog_message" product="default">Se lo Sblocco con l\'iride (accessibilità) non è attivo, alcuni passaggi di configurazione potrebbero non funzionare correttamente con TalkBack.</string>
 
     <!-- Introduzione -->
-    <string name="security_settings_face_enroll_introduction_title">Sblocca con l\'iride</string>
+    <string name="security_settings_face_enroll_introduction_title" product="default">Sblocca con l\'iride</string>
     <string name="security_settings_face_enroll_introduction_title_unlock_disabled">Usa la tua iride per l\'autenticazione</string>
-    <string name="security_settings_face_enroll_introduction_message_unlock_disabled">Usa la tua iride per sbloccare il telefono.\n\nNota: non puoi usare la tua iride per sbloccare questo dispositivo. Per ulteriori informazioni, contatta l\'amministratore della tua organizzazione.</string>
-    <string name="security_settings_face_enroll_introduction_message_setup">Usa la tua iride per sbloccare il telefono</string>
+    <string name="security_settings_face_enroll_introduction_message_unlock_disabled" product="default">Usa la tua iride per sbloccare il telefono.\n\nNota: non puoi usare la tua iride per sbloccare questo dispositivo. Per ulteriori informazioni, contatta l\'amministratore della tua organizzazione.</string>
+    <string name="security_settings_face_enroll_introduction_message_setup" product="default">Usa la tua iride per sbloccare il telefono</string>
     <string name="security_settings_face_enroll_introduction_message" product="default">Usa la tua iride per sbloccare il telefono. Le app che richiedono una biometria più sicura, come quelle bancarie e di pagamento, non possono usare lo Sblocco con l\'iride.</string>
     <string name="security_settings_face_enroll_introduction_message_class3" product="default">Usa la tua iride per sbloccare il telefono o per l\'autenticazione nelle app, ad esempio per accedere alle app o approvare un acquisto</string>
     <string name="security_settings_face_enroll_introduction_info_title">Ricorda</string>
@@ -61,24 +61,24 @@
     <string name="security_settings_face_enroll_error_timeout_dialog_message">Hai raggiunto il tempo limite per la registrazione dell\'iride. Riprova.</string>
     <string name="security_settings_face_enroll_error_generic_dialog_message">Registrazione dell\'iride non riuscita.</string>
     <string name="security_settings_face_enroll_finish_title">Fatto. L\'iride è stata aggiunta.</string>
-    <string name="security_settings_face_enroll_should_re_enroll_title">Migliora le prestazioni dello Sblocco con l\'iride</string>
-    <string name="security_settings_face_enroll_should_re_enroll_subtitle">Riconfigura lo Sblocco con l\'iride</string>
-    <string name="security_settings_face_enroll_must_re_enroll_title">Riconfigura lo Sblocco con l\'iride</string>
-    <string name="security_settings_face_enroll_improve_face_alert_title">Configura lo Sblocco con l\'iride</string>
-    <string name="security_settings_face_enroll_improve_face_alert_body">Elimina l\'attuale modello dell\'iride per riconfigurare lo Sblocco con l\'iride.\n\nIl modello dell\'iride verrà eliminato definitivamente.\n\nDopo l\'eliminazione dovrai usare il PIN, la sequenza o la password per sbloccare il telefono o eseguire l\'autenticazione nelle app.</string>
+    <string name="security_settings_face_enroll_should_re_enroll_title" product="default">Migliora le prestazioni dello Sblocco con l\'iride</string>
+    <string name="security_settings_face_enroll_should_re_enroll_subtitle" product="default">Riconfigura lo Sblocco con l\'iride</string>
+    <string name="security_settings_face_enroll_must_re_enroll_title" product="default">Riconfigura lo Sblocco con l\'iride</string>
+    <string name="security_settings_face_enroll_improve_face_alert_title" product="default">Configura lo Sblocco con l\'iride</string>
+    <string name="security_settings_face_enroll_improve_face_alert_body" product="default">Elimina l\'attuale modello dell\'iride per riconfigurare lo Sblocco con l\'iride.\n\nIl modello dell\'iride verrà eliminato definitivamente.\n\nDopo l\'eliminazione dovrai usare il PIN, la sequenza o la password per sbloccare il telefono o eseguire l\'autenticazione nelle app.</string>
 
     <!-- Pagina delle impostazioni dello Sblocco con l'iride -->
-    <string name="security_settings_face_settings_use_face_category">Usa lo Sblocco con l\'iride per</string>
+    <string name="security_settings_face_settings_use_face_category" product="default">Usa lo Sblocco con l\'iride per</string>
     <string name="security_settings_face_settings_face_category">Iride</string>
     <string name="security_settings_face_settings_use_face_to_category">Con l\'iride:</string>
-    <string name="security_settings_face_settings_preferences_category">Quando usi lo Sblocco con l\'iride</string>
-    <string name="security_settings_face_settings_require_confirmation_details">Chiedi sempre conferma se viene usato lo Sblocco con l\'iride nelle app</string>
+    <string name="security_settings_face_settings_preferences_category" product="default">Quando usi lo Sblocco con l\'iride</string>
+    <string name="security_settings_face_settings_require_confirmation_details" product="default">Chiedi sempre conferma se viene usato lo Sblocco con l\'iride nelle app</string>
     <string name="security_settings_face_settings_remove_face_model">Elimina il modello dell\'iride</string>
-    <string name="security_settings_face_settings_enroll">Configura lo Sblocco con l\'iride</string>
+    <string name="security_settings_face_settings_enroll" product="default">Configura lo Sblocco con l\'iride</string>
     <string name="security_settings_face_settings_remove_dialog_title">Eliminare il modello dell\'iride?</string>
-    <string name="security_settings_face_settings_remove_dialog_details">Il modello dell\'iride verrà eliminato definitivamente.\n\nDopo l\'eliminazione dovrai usare il PIN, la sequenza o la password per sbloccare il telefono o eseguire l\'autenticazione nelle app.</string>
-    <string name="security_settings_face_settings_remove_dialog_details_convenience">Il modello dell\'iride verrà eliminato definitivamente.\n\nDopo l\'eliminazione dovrai usare il PIN, la sequenza o la password per sbloccare il telefono.</string>
-    <string name="security_settings_face_settings_context_subtitle">Usa lo Sblocco con l\'iride per sbloccare il tuo telefono</string>
+    <string name="security_settings_face_settings_remove_dialog_details" product="default">Il modello dell\'iride verrà eliminato definitivamente.\n\nDopo l\'eliminazione dovrai usare il PIN, la sequenza o la password per sbloccare il telefono o eseguire l\'autenticazione nelle app.</string>
+    <string name="security_settings_face_settings_remove_dialog_details_convenience" product="default">Il modello dell\'iride verrà eliminato definitivamente.\n\nDopo l\'eliminazione dovrai usare il PIN, la sequenza o la password per sbloccare il telefono.</string>
+    <string name="security_settings_face_settings_context_subtitle" product="default">Usa lo Sblocco con l\'iride per sbloccare il tuo telefono</string>
     <string name="security_settings_face_add">Aggiungi iride</string>
     <string name="security_settings_face_settings_footer" product="default">Usa la tua iride per sbloccare il telefono o per l\'autenticazione nelle app, ad esempio per accedere o approvare un acquisto.\n\nTieni presente che:\nPuoi configurare un solo modello dell\'iride alla volta. Per aggiungerne un altro devi eliminare quello attuale.\n\nSe guardi direttamente il telefono, potresti sbloccarlo anche senza volerlo.\n\nIl tuo telefono può essere sbloccato da un\'altra persona se viene rivolto verso i tuoi occhi aperti.\n\nLo Sblocco con l\'iride potrebbe essere meno sicuro di una sequenza, un PIN o una password efficaci.</string>
     <string name="security_settings_face_settings_footer_attention_not_supported" product="default">Usa la tua iride per sbloccare il telefono o per l\'autenticazione nelle app, ad esempio per accedere o approvare un acquisto.\n\nTieni presente che:\nPuoi configurare un solo modello dell\'iride alla volta. Per aggiungerne un altro devi eliminare quello attuale.\n\nSe guardi direttamente il telefono, potresti sbloccarlo anche senza volerlo.\n\nIl tuo telefono può essere sbloccato da un\'altra persona se viene rivolto verso i tuoi occhi aperti.\n\nLo Sblocco con l\'iride potrebbe essere meno sicuro di una sequenza, un PIN o una password efficaci.</string>
@@ -95,26 +95,26 @@
     <string name="face_unlock_set_unlock_pattern">Sequenza • Iride</string>
     <string name="face_unlock_set_unlock_pin">PIN • Iride</string>
     <string name="face_unlock_set_unlock_password">Password • Iride</string>
-    <string name="face_unlock_skip_face">Continua senza Sblocco con l\'iride</string>
-    <string name="lockpassword_choose_your_password_header_for_face">Scegli password per Sblocco con l\'iride</string>
-    <string name="lockpassword_choose_your_pattern_header_for_face">Scegli sequenza per Sblocco con l\'iride</string>
-    <string name="lockpassword_choose_your_pin_header_for_face">Scegli PIN per Sblocco con l\'iride</string>
-    <string name="unlock_disable_frp_warning_content_pattern_face">"La sequenza protegge il telefono se viene smarrito o rubato.<xliff:g id="EMPTY_LINE">\n\n</xliff:g>Verrà eliminato definitivamente anche il modello dell\'iride. Non potrai usare la tua iride per eseguire l\'autenticazione nelle app."</string>
-    <string name="unlock_disable_frp_warning_content_pin_face">"Il PIN protegge il telefono se viene smarrito o rubato.<xliff:g id="EMPTY_LINE">\n\n</xliff:g>Verrà eliminato definitivamente anche il modello dell\'iride. Non potrai usare la tua iride per eseguire l\'autenticazione nelle app."</string>
-    <string name="unlock_disable_frp_warning_content_password_face">"La password protegge il telefono se viene smarrito o rubato.<xliff:g id="EMPTY_LINE">\n\n</xliff:g>Verrà eliminato definitivamente anche il modello dell\'iride. Non potrai usare la tua iride per eseguire l\'autenticazione nelle app."</string>
+    <string name="face_unlock_skip_face" product="default">Continua senza Sblocco con l\'iride</string>
+    <string name="lockpassword_choose_your_password_header_for_face" product="default">Scegli password per Sblocco con l\'iride</string>
+    <string name="lockpassword_choose_your_pattern_header_for_face" product="default">Scegli sequenza per Sblocco con l\'iride</string>
+    <string name="lockpassword_choose_your_pin_header_for_face" product="default">Scegli PIN per Sblocco con l\'iride</string>
+    <string name="unlock_disable_frp_warning_content_pattern_face" product="default">"La sequenza protegge il telefono se viene smarrito o rubato.<xliff:g id="EMPTY_LINE">\n\n</xliff:g>Verrà eliminato definitivamente anche il modello dell\'iride. Non potrai usare la tua iride per eseguire l\'autenticazione nelle app."</string>
+    <string name="unlock_disable_frp_warning_content_pin_face" product="default">"Il PIN protegge il telefono se viene smarrito o rubato.<xliff:g id="EMPTY_LINE">\n\n</xliff:g>Verrà eliminato definitivamente anche il modello dell\'iride. Non potrai usare la tua iride per eseguire l\'autenticazione nelle app."</string>
+    <string name="unlock_disable_frp_warning_content_password_face" product="default">"La password protegge il telefono se viene smarrito o rubato.<xliff:g id="EMPTY_LINE">\n\n</xliff:g>Verrà eliminato definitivamente anche il modello dell\'iride. Non potrai usare la tua iride per eseguire l\'autenticazione nelle app."</string>
     <string name="unlock_disable_frp_warning_content_unknown_face">"Le funzionalità di protezione del dispositivo non saranno disponibili senza blocco schermo.<xliff:g id="EMPTY_LINE">\n\n</xliff:g>Verrà eliminato definitivamente anche il modello dell\'iride. Non potrai usare la tua iride per eseguire l\'autenticazione nelle app."</string>
-    <string name="unlock_disable_frp_warning_content_face_authbound_keys">"Il tuo blocco schermo e lo Sblocco con l\'iride verranno rimossi.<xliff:g id="EMPTY_LINE_0">\n\n</xliff:g>Il pagamento contactless non sarà disponibile.<xliff:g id="EMPTY_LINE_1">\n\n</xliff:g>Wallet, Google Payments e altre app che richiedono l\'autenticazione potrebbero non funzionare correttamente."</string>
+    <string name="unlock_disable_frp_warning_content_face_authbound_keys" product="default">"Il tuo blocco schermo e lo Sblocco con l\'iride verranno rimossi.<xliff:g id="EMPTY_LINE_0">\n\n</xliff:g>Il pagamento contactless non sarà disponibile.<xliff:g id="EMPTY_LINE_1">\n\n</xliff:g>Wallet, Google Payments e altre app che richiedono l\'autenticazione potrebbero non funzionare correttamente."</string>
 
     <!-- Spazio privato -->
-    <string name="private_space_face_title">Sblocco con l\'iride</string>
-    <string name="private_space_face_unlock_title">Sblocco con l\'iride per lo spazio privato</string>
-    <string name="private_space_face_enroll_introduction_title">Configura lo Sblocco con l\'iride per lo spazio privato</string>
+    <string name="private_space_face_title" product="default">Sblocco con l\'iride</string>
+    <string name="private_space_face_unlock_title" product="default">Sblocco con l\'iride per lo spazio privato</string>
+    <string name="private_space_face_enroll_introduction_title" product="default">Configura lo Sblocco con l\'iride per lo spazio privato</string>
     <string name="private_space_face_enroll_introduction_message">Usa la tua iride per sbloccare lo spazio privato</string>
-    <string name="private_space_face_enroll_introduction_info_looking">Se guardi direttamente il telefono, potresti sbloccare lo spazio privato anche senza volerlo. Il tuo spazio privato può essere sbloccato anche se il dispositivo viene rivolto verso i tuoi occhi aperti.</string>
+    <string name="private_space_face_enroll_introduction_info_looking" product="default">Se guardi direttamente il telefono, potresti sbloccare lo spazio privato anche senza volerlo. Il tuo spazio privato può essere sbloccato anche se il dispositivo viene rivolto verso i tuoi occhi aperti.</string>
     <string name="private_space_face_enroll_introduction_info_less_secure">L\'uso della tua iride per sbloccare lo spazio privato potrebbe essere meno sicuro dell\'uso di una sequenza, un PIN o una password efficaci</string>
     <string name="private_space_face_settings_require_attention_details">Per sbloccare lo spazio privato devi tenere gli occhi aperti. Se gli occhiali creano riflessi, toglili.</string>
-    <string name="private_space_face_settings_footer">Usa la tua iride per sbloccare lo spazio privato.\n\nTieni presente che:\nPuoi configurare un solo modello dell\'iride alla volta. Per aggiungerne un altro devi eliminare quello attuale.\n\nSe guardi direttamente il telefono, potresti sbloccarlo anche senza volerlo.\n\nIl tuo spazio privato può essere sbloccato da un\'altra persona se il dispositivo viene rivolto verso i tuoi occhi aperti.\n\nLo Sblocco con l\'iride potrebbe essere meno sicuro di una sequenza, un PIN o una password efficaci.</string>
-    <string name="private_space_face_settings_require_confirmation_details">Chiedi sempre conferma quando usi lo Sblocco con l\'iride</string>
+    <string name="private_space_face_settings_footer" product="default">Usa la tua iride per sbloccare lo spazio privato.\n\nTieni presente che:\nPuoi configurare un solo modello dell\'iride alla volta. Per aggiungerne un altro devi eliminare quello attuale.\n\nSe guardi direttamente il telefono, potresti sbloccarlo anche senza volerlo.\n\nIl tuo spazio privato può essere sbloccato da un\'altra persona se il dispositivo viene rivolto verso i tuoi occhi aperti.\n\nLo Sblocco con l\'iride potrebbe essere meno sicuro di una sequenza, un PIN o una password efficaci.</string>
+    <string name="private_space_face_settings_require_confirmation_details" product="default">Chiedi sempre conferma quando usi lo Sblocco con l\'iride</string>
 
     <!-- Parole chiave per la ricerca -->
     <string name="keywords_face_unlock">iride, occhi, volto, viso, sblocco, autenticazione, accesso</string>

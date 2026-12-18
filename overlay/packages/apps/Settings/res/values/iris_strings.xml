@@ -26,22 +26,22 @@
     <string name="security_settings_face_preference_title_new">Iris</string>
     <string name="security_settings_face_profile_preference_title_new">Iris for work</string>
     <string name="private_space_face_unlock_title_new">Iris for private space</string>
-    <string name="security_settings_face_preference_title">Iris Unlock</string>
-    <string name="security_settings_face_profile_preference_title">Iris Unlock for work</string>
+    <string name="security_settings_face_preference_title" product="default">Iris Unlock</string>
+    <string name="security_settings_face_profile_preference_title" product="default">Iris Unlock for work</string>
 
     <!-- Education (instructions before enrollment) -->
-    <string name="security_settings_face_enroll_education_title">How to set up Iris Unlock</string>
-    <string name="security_settings_face_enroll_education_title_accessibility">Set up Iris Unlock</string>
+    <string name="security_settings_face_enroll_education_title" product="default">How to set up Iris Unlock</string>
+    <string name="security_settings_face_enroll_education_title_accessibility" product="default">Set up Iris Unlock</string>
     <string name="security_settings_face_enroll_education_title_unlock_disabled">Use your iris to authenticate</string>
     <string name="security_settings_face_enroll_education_message">Hold the phone 25–30 cm (10–12 in) from your face and look at the top of the phone, where the iris camera and the infrared light are.\n\nKeep your eyes wide open. If your glasses cause reflections, you may need to take them off. Iris Unlock also works in the dark thanks to infrared light.</string>
     <string name="security_settings_face_enroll_education_message_accessibility" product="default">Hold the phone 25–30 cm (10–12 in) from your face and look at the top of the phone. Keep your eyes open until setup is complete.</string>
-    <string name="security_settings_face_enroll_education_accessibility_dialog_message">If accessibility Iris Unlock is turned off, some setup steps may not work properly with TalkBack.</string>
+    <string name="security_settings_face_enroll_education_accessibility_dialog_message" product="default">If accessibility Iris Unlock is turned off, some setup steps may not work properly with TalkBack.</string>
 
     <!-- Introduction -->
-    <string name="security_settings_face_enroll_introduction_title">Unlock with your iris</string>
+    <string name="security_settings_face_enroll_introduction_title" product="default">Unlock with your iris</string>
     <string name="security_settings_face_enroll_introduction_title_unlock_disabled">Use your iris to authenticate</string>
-    <string name="security_settings_face_enroll_introduction_message_unlock_disabled">Use your iris to unlock your phone.\n\nNote: You can’t use your iris to unlock this device. For more information, contact your organization’s admin.</string>
-    <string name="security_settings_face_enroll_introduction_message_setup">Use your iris to unlock your phone</string>
+    <string name="security_settings_face_enroll_introduction_message_unlock_disabled" product="default">Use your iris to unlock your phone.\n\nNote: You can’t use your iris to unlock this device. For more information, contact your organization’s admin.</string>
+    <string name="security_settings_face_enroll_introduction_message_setup" product="default">Use your iris to unlock your phone</string>
     <string name="security_settings_face_enroll_introduction_message" product="default">Use your iris to unlock your phone. Apps that need a strong biometric, like banking and payment apps, can’t use Iris Unlock.</string>
     <string name="security_settings_face_enroll_introduction_message_class3" product="default">Use your iris to unlock your phone or for authentication in apps, like when you sign in to apps or approve a purchase</string>
     <string name="security_settings_face_enroll_introduction_info_title">Keep in mind</string>
@@ -62,24 +62,24 @@
     <string name="security_settings_face_enroll_error_timeout_dialog_message">Iris enrollment time limit reached. Try again.</string>
     <string name="security_settings_face_enroll_error_generic_dialog_message">Iris enrollment didn\'t work.</string>
     <string name="security_settings_face_enroll_finish_title">All set. Your iris has been added.</string>
-    <string name="security_settings_face_enroll_should_re_enroll_title">Improve Iris Unlock performance</string>
-    <string name="security_settings_face_enroll_should_re_enroll_subtitle">Set up Iris Unlock again</string>
-    <string name="security_settings_face_enroll_must_re_enroll_title">Set up Iris Unlock again</string>
-    <string name="security_settings_face_enroll_improve_face_alert_title">Set up Iris Unlock</string>
-    <string name="security_settings_face_enroll_improve_face_alert_body">Delete your current iris model to set up Iris Unlock again.\n\nYour iris model will be permanently deleted.\n\nAfter deletion, you will need your PIN, pattern, or password to unlock your phone or for authentication in apps.</string>
+    <string name="security_settings_face_enroll_should_re_enroll_title" product="default">Improve Iris Unlock performance</string>
+    <string name="security_settings_face_enroll_should_re_enroll_subtitle" product="default">Set up Iris Unlock again</string>
+    <string name="security_settings_face_enroll_must_re_enroll_title" product="default">Set up Iris Unlock again</string>
+    <string name="security_settings_face_enroll_improve_face_alert_title" product="default">Set up Iris Unlock</string>
+    <string name="security_settings_face_enroll_improve_face_alert_body" product="default">Delete your current iris model to set up Iris Unlock again.\n\nYour iris model will be permanently deleted.\n\nAfter deletion, you will need your PIN, pattern, or password to unlock your phone or for authentication in apps.</string>
 
     <!-- Iris Unlock settings page -->
-    <string name="security_settings_face_settings_use_face_category">Use Iris Unlock for</string>
+    <string name="security_settings_face_settings_use_face_category" product="default">Use Iris Unlock for</string>
     <string name="security_settings_face_settings_face_category">Iris</string>
     <string name="security_settings_face_settings_use_face_to_category">Use Iris to</string>
-    <string name="security_settings_face_settings_preferences_category">When using Iris Unlock</string>
-    <string name="security_settings_face_settings_require_confirmation_details">When using Iris Unlock in apps, always require confirmation step</string>
+    <string name="security_settings_face_settings_preferences_category" product="default">When using Iris Unlock</string>
+    <string name="security_settings_face_settings_require_confirmation_details" product="default">When using Iris Unlock in apps, always require confirmation step</string>
     <string name="security_settings_face_settings_remove_face_model">Delete iris model</string>
-    <string name="security_settings_face_settings_enroll">Set up Iris Unlock</string>
+    <string name="security_settings_face_settings_enroll" product="default">Set up Iris Unlock</string>
     <string name="security_settings_face_settings_remove_dialog_title">Delete iris model?</string>
-    <string name="security_settings_face_settings_remove_dialog_details">Your iris model will be permanently deleted.\n\nAfter deletion, you will need your PIN, pattern, or password to unlock your phone or for authentication in apps.</string>
-    <string name="security_settings_face_settings_remove_dialog_details_convenience">Your iris model will be permanently deleted.\n\nAfter deletion, you will need your PIN, pattern, or password to unlock your phone.</string>
-    <string name="security_settings_face_settings_context_subtitle">Use Iris Unlock to unlock your phone</string>
+    <string name="security_settings_face_settings_remove_dialog_details" product="default">Your iris model will be permanently deleted.\n\nAfter deletion, you will need your PIN, pattern, or password to unlock your phone or for authentication in apps.</string>
+    <string name="security_settings_face_settings_remove_dialog_details_convenience" product="default">Your iris model will be permanently deleted.\n\nAfter deletion, you will need your PIN, pattern, or password to unlock your phone.</string>
+    <string name="security_settings_face_settings_context_subtitle" product="default">Use Iris Unlock to unlock your phone</string>
     <string name="security_settings_face_add">Add iris</string>
     <string name="security_settings_face_settings_footer" product="default">Use your iris to unlock your phone or for authentication in apps, like when you sign in or approve a purchase.\n\nKeep in mind:\nYou can only have one iris model set up at a time. To add another one, delete the current one.\n\nLooking at the phone can unlock it when you don’t intend to.\n\nYour phone can be unlocked by someone else if it’s held up to your open eyes.\n\nIris Unlock may be less secure than a strong pattern, PIN, or password.</string>
     <string name="security_settings_face_settings_footer_attention_not_supported" product="default">Use your iris to unlock your phone or for authentication in apps, like when you sign in or approve a purchase.\n\nKeep in mind:\nYou can only have one iris model set up at a time. To add another one, delete the current one.\n\nLooking at the phone can unlock it when you don’t intend to.\n\nYour phone can be unlocked by someone else if it’s held up to your open eyes.\n\nIris Unlock may be less secure than a strong pattern, PIN, or password.</string>
@@ -96,26 +96,26 @@
     <string name="face_unlock_set_unlock_pattern">Pattern • Iris</string>
     <string name="face_unlock_set_unlock_pin">PIN • Iris</string>
     <string name="face_unlock_set_unlock_password">Password • Iris</string>
-    <string name="face_unlock_skip_face">Continue without Iris Unlock</string>
-    <string name="lockpassword_choose_your_password_header_for_face">To use Iris Unlock, set password</string>
-    <string name="lockpassword_choose_your_pattern_header_for_face">To use Iris Unlock, set pattern</string>
-    <string name="lockpassword_choose_your_pin_header_for_face">To use Iris Unlock, set PIN</string>
-    <string name="unlock_disable_frp_warning_content_pattern_face">"A pattern protects your phone if it’s lost or stolen.<xliff:g id="empty_line">\n\n</xliff:g>Your iris model will also be permanently deleted. You won’t be able to use your iris for authentication in apps."</string>
-    <string name="unlock_disable_frp_warning_content_pin_face">"A PIN protects your phone if it’s lost or stolen.<xliff:g id="empty_line">\n\n</xliff:g>Your iris model will also be permanently deleted. You won’t be able to use your iris for authentication in apps."</string>
-    <string name="unlock_disable_frp_warning_content_password_face">"A password protects your phone if it’s lost or stolen.<xliff:g id="empty_line">\n\n</xliff:g>Your iris model will also be permanently deleted. You won’t be able to use your iris for authentication in apps."</string>
+    <string name="face_unlock_skip_face" product="default">Continue without Iris Unlock</string>
+    <string name="lockpassword_choose_your_password_header_for_face" product="default">To use Iris Unlock, set password</string>
+    <string name="lockpassword_choose_your_pattern_header_for_face" product="default">To use Iris Unlock, set pattern</string>
+    <string name="lockpassword_choose_your_pin_header_for_face" product="default">To use Iris Unlock, set PIN</string>
+    <string name="unlock_disable_frp_warning_content_pattern_face" product="default">"A pattern protects your phone if it’s lost or stolen.<xliff:g id="empty_line">\n\n</xliff:g>Your iris model will also be permanently deleted. You won’t be able to use your iris for authentication in apps."</string>
+    <string name="unlock_disable_frp_warning_content_pin_face" product="default">"A PIN protects your phone if it’s lost or stolen.<xliff:g id="empty_line">\n\n</xliff:g>Your iris model will also be permanently deleted. You won’t be able to use your iris for authentication in apps."</string>
+    <string name="unlock_disable_frp_warning_content_password_face" product="default">"A password protects your phone if it’s lost or stolen.<xliff:g id="empty_line">\n\n</xliff:g>Your iris model will also be permanently deleted. You won’t be able to use your iris for authentication in apps."</string>
     <string name="unlock_disable_frp_warning_content_unknown_face">"Device protection features will not work without your screen lock.<xliff:g id="empty_line">\n\n</xliff:g>Your iris model will also be permanently deleted. You won’t be able to use your iris for authentication in apps."</string>
-    <string name="unlock_disable_frp_warning_content_face_authbound_keys">"Your screen lock and Iris Unlock will be removed.<xliff:g id="empty_line">\n\n</xliff:g>Tap to pay won’t be available.<xliff:g id="empty_line">\n\n</xliff:g>Wallet, payment, and other apps that require authentication may not work properly."</string>
+    <string name="unlock_disable_frp_warning_content_face_authbound_keys" product="default">"Your screen lock and Iris Unlock will be removed.<xliff:g id="empty_line">\n\n</xliff:g>Tap to pay won’t be available.<xliff:g id="empty_line">\n\n</xliff:g>Wallet, payment, and other apps that require authentication may not work properly."</string>
 
     <!-- Private space -->
-    <string name="private_space_face_title">Iris Unlock</string>
-    <string name="private_space_face_unlock_title">Iris Unlock for private space</string>
-    <string name="private_space_face_enroll_introduction_title">Set up Iris Unlock for private space</string>
+    <string name="private_space_face_title" product="default">Iris Unlock</string>
+    <string name="private_space_face_unlock_title" product="default">Iris Unlock for private space</string>
+    <string name="private_space_face_enroll_introduction_title" product="default">Set up Iris Unlock for private space</string>
     <string name="private_space_face_enroll_introduction_message">Use your iris to unlock your private space</string>
-    <string name="private_space_face_enroll_introduction_info_looking">Looking at the phone can unlock private space even when you don’t intend to. Your private space can also be unlocked if someone holds the device up to your open eyes.</string>
+    <string name="private_space_face_enroll_introduction_info_looking" product="default">Looking at the phone can unlock private space even when you don’t intend to. Your private space can also be unlocked if someone holds the device up to your open eyes.</string>
     <string name="private_space_face_enroll_introduction_info_less_secure">Using your iris to unlock your private space may be less secure than a strong pattern, PIN, or password</string>
     <string name="private_space_face_settings_require_attention_details">To unlock private space, your eyes must be open. If your glasses cause reflections, take them off.</string>
-    <string name="private_space_face_settings_footer">Use your iris to unlock your private space.\n\nKeep in mind:\nYou can only have one iris model set up at a time. To add another one, delete the current one.\n\nLooking at the phone can unlock it when you don’t intend to.\n\nYour private space can be unlocked by someone else if your device is held up to your open eyes.\n\nIris Unlock may be less secure than a strong pattern, PIN, or password.</string>
-    <string name="private_space_face_settings_require_confirmation_details">When using Iris Unlock, always require confirmation step</string>
+    <string name="private_space_face_settings_footer" product="default">Use your iris to unlock your private space.\n\nKeep in mind:\nYou can only have one iris model set up at a time. To add another one, delete the current one.\n\nLooking at the phone can unlock it when you don’t intend to.\n\nYour private space can be unlocked by someone else if your device is held up to your open eyes.\n\nIris Unlock may be less secure than a strong pattern, PIN, or password.</string>
+    <string name="private_space_face_settings_require_confirmation_details" product="default">When using Iris Unlock, always require confirmation step</string>
 
     <!-- Search keywords -->
     <string name="keywords_face_unlock">iris, eye, face, unlock, auth, sign in</string>

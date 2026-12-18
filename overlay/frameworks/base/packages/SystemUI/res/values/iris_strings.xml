@@ -19,36 +19,36 @@
 <resources xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
 
     <!-- Biometric prompt -->
-    <string name="accessibility_retry_face_auth">Try Iris Unlock again</string>
+    <string name="accessibility_retry_face_auth" product="default">Try Iris Unlock again</string>
     <string name="accessibility_scanning_face">Scanning iris</string>
     <string name="biometric_dialog_face_icon_description_authenticating">Looking for your eyes</string>
     <string name="biometric_dialog_face_icon_description_authenticated">Iris authenticated</string>
-    <string name="biometric_dialog_tap_confirm_with_face">Unlocked by iris</string>
-    <string name="biometric_dialog_tap_confirm_with_face_alt_1">Unlocked by iris. Press to continue.</string>
+    <string name="biometric_dialog_tap_confirm_with_face" product="default">Unlocked by iris</string>
+    <string name="biometric_dialog_tap_confirm_with_face_alt_1" product="default">Unlocked by iris. Press to continue.</string>
     <string name="biometric_dialog_tap_confirm_with_face_alt_2">Iris recognized. Press to continue.</string>
     <string name="biometric_dialog_tap_confirm_with_face_alt_3">Iris recognized. Press the unlock icon to continue.</string>
-    <string name="biometric_dialog_tap_confirm_with_face_sfps">Unlocked by iris. Tap to continue.</string>
+    <string name="biometric_dialog_tap_confirm_with_face_sfps" product="default">Unlocked by iris. Tap to continue.</string>
     <string name="retry_face">Retry iris authentication</string>
 
     <!-- Re-enrollment -->
-    <string name="face_re_enroll_notification_title">Set up Iris Unlock again</string>
-    <string name="face_re_enroll_notification_name">Iris Unlock</string>
-    <string name="face_re_enroll_dialog_title">Set up Iris Unlock</string>
-    <string name="face_re_enroll_dialog_content">To set up Iris Unlock again, your current iris model will be deleted.\n\nYou\u2019ll need to set up this feature again to use your iris to unlock your phone.</string>
-    <string name="face_reenroll_failure_dialog_content">Couldn\u2019t set up Iris Unlock. Go to Settings to try again.</string>
+    <string name="face_re_enroll_notification_title" product="default">Set up Iris Unlock again</string>
+    <string name="face_re_enroll_notification_name" product="default">Iris Unlock</string>
+    <string name="face_re_enroll_dialog_title" product="default">Set up Iris Unlock</string>
+    <string name="face_re_enroll_dialog_content" product="default">To set up Iris Unlock again, your current iris model will be deleted.\n\nYou\u2019ll need to set up this feature again to use your iris to unlock your phone.</string>
+    <string name="face_reenroll_failure_dialog_content" product="default">Couldn\u2019t set up Iris Unlock. Go to Settings to try again.</string>
 
     <!-- Lock screen -->
     <string name="keyguard_face_failed">Iris not recognized</string>
-    <string name="keyguard_face_unlock_unavailable">Iris Unlock unavailable</string>
-    <string name="keyguard_face_successful_unlock_swipe">Unlocked by iris. Swipe up to open.</string>
-    <string name="keyguard_face_successful_unlock_confirm_button">Unlocked by iris. Press confirm to continue.</string>
-    <string name="keyguard_face_successful_unlock_press">Unlocked by iris. Press the unlock icon to open.</string>
-    <string name="keyguard_face_successful_unlock_press_alt_1">Unlocked by iris. Press to open.</string>
+    <string name="keyguard_face_unlock_unavailable" product="default">Iris Unlock unavailable</string>
+    <string name="keyguard_face_successful_unlock_swipe" product="default">Unlocked by iris. Swipe up to open.</string>
+    <string name="keyguard_face_successful_unlock_confirm_button" product="default">Unlocked by iris. Press confirm to continue.</string>
+    <string name="keyguard_face_successful_unlock_press" product="default">Unlocked by iris. Press the unlock icon to open.</string>
+    <string name="keyguard_face_successful_unlock_press_alt_1" product="default">Unlocked by iris. Press to open.</string>
     <string name="keyguard_face_successful_unlock_press_alt_2">Iris recognized. Press to open.</string>
     <string name="keyguard_face_successful_unlock_press_alt_3">Iris recognized. Press the unlock icon to open.</string>
-    <string name="keyguard_face_successful_unlock">Unlocked by iris</string>
+    <string name="keyguard_face_successful_unlock" product="default">Unlocked by iris</string>
     <string name="keyguard_face_successful_unlock_alt1">Iris recognized</string>
-    <string name="accesssibility_keyguard_retry">Swipe up to try Iris Unlock again</string>
+    <string name="accesssibility_keyguard_retry" product="default">Swipe up to try Iris Unlock again</string>
 
     <!-- Bouncer (res-keyguard) -->
     <string name="bouncer_face_not_recognized">Iris not recognized</string>
