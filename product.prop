@@ -24,9 +24,12 @@ bluetooth.profile.sap.server.enabled?=true
 # ringbuf, sk_storage, LRU, clsact) as backports.
 ro.bpf.kver_override=5.10.30
 
-# LineageOS Updater: list of builds in the API v2 format of the LineageOS 23
-# Updater, one file in the ota branch of the device repository, written by
-# tools/updater-json.py at every release (README-cityman.md). The Updater does
-# not follow redirects for this list, so not releases/latest/download/... of
-# GitHub. A writable property holds at most 91 bytes: this one is 91.
-lineage.updater.uri=https://raw.githubusercontent.com/giannoccarol/android_device_msft_cityman/ota/cityman.json
+# LineageOS Updater: list of builds in the API v2 format, one file in the ota
+# branch of the device repository, written by tools/updater-json.py at every
+# release (README-cityman.md). Android 17 builds have their own list, a17.json:
+# the Updater offers any build whose os_sdk_level is not lower than the running
+# one, so a shared list would offer Android 17 to Android 16 phones, and 16 to
+# 17 needs a clean install. cityman.json stays the Android 16 list. The Updater
+# does not follow redirects for this list, so not releases/latest/download/...
+# of GitHub. A writable property holds at most 91 bytes: this one is 87.
+lineage.updater.uri=https://raw.githubusercontent.com/giannoccarol/android_device_msft_cityman/ota/a17.json
