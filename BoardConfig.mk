@@ -155,6 +155,10 @@ TARGET_ADDITIONAL_GRALLOC_10_USAGE_BITS := 0x2000U | 0x02000000U
 TARGET_DISABLE_POSTRENDER_CLEANUP := true
 HAVE_ADRENO_SOURCE:= false
 
+# LineageOS 24.0 libui drops gralloc 2 and 3 (require_gralloc4_or_newer); the
+# msm8994 blobs only have mapper 2.0, so keep the legacy mappers.
+$(call soong_config_set_bool,libui,legacy_gralloc,true)
+
 # Dexpreopt (Enable dex-preoptimization to speed up first boot sequence)
 ifeq ($(HOST_OS),linux)
   ifneq ($(TARGET_BUILD_VARIANT),eng)
