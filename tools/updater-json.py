@@ -3,19 +3,20 @@
 
 product.prop points lineage.updater.uri at
 
-    https://raw.githubusercontent.com/giannoccarol/android_device_msft_cityman/ota/cityman.json
+    https://raw.githubusercontent.com/giannoccarol/android_device_msft_cityman/ota/a17.json
 
-that is cityman.json in the "ota" branch of the device repository. The
+that is a17.json in the "ota" branch of the device repository (cityman.json
+there is the Android 16 list; never put Android 17 builds in it). The
 LineageOS 23 Updater fetches the list without following redirects, so the
 releases/latest/download/... address of GitHub (a 302) cannot be used, and a
 writable property holds at most 91 bytes.
 
 Every release:
 
-    tools/updater-json.py lineage-23.2-20261126-UNOFFICIAL-cityman.zip \\
-        --tag lineage-23.2-20261126-cityman -o cityman.json
+    tools/updater-json.py lineage-24.0-20261218-UNOFFICIAL-cityman.zip \\
+        --tag lineage-24.0-20261218-cityman -o a17.json
 
-then commit cityman.json to the ota branch (README-cityman.md has the steps)
+then commit a17.json to the ota branch (README-cityman.md has the steps)
 once the zip is attached to the release under the same name.
 
 The list uses the API v2 format (org.lineageos.updater NetworkUpdate). The
@@ -62,7 +63,7 @@ def main():
     ap.add_argument("zip", help="ROM zip exactly as it is attached to the release")
     ap.add_argument("--tag", required=True, help="release tag")
     ap.add_argument("--repo", default=REPO, help="GitHub owner/name that holds the release")
-    ap.add_argument("-o", "--out", default="cityman.json", help="output file")
+    ap.add_argument("-o", "--out", default="a17.json", help="output file")
     args = ap.parse_args()
 
     filename = os.path.basename(args.zip)

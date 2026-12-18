@@ -176,11 +176,14 @@ registered. Not verified yet: incoming calls, other carriers, long calls, LTE
 to 3G/2G handover. No video calling, no Wi-Fi calling (the 3.10 kernel lacks
 XFRM interfaces and IPv6 VTI).
 
-## Updates from the Updater app (LineageOS 23, branch lineage-23-cityman)
+## Updates from the Updater app
 
 The LineageOS Updater (Settings > System > Updater) takes the builds from
-`lineage.updater.uri` in `product.prop`: `cityman.json` in the `ota` branch of
-this repository, read through `raw.githubusercontent.com`. The LineageOS 23
+`lineage.updater.uri` in `product.prop`: on this branch (Android 17) `a17.json`
+in the `ota` branch of this repository (`cityman.json` there is the Android 16
+list of `lineage-23-cityman`; the lists are separate because the Updater offers
+any build whose `os_sdk_level` is not lower than the running Android, and there
+is no update from 16 to 17), read through `raw.githubusercontent.com`. The LineageOS 23
 Updater does not follow redirects for this list, so the
 `releases/latest/download/...` address used on the 930 and 1520 cannot work
 here. The download of the zip follows the release asset redirect.
@@ -205,10 +208,10 @@ from the app work from the next build on.
 Release steps, after the zip and `SHA256SUMS` are attached to the release:
 
 ```bash
-tools/updater-json.py lineage-23.2-<date>-UNOFFICIAL-cityman.zip \
-    --tag lineage-23.2-<date>-cityman -o cityman.json
-git switch ota            # orphan branch that holds only cityman.json
-cp /path/to/cityman.json . && git commit -am "ota: <date>" && git push
+tools/updater-json.py lineage-24.0-<date>-UNOFFICIAL-cityman.zip \
+    --tag lineage-24.0-<date>-cityman -o a17.json
+git switch ota            # orphan branch that holds only the lists
+cp /path/to/a17.json . && git commit -am "ota: <date>" && git push
 ```
 
 The Updater offers a build whose `datetime` (`ro.build.date.utc` of the build
