@@ -549,6 +549,10 @@ PRODUCT_COPY_FILES += \
 # requirements; do not enforce them when building OTA packages.
 PRODUCT_OTA_ENFORCE_VINTF_KERNEL_REQUIREMENTS := false
 
+# Empty FCM level 5 matrix for the target-level 5 device manifest (vintf/).
+PRODUCT_PACKAGES += \
+    framework_compatibility_matrix.5.xml
+
 # No userfaultfd in 3.10: ART runs the CC collector. With an unknown kernel
 # the build would dexpreopt everything for CMC, ART would reject it all and
 # odrefresh would recompile the boot image on the phone.

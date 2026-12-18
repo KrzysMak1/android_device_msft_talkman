@@ -1,0 +1,15 @@
+//
+// Copyright (C) 2026 The LineageOS Project
+//
+// SPDX-License-Identifier: Apache-2.0
+//
+
+// LineageOS 24.0 no longer ships the FCM level 5 framework matrix. The device
+// manifest stays at target-level 5 (HIDL blobs from Android 6-8), so provide
+// an empty level 5 matrix like the one in LineageOS 23.2; the HALs it needs
+// come from the newer matrices and framework_compatibility_matrix.xml.
+vintf_compatibility_matrix {
+    name: "framework_compatibility_matrix.5.xml",
+    stem: "compatibility_matrix.5.xml",
+    srcs: ["compatibility_matrix.5.xml"],
+}
