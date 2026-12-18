@@ -175,7 +175,7 @@ public:
     camera_metadata_t* translateFromHalMetadata(metadata_buffer_t *metadata,
                             nsecs_t timestamp, int32_t request_id,
                             const CameraMetadata& jpegMetadata, uint8_t pipeline_depth,
-                            uint8_t capture_intent);
+                            uint8_t capture_intent, bool hasRaw16, uint32_t driverFrame);
     int initParameters();
     void deinitParameters();
     QCamera3ReprocessChannel *addOfflineReprocChannel(const reprocess_config_t &config,
@@ -268,6 +268,10 @@ private:
 
      //First request yet to be processed after configureStreams
     bool mFirstRequest;
+    bool mStillOverride;
+    bool mArcLscOverride;
+    uint32_t mArcLscRequestedMode = CAM_LENS_SHADING_MAP_MODE_OFF;
+    uint64_t mStillStreamFloorUs;
     bool mFirstConfiguration;
     bool mFlush;
     bool mEnableRawDump;

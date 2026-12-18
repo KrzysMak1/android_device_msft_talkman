@@ -35,6 +35,7 @@
 #include <utils/Errors.h>
 #include <utils/Trace.h>
 
+#include <cutils/properties.h>
 #include "talkman_arc_hal.h"
 #include "QCamera3PostProc.h"
 #include "QCamera3HWI.h"
@@ -1513,6 +1514,19 @@ int32_t QCamera3PostProcessor::encodeData(qcamera_hal3_jpeg_data_t *jpeg_job_dat
  *
  * RETURN     : None
  *==========================================================================*/
+/* E8 (opt-in persist.vendor.camera.talkman.re16.hwjpeg, default 0 = this function is false and nothing below
+ * changes): the SoC has ONE JPEG encoder core and /dev/jpeg0 admits one opener. The session created for a
+ * snapshot keeps the device open until the next snapshot (needNewSess is TRUE for every job) or until the
+ * channel stops, which would shut talkman-hwjpeg (ARC render encoder, another process) out for the whole
+ * camera session. With the prop set the session is destroyed as soon as its job is finished; the next
+ * snapshot creates a new one anyway, so this costs nothing extra. */
+static bool talkmanHwJpegSharesEngine()
+{
+    char value[PROPERTY_VALUE_MAX];
+    property_get("persist.vendor.camera.talkman.re16.hwjpeg", value, "0");
+    return value[0] != '\0' && strcmp(value, "0") != 0;
+}
+
 void *QCamera3PostProcessor::dataProcessRoutine(void *data)
 {
     int running = 1;
@@ -1778,6 +1792,11 @@ void *QCamera3PostProcessor::dataProcessRoutine(void *data)
                     if (NULL != fwk_frame) {
                         free(fwk_frame);
                     }
+                }
+                if (is_active == TRUE && pme->mJpegSessionId > 0 && pme->m_ongoingJpegQ.isEmpty() &&
+                        pme->m_inputJpegQ.isEmpty() && talkmanHwJpegSharesEngine()) {
+                    pme->mJpegHandle.destroy_session(pme->mJpegSessionId);
+                    pme->mJpegSessionId = 0;
                 }
             }
             break;

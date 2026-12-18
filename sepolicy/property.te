@@ -23,3 +23,4 @@ vendor_internal_prop(vendor_talkman_wifi_version_prop)
 
 # Userdebug boot recorder switch.
 vendor_internal_prop(vendor_talkman_bootlog_prop)
+vendor_internal_prop(vendor_talkman_camera_stream_prop)

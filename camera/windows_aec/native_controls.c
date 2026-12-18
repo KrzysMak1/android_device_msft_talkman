@@ -13,6 +13,7 @@
 #include <pthread.h>
 #include <time.h>
 #include <sys/system_properties.h>
+#include "start_policy.h"
 #include <android/log.h>
 #include "physical_timing.h"
 #include "aec_live.h"
@@ -126,13 +127,17 @@ static int get_control(void *parameter,void *ctx){
   pthread_mutex_lock(&guard);
   for(unsigned i=0;i<4;++i){const struct owned_context *c=contexts+i;
    if(c->object==ctx&&c->epoch==epoch&&c->startup_generation==generation&&c->startup_ready&&!c->startup_sof){
-    applied=aec_start_apply(ctx,parameter,library);break;
+    if(talkman_legacy_start(1)&&talkman_windows_aec_mode_v1()==2)
+     applied=aec_start_apply_seed(ctx,parameter,library,1);
+    else applied=aec_start_apply(ctx,parameter,library);
+    break;
    }
   }
   pthread_mutex_unlock(&guard);
   if(h)dlclose(h);
  }
- if(applied){float gain;memcpy(&gain,(uint8_t*)parameter+0xc,4);
+ if(applied==2)LOG("RE16_FRONT_START_AE_INIT source=Windows-CResults targetUs=15000 lines=%u gain=1.000000",word(parameter,0x20));
+ else if(applied){float gain;memcpy(&gain,(uint8_t*)parameter+0xc,4);
   LOG("NATIVE_AEC_STARTUP_PROGRAM camera=1 loaded_sensor_init_registers=true gain=%f lines=%u ordinary_sensor_programming=true metadata_override=false",(double)gain,word(parameter,0x20));}
  errno=saved_errno;
  return result;

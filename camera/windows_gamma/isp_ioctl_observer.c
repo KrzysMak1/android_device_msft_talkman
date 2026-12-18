@@ -8,9 +8,11 @@
 #include <stdio.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
-#include <sys/system_properties.h>
+#include "../preview_diagnostics.h"
 #include <android/log.h>
 #include "vfe_frame_event_core.h"
+#include <dlfcn.h>
+#include "../sensor_ack/dng_frame.h"
 #include "contrast_ioctl_observer.h"
 #include "blacklevel_ioctl_observer.h"
 static unsigned read_budget,log_budget,frame_log_budget;
@@ -111,9 +113,17 @@ static void native_colour_emit(int fd, const void *argument, int result)
                 w[9], w[10], w[11], w[12]);
     }
 }
-static int forward_isp_ioctl(int fd,unsigned long request,void *argument){
+static int forward_isp_base(int fd,unsigned long request,void *argument){
  int saved=errno;char value[PROP_VALUE_MAX]={0};unsigned mode=0;
- if(request==VFE_NATIVE_LIST_REQUEST||request==VFE_EVENT_DEQUEUE_REQUEST||request==VFE_REGISTER_UPDATE_REQUEST){__system_property_get("persist.camera.talkman.ispackdiag",value);if(!value[1]&&(value[0]=='1'||value[0]=='2'))mode=value[0]-'0';}
+ const int diagnostic_request = request==VFE_NATIVE_LIST_REQUEST ||
+     request==VFE_EVENT_DEQUEUE_REQUEST || request==VFE_REGISTER_UPDATE_REQUEST;
+ /* Only bypass the observation layer. The caller has already prepared
+  * effective_arg, including any active colour/contrast register updates. */
+ if(diagnostic_request&&talkman_preview_quiet())return ioctl(fd,(int)request,argument);
+ if(diagnostic_request){
+  __system_property_get("persist.camera.talkman.ispackdiag",value);
+  if(!value[1]&&(value[0]=='1'||value[0]=='2'))mode=value[0]-'0';
+ }
  errno=saved;
  if(request==VFE_EVENT_DEQUEUE_REQUEST||request==VFE_REGISTER_UPDATE_REQUEST)return vfe_observe_frame_event(fd,request,argument,mode,native_call,native_identity,native_frame_budget,native_frame_emit);
  int result=vfe_observe_ioctl_atomic(fd,request,argument,mode,native_call,native_identity,native_budget,native_emit);
@@ -126,8 +136,37 @@ static int forward_isp_ioctl(int fd,unsigned long request,void *argument){
  errno=saved;return result;
 }
 
+/* Capture even with quietpreview. Observe the already returned kernel
+ * payload, without consuming diagnostic tickets or issuing another ioctl. */
+static int forward_isp_ioctl(int fd,unsigned long request,void *argument){
+ int result=forward_isp_base(fd,request,argument);
+ if(result||request!=VFE_EVENT_DEQUEUE_REQUEST||!argument)return result;
+ int saved=errno;
+ char value[PROP_VALUE_MAX]={0};
+ if(__system_property_get(DNG_FRAME_PROP,value)==1&&value[0]=='1'&&
+    __system_property_get("persist.vendor.camera.talkman.re16.dngwin",value)==1&&value[0]=='1'){
+  struct vfe_event32 event;
+  memcpy(&event,argument,sizeof event);
+  if(event.type==VFE_KERNEL_PIX_EPOCH0&&!event.id){
+   struct vfe_event_payload32 p;
+   memcpy(&p,event.payload,sizeof p);
+   uint64_t us=(uint64_t)p.mono_sec*1000000u+p.mono_usec;
+   if(p.frame&&p.mono_sec>=0&&p.mono_usec>=0&&p.mono_usec<1000000&&us&&us<=vfe_observe_now()){
+    void *lib=dlopen("libtalkman_sensor_ack.so",RTLD_NOW|RTLD_NOLOAD);
+    if(lib){
+     void (*emit)(uint32_t,uint64_t)=dlsym(lib,"talkman_dng_pix_v1");
+     if(emit)emit(p.frame,us);
+     dlclose(lib);
+    }
+   }
+  }
+ }
+ errno=saved;
+ return result;
+}
 #include "../windows_lsc/winsrgb_diag.h"
 #include "winsrgb_ioctl_diag.h"
+#include "isp_re16_ioctl.h"
 
 struct winsrgb_ioctl_trace {
  uint64_t before_us, done_us;
@@ -160,10 +199,42 @@ int talkman_isp_ioctl(int fd,unsigned long request,void *argument)
 {
  static unsigned scans, incomplete;
  int entry_errno=errno;
+ void *effective_arg=argument;
+ struct re16_ioctl_plan *re16_plan=NULL;
+ struct re16_single_modcfg re16_single={0};
+ if(request==VFE_NATIVE_LIST_REQUEST||request==WINSRGB_SINGLE_REQUEST){
+  int vib_on=re16_ioctl_prop_on(TALKMAN_RE16_VIBRANCE_PROP);
+  int srgb_on=re16_ioctl_prop_on(TALKMAN_RE16_SRGB_PROP);
+  int la40_on=re16_ioctl_prop_on(TALKMAN_RE16_LA40_PROP);
+  int ltmhw_on=re16_ioctl_prop_on(TALKMAN_RE16_LTMHW_PROP);
+  int need_list=vib_on||srgb_on||la40_on||ltmhw_on||
+                __atomic_load_n(&re16_sce40_active,__ATOMIC_RELAXED)||
+                __atomic_load_n(&re16_la40_active,__ATOMIC_RELAXED);
+  if(request==VFE_NATIVE_LIST_REQUEST&&need_list&&argument){
+   re16_plan=calloc(1,sizeof(*re16_plan));
+   if(re16_plan){
+    re16_plan->fd=fd;
+    if(!re16_copy_list(argument,re16_plan)){
+     re16_prepare_list_patches(re16_plan,vfe_observe_now(),vib_on,srgb_on,la40_on,ltmhw_on);
+     if(re16_plan->modified)effective_arg=(void *)re16_plan->nodes;
+    }
+    if(!re16_plan->modified){free(re16_plan);re16_plan=NULL;}
+   }
+  }else if(request==WINSRGB_SINGLE_REQUEST&&(vib_on||la40_on)&&argument){
+   uint32_t bits=(vib_on?TALKMAN_VFE44_MODCFG_SCE_BIT:0u)|
+                 (la40_on?TALKMAN_VFE44_MODCFG_LA_BIT:0u);
+   if(re16_prepare_single_modcfg(argument,bits,&re16_single))
+    effective_arg=&re16_single.cfg;
+  }
+ }
  if((request!=VFE_NATIVE_LIST_REQUEST&&request!=WINSRGB_SINGLE_REQUEST)||!winsrgb_enabled()||
-    !bounded_ticket(&scans,2400)){
+    talkman_preview_quiet()||!bounded_ticket(&scans,2400)){
   errno=entry_errno;
-  return forward_isp_ioctl(fd,request,argument);
+  int res=forward_isp_ioctl(fd,request,effective_arg);
+  int saved_err=errno;
+  if(re16_plan){re16_post_list_log(fd,res,re16_plan);free(re16_plan);}
+  errno=saved_err;
+  return res;
  }
  struct winsrgb_ioctl_trace trace={
   .fd=fd,.list=request==VFE_NATIVE_LIST_REQUEST,
@@ -173,19 +244,21 @@ int talkman_isp_ioctl(int fd,unsigned long request,void *argument)
  int known=!native_identity(fd,&trace.identity);
  trace.before_us=vfe_observe_now();
  errno=entry_errno;
- int result=forward_isp_ioctl(fd,request,argument);
+ int result=forward_isp_ioctl(fd,request,effective_arg);
  int saved=errno;
+ if(re16_plan){re16_post_list_log(fd,result,re16_plan);}
  trace.done_us=vfe_observe_now();
  trace.status=result;
  trace.native_errno=result<0?saved:0;
  struct vfe_fd_identity after;
  if(known&&!native_identity(fd,&after)&&after.device==trace.identity.device&&
     after.inode==trace.identity.inode&&
-    winsrgb_scan_ioctl(argument,trace.list,vfe_copy_memory,winsrgb_emit_write,&trace)&&
+    winsrgb_scan_ioctl(effective_arg,trace.list,vfe_copy_memory,winsrgb_emit_write,&trace)&&
     bounded_ticket(&incomplete,24))
   __android_log_print(4,"TalkmanISPSrgb",
       "WIN_SRGB_IOCTL_INCOMPLETE sequence=%u fd=%d list=%d status=%d",
       trace.sequence,fd,trace.list,result);
+ if(re16_plan)free(re16_plan);
  errno=saved;
  return result;
 }

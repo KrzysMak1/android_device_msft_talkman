@@ -140,7 +140,8 @@ static int pick_with_windows_policy(void *context, unsigned *index)
 
 static void register_roi_tables(const struct ducati_sensor_lib *lib)
 {
-    if (!native_preview_active || !property_get_bool(TALKMAN_ROI_MAP_PROP, 0))
+    // Keep the default in sync with HAL3's scaler and 3A mapping.
+    if (!native_preview_active || !property_get_bool(TALKMAN_ROI_MAP_PROP, 1))
         return;
     void *observer = dlopen("libtalkman_sensor_ack.so", RTLD_NOW | RTLD_NOLOAD);
     if (!observer)

@@ -1,6 +1,7 @@
 /* ARM32 interposition for the Clark builds listed below. No code-page edits. */
 #define _GNU_SOURCE
 #include "talkman_wineis_warp.h"
+#include "talkman_wineis_re16.h"
 
 #include <android/log.h>
 #include <dlfcn.h>
@@ -151,6 +152,13 @@ static bool enabled(void)
            value[0] == '1';
 }
 
+static bool re16_eis_enabled(void)
+{
+    char value[PROP_VALUE_MAX] = {0};
+    return __system_property_get(TALKMAN_RE16_EIS_PROPERTY, value) == 1 &&
+           value[0] == '1';
+}
+
 static uint32_t word(const void *p, size_t offset)
 {
     uint32_t value;
@@ -191,6 +199,7 @@ static pthread_t producer_thread;
 static wineis_state model;
 static wineis_geometry clark_geometry;
 static uint64_t previous_sof, previous_3dr;
+static bool session_re16_eis;
 static wineis_sample gyro[GYRO_CAPACITY];
 static unsigned gyro_count;
 static struct candidate pending;
@@ -226,20 +235,25 @@ EXPORT int eis2_initialize(void *state, const void *config)
     const wineis_geometry geometry = {
         word(config, 0), word(config, 4), word(config, 8), word(config, 12)
     };
+    bool re16_log = false;
     pthread_mutex_lock(&state_lock);
     reset(state);
     model.output_width = 0;
+    session_re16_eis = false;
     if (!rc && wineis_warp_geometry(&geometry)) {
         producer_thread = pthread_self();
-        /* Same explicit virtual margin and gyro assumptions as the v20 model. */
+        session_re16_eis = re16_eis_enabled();
+        re16_log = session_re16_eis;
         clark_geometry = geometry;
         wineis_init(&model, geometry.width, geometry.height,
-                    geometry.input_width, geometry.height == 1080 ? 1188 : 792, 0.);
+                    geometry.input_width, geometry.height == 1080 ? 1188 : 792,
+                    wineis_re16_virtual_margin(session_re16_eis));
     }
     pthread_mutex_unlock(&state_lock);
-    LOG("WINEISWARP_GEOMETRY input=%ux%u output=%ux%u eligible=%d init=%d",
+    LOG("WINEISWARP_GEOMETRY input=%ux%u output=%ux%u eligible=%d init=%d re16Eis=%d vm=%.3f",
         geometry.input_width, geometry.input_height, geometry.width, geometry.height,
-        wineis_warp_geometry(&geometry), rc);
+        wineis_warp_geometry(&geometry), rc, re16_log ? 1 : 0,
+        wineis_re16_virtual_margin(re16_log));
     return rc;
 }
 
@@ -296,19 +310,23 @@ static const char *make_candidate(const uint8_t *port, const void *state,
         word(port, IS_VFE_HEIGHT) != geometry.input_height) {
         return "stats_geometry";
     }
+    const bool re16 = session_re16_eis;
     if (!identity || !frame || !sof || sof > UINT64_MAX / 1000 - 100000 ||
-        period < 32000 || period > 35000) {
+        !wineis_re16_period_valid(period, re16)) {
         return "timing";
     }
-    if (previous_sof && (sof <= previous_sof || sof - previous_sof > 70000)) {
+    if (previous_sof && (sof <= previous_sof ||
+                         sof - previous_sof > wineis_re16_max_sof_gap(period, re16))) {
         reset(state);
         wineis_init(&model, geometry.width, geometry.height,
-                    geometry.input_width, geometry.height == 1080 ? 1188 : 792, 0.);
+                    geometry.input_width, geometry.height == 1080 ? 1188 : 792,
+                    wineis_re16_virtual_margin(re16));
         return "clock_discontinuity";
     }
     previous_sof = sof;
+    const uint32_t fps = wineis_re16_fps(period, re16);
     uint64_t bounds[4];
-    if (wineis_bounds(sof * 1000, 30, exposure, previous_3dr, bounds) != WINEIS_OK) {
+    if (wineis_bounds(sof * 1000, fps, exposure, previous_3dr, bounds) != WINEIS_OK) {
         return "timing";
     }
     previous_3dr = bounds[3];
@@ -322,14 +340,15 @@ static const char *make_candidate(const uint8_t *port, const void *state,
         return "clark_no_matrix";
     }
     wineis_result result;
-    if (wineis_frame(&model, counter_before + 1, exposure, &rs, &dr, &result) ||
-        result.held || !wineis_c2d_matrix(&geometry, result.matrix, pending.windows)) {
+    const int frame_rc = wineis_frame(&model, counter_before + 1, exposure, &rs, &dr, &result);
+    if (!wineis_re16_accept_result(frame_rc, result.held, re16) ||
+        !wineis_c2d_matrix(&geometry, result.matrix, pending.windows)) {
         return "matrix";
     }
 
-    LOG("WINEISWARP_READY identity=%#x frame=%u sofUs=%llu periodUs=%llu rs=%u dr=%u",
+    LOG("WINEISWARP_READY identity=%#x frame=%u sofUs=%llu periodUs=%llu fps=%u rs=%u dr=%u held=%d re16=%d",
         identity, frame, (unsigned long long)sof, (unsigned long long)period,
-        rs.count, dr.count);
+        fps, rs.count, dr.count, result.held, re16 ? 1 : 0);
     pending.identity = identity;
     pending.frame = frame;
     pending.geometry = geometry;

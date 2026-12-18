@@ -3,6 +3,7 @@
  * yield no confirmation. A kernel write result is not an applied-frame tag.
  */
 #include "sensor_ack.h"
+#include "dng_frame.h"
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -37,6 +38,7 @@ struct ack_device {int valid;dev_t dev;ino_t ino;};
 static struct ack_device ack_devices[2];
 static struct ack_owner ack_owners[16];
 static struct talkman_sensor_ack ack_latest[2];
+static uint64_t gain_since[2];
 static struct talkman_register_write ack_tables[2][TALKMAN_REGISTER_COUNT_MAX];
 static uint32_t ack_generation,ack_sequences[2];
 static pthread_mutex_t ack_guard=PTHREAD_MUTEX_INITIALIZER;
@@ -190,6 +192,10 @@ static void ack_observe(int fd,unsigned long request,void *argument,int result,u
  a.monotonic_us=ack_now_us();if(!a.monotonic_us)return;a.version=1;a.profile=o.profile;a.generation=o.generation;
  pthread_mutex_lock(&ack_guard);owner=ack_find(fd);
  if(!owner||owner->generation!=o.generation||!owner->active){pthread_mutex_unlock(&ack_guard);return;}
+ const struct talkman_sensor_ack *prev=ack_latest+o.profile;
+ if(prev->generation!=a.generation || prev->analog_code!=a.analog_code ||
+    prev->digital_code[0]!=a.digital_code[0] || prev->register_count!=a.register_count)
+  gain_since[o.profile]=a.monotonic_us;
  if(!++ack_sequences[o.profile])++ack_sequences[o.profile];a.sequence=ack_sequences[o.profile];ack_latest[o.profile]=a;
  memcpy(ack_tables[o.profile],registers,sizeof(registers));
  pthread_mutex_unlock(&ack_guard);ack_log(&a);
@@ -220,6 +226,54 @@ int tlio0(int fd,unsigned long request,void *argument){
  int saved=errno;uint32_t generation=ack_prepare(fd);errno=saved;
  int result=ioctl(fd,(int)request,argument);saved=errno;
  ack_observe(fd,request,argument,result,generation);errno=saved;return result;
+}
+
+/* Called on the existing IFACE dequeue thread only with dngregs enabled.
+ * No disk operation under the sensor lock. Reject dual active sensors, old
+ * device handles, 8-word programs without DG and writes newer than the IRQ. */
+__attribute__((visibility("default")))
+void talkman_dng_pix_v1(uint32_t frame,uint64_t epoch_us)
+{
+ static struct dng_sequence history[2];
+ static int files[2]={-1,-1};
+ static pthread_mutex_t writer=PTHREAD_MUTEX_INITIALIZER;
+ struct dng_frame sample;
+ pthread_mutex_lock(&writer);
+ pthread_mutex_lock(&ack_guard);
+ int camera=-1;
+ for(unsigned i=0;i<2;i++){
+  const struct talkman_sensor_ack *a=ack_latest+i;
+  if(!a->sequence)continue;
+  if(camera!=-1){camera=-1;break;}
+  camera=(int)i;
+ }
+ int ready=0;
+ if(camera>=0){
+  const struct talkman_sensor_ack *a=ack_latest+camera;
+  for(unsigned i=0;i<16;i++){
+   const struct ack_owner *o=ack_owners+i;
+   struct stat st;
+   if(!o->valid||!o->active||o->profile!=camera||o->generation!=a->generation||
+      fstat(o->fd,&st)||st.st_rdev!=o->dev||st.st_ino!=o->ino)continue;
+   if(a->register_count==(camera?16u:17u)&&!a->integration_shift&&a->monotonic_us<=epoch_us)
+    ready=dng_observe(history+camera,&sample,camera,frame,epoch_us,gain_since[camera],
+          a->generation,a->sequence,a->analog_code,a->digital_code[0],a->coarse_lines);
+   break;
+  }
+ }
+ pthread_mutex_unlock(&ack_guard);
+ if(ready){
+  int *fd=files+camera;
+  if(*fd<0)*fd=open(dng_frame_path(camera),O_WRONLY|O_CREAT|O_TRUNC|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC,0644);
+  if(*fd<0||pwrite(*fd,&sample,sizeof sample,(frame%DNG_FRAME_SLOTS)*sizeof sample)!=(ssize_t)sizeof sample){
+#ifndef SENSOR_ACK_MODEL_TEST
+   static unsigned errors;
+   if(errors++<3)__android_log_print(5,"TalkmanSensorACK","DNG_PIX write failed errno=%d",errno);
+#endif
+   if(*fd>=0){close(*fd);*fd=-1;}
+  }
+ }
+ pthread_mutex_unlock(&writer);
 }
 
 #include "sensor_temperature.inc"

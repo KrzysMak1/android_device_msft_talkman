@@ -1725,6 +1725,7 @@ void QCamera2HardwareInterface::metadata_stream_cb_routine(mm_camera_super_buf_t
                     awb_params->rgb_gains.r_gain, awb_params->rgb_gains.g_gain,
                     awb_params->rgb_gains.b_gain);
         }
+        pme->flashTargetFromAwb(*awb_params);   /* E7: no-op unless re16.flashwb=1 */
         CDBG_HIGH("%s, metadata for awb params.", __func__);
         qcamera_sm_internal_evt_payload_t *payload =
                 (qcamera_sm_internal_evt_payload_t *)

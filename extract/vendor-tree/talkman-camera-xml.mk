@@ -141,10 +141,6 @@ PRODUCT_COPY_FILES += \
 # blobs remain provisional and do not represent converted Nokia IQ tuning.
 PRODUCT_COPY_FILES += \
     vendor/msft/talkman/proprietary/vendor/lib/libchromatix_ov5693_common.so:$(TARGET_COPY_OUT_VENDOR)/lib/libchromatix_ov5693_common.so \
-    vendor/msft/talkman/proprietary/vendor/lib/libchromatix_ov5693_cpp_liveshot.so:$(TARGET_COPY_OUT_VENDOR)/lib/libchromatix_ov5693_cpp_liveshot.so \
-    vendor/msft/talkman/proprietary/vendor/lib/libchromatix_ov5693_cpp_preview.so:$(TARGET_COPY_OUT_VENDOR)/lib/libchromatix_ov5693_cpp_preview.so \
-    vendor/msft/talkman/proprietary/vendor/lib/libchromatix_ov5693_cpp_snapshot.so:$(TARGET_COPY_OUT_VENDOR)/lib/libchromatix_ov5693_cpp_snapshot.so \
-    vendor/msft/talkman/proprietary/vendor/lib/libchromatix_ov5693_cpp_video.so:$(TARGET_COPY_OUT_VENDOR)/lib/libchromatix_ov5693_cpp_video.so \
     vendor/msft/talkman/proprietary/vendor/lib/libchromatix_ov5693_postproc.so:$(TARGET_COPY_OUT_VENDOR)/lib/libchromatix_ov5693_postproc.so \
     vendor/msft/talkman/proprietary/vendor/lib/libchromatix_ov5693_snapshot.so:$(TARGET_COPY_OUT_VENDOR)/lib/libchromatix_ov5693_snapshot.so \
     vendor/msft/talkman/proprietary/vendor/lib/libchromatix_ov5693_video.so:$(TARGET_COPY_OUT_VENDOR)/lib/libchromatix_ov5693_video.so
@@ -180,4 +176,8 @@ PRODUCT_PACKAGES += \
     libchromatix_mot_imx230_cpp_video \
     libchromatix_mot_imx230_cpp_video_4k \
     libchromatix_mot_imx230_cpp_video_ihdr \
-    libchromatix_mot_imx230_cpp_video_ihdr_4k
+    libchromatix_mot_imx230_cpp_video_ihdr_4k \
+    libchromatix_ov5693_cpp_liveshot \
+    libchromatix_ov5693_cpp_preview \
+    libchromatix_ov5693_cpp_snapshot \
+    libchromatix_ov5693_cpp_video

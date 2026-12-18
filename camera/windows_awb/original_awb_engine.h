@@ -1,18 +1,21 @@
 #ifndef TALKMAN_ORIGINAL_AWB_ENGINE_H
 #define TALKMAN_ORIGINAL_AWB_ENGINE_H
 #include "awb_protocol.h"
+#include "startup_wb.h"
+#include "../windows_aec/front_face.h"
 #include "../windows_lsc/talkman_nvm_check.h"
 /* Unmodified original AWB adapter/normalizers with actual owner NVM. Scope is
  * fixed64x48 Bayer8 AUTO, original preset modes1..5 and protocol3
- * Kelvin mode6, ordinary preview controls. No arbitrary sensor profile or face/flash input
+ * Kelvin mode6, ordinary preview controls. No arbitrary sensor profile or flash input
  * or applied-frame claim.
  */
-struct original_awb_engine {uintptr_t tuning,adapter,statistics,settings;int re16_controls;};
+struct original_awb_engine {uintptr_t tuning,adapter,statistics,settings;int re16_controls, startup_no_iir, standalone_face;};
 typedef uintptr_t (*awb_f8)(uintptr_t,uintptr_t,uintptr_t,uintptr_t,uintptr_t,uintptr_t,uintptr_t,uintptr_t);
 static int original_awb_reset(struct original_awb_engine *e){
  if(e->adapter){FN(f1,0x497354)(e->adapter);pool_free((void *)e->adapter);e->adapter=0;}
  uint32_t cfg[16]={0};((uint16_t *)cfg)[6]=64;((uint16_t *)cfg)[7]=48;uintptr_t t=e->tuning;
  e->adapter=FN(f6,0x497048)(t+0x9c,t+0x2f4,t+0x30c,t+0x4f8,t+0x500,(uintptr_t)cfg);
+ e->standalone_face=0;
  memset((void *)e->settings,0,0x3ac);FN(f1,0x48c71c)(e->settings);return e->adapter?0:1;
 }
 static int original_awb_construct(struct original_awb_engine *e){
@@ -32,8 +35,12 @@ static int original_awb_construct(struct original_awb_engine *e){
 }
 static int original_awb_statistics(struct original_awb_engine *e,const struct talkman_awb_request *q){
  const struct talkman_awb_grid *g=&q->grid;
- if(q->magic!=TALKMAN_AWB_MAGIC||(q->version!=TALKMAN_AWB_VERSION&&q->version!=3)||!q->frame||q->reserved||q->windows_mode>6||
-   (q->windows_mode==6?(q->version!=3||q->kelvin<2000||q->kelvin>10000):(q->version!=TALKMAN_AWB_VERSION||q->kelvin!=0))||
+ struct talkman_windows_face_roi face={0};
+ const int face_request=q->version==TALKMAN_AWB_FACE_VERSION;
+ if(q->magic!=TALKMAN_AWB_MAGIC||!q->frame||q->windows_mode>6||
+   (face_request?!talkman_awb_face_input(q,&face):q->reserved||
+      (q->windows_mode==6?(q->version!=3||q->kelvin<2000||q->kelvin>10000):
+                           (q->version!=TALKMAN_AWB_VERSION||q->kelvin!=0)))||
    !q->exposure_us||q->exposure_us>32000000u||q->analog_q8<256||q->analog_q8>(front_mode?4096u:2048u)||q->digital_q8<256||q->digital_q8>65535||
    q->preview_control>1||q->gain_cap_q8<256||q->gain_cap_q8>4096)return 1;
  uint64_t effective=(uint64_t)q->exposure_us*q->analog_q8*q->digital_q8/65536u;if(!effective||effective>0x7fffffffu)return 2;
@@ -58,23 +65,37 @@ static int original_awb_statistics(struct original_awb_engine *e,const struct ta
  *(uint32_t *)(s+0x48)=q->exposure_us;*(uint32_t *)(s+0x4c)=q->analog_q8;*(uint32_t *)(s+0x50)=q->digital_q8;
  return 0;
 }
-static int original_awb_frame(struct original_awb_engine *e,const struct talkman_awb_request *q,struct talkman_awb_reply *r){
- int status=original_awb_statistics(e,q);if(status)return status;
+/* Statistics must have been validated and normalized before solving. */
+static int original_awb_solve(struct original_awb_engine *e,const struct talkman_awb_request *q,struct talkman_awb_reply *r,uintptr_t run_controls){
  const struct talkman_awb_grid *g=&q->grid;uintptr_t s=e->statistics;
  /* 0x4977b8 reads only exposure[0]. A zero selects the aperture table
   * installed by 0x497af0 from the profile's tuning, with 2.2 as fallback.
-  * In the standalone no-flash experiment the zero control selects the
-  * normal solver branch. Mode 1 disables skipping without relying on the
-  * unbound skip/reset metadata at input+0x13c/+0x140. */
+  * Mode 1 disables skipping without relying on the unbound skip/reset
+  * metadata at input+0x13c/+0x140. During front AUTO startup, let the
+  * first useful BG replace the dark startup estimate immediately. */
  uint32_t exposure[2]={0,0},controls[4]={q->preview_control,0,0,0};
  if(e->re16_controls){controls[0]=0;controls[1]=1;}
+ talkman_awb_start_controls(e->startup_no_iir,controls);
  uintptr_t input=FN(f1,0x4942ac)(s);
  /* Original settings ABI: AWB mode at+ac, Kelvin at+b0. Modes1..5
   * execute the original factory preset responses. Mode6 original
   * Kelvin interpolation uses protocol3; only proven padding is canonicalized.
   * AUTO0 remains identical to protocol1. */
- *(uint32_t *)(e->settings+0xac)=q->windows_mode;*(uint32_t *)(e->settings+0xb0)=q->kelvin;
- FN(awb_f8,0x4977b8)(e->adapter,input,e->settings+0xac,(uintptr_t)exposure,(uintptr_t)controls,e->tuning+0x9c,e->tuning+0x2f4,q->gain_cap_q8);
+ *(uint32_t *)(e->settings+0xac)=q->windows_mode;*(uint32_t *)(e->settings+0xb0)=q->windows_mode==6?q->kelvin:0;
+ struct talkman_windows_face_roi face={0};
+ const int face_active=talkman_awb_face_input(q,&face);
+ if(face_active||e->standalone_face){
+  /* 0x4977b8 calls 0x499478 with TRoi pointer/count at mode+8/+12. */
+  *(uintptr_t *)(e->settings+0xb4)=face_active?(uintptr_t)&face:0;
+  *(uint32_t *)(e->settings+0xb8)=face_active;
+  if(!face_active)FN(f3,0x499478)(e->adapter,UINT32_MAX,0);
+ }
+ FN(awb_f8,0x4977b8)(e->adapter,input,e->settings+0xac,(uintptr_t)exposure,run_controls?run_controls:(uintptr_t)controls,e->tuning+0x9c,e->tuning+0x2f4,q->gain_cap_q8);
+ if(face_active){
+  *(uintptr_t *)(e->settings+0xb4)=0;
+  *(uint32_t *)(e->settings+0xb8)=0;
+ }
+ e->standalone_face=face_active;
  memcpy(r->original_output,(const void *)(e->adapter+8),sizeof(r->original_output));
  /* Original496768 leaves local result5a/5b as padding;499524 copies it
   * to reply94/95. Do not export unrelated stack bytes for mode6. All110
@@ -83,5 +104,9 @@ static int original_awb_frame(struct original_awb_engine *e,const struct talkman
  uint32_t hash=2166136261u;
  for(unsigned c=0;c<4;++c){unsigned off=c==3?0x138:0x110+c*4;const uint8_t *p=*(const uint8_t **)(s+off);for(unsigned i=0;i<g->h*g->v;++i)hash=(hash^p[i])*16777619u;}
  r->grid_fnv=hash;return 0;
+}
+static int original_awb_frame(struct original_awb_engine *e,const struct talkman_awb_request *q,struct talkman_awb_reply *r){
+ int status=original_awb_statistics(e,q);
+ return status?status:original_awb_solve(e,q,r,0);
 }
 #endif

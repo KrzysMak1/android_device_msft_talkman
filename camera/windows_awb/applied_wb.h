@@ -11,7 +11,7 @@ _Static_assert(sizeof(struct talkman_applied_wb)==128,"read-only applied WB snap
 /* Exact complete mathematical result already forwarded with matching native
  * RGB/CCT. Explicit source frame is mandatory; no physical image-frame claim. */
 struct talkman_applied_wb_full {
- uint32_t version,profile,session,frame,sequence,windows_mode,output_bytes,reserved;
+ uint32_t version,profile,session,frame,sequence,windows_mode,output_bytes,lsc_gain_q8; /* formerly reserved; zero if unavailable */
  uint64_t epoch,source_us,forwarded_us;
  uint8_t original_output[113],padding[7];
 };

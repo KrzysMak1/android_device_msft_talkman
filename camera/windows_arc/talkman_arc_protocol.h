@@ -21,6 +21,10 @@
  * the output; reply width/height = RAW size.
  * Version 6 (flash schedule query): camera and packet_bytes zero, no memfds. Reply version 6,
  * status zero, output_bytes is 1 iff persist.camera.talkman.winflash is enabled.
+ * Reply width app flags: bit0 re16.stillfast, bit1 re16.videostart, bit2 re16.arclsc, bit3 re16.arcstill.
+ * Version 7: version 1 for full rear RAW with a third fd containing 17x13 sites of
+ * four interleaved little-endian float gains (R/G-even/G-odd/B), from the same
+ * Camera2 capture result. Icaros receives this as an optional input grid.
  * Any failure keeps the native JPEG in the HAL. */
 #ifndef TALKMAN_ARC_PROTOCOL_H
 #define TALKMAN_ARC_PROTOCOL_H

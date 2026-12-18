@@ -4,15 +4,26 @@
 #undef main
 #include <android/log.h>
 #include <sys/system_properties.h>
+#include "../windows_aec/start_policy.h"
+#include <time.h>
 #include "original_awb_engine.h"
 #include "completed_awb.h"
 #include "original_kelvin_engine.h"
 #include "../windows_gamma/original_gamma_engine.h"
 #include "../windows_gamma/gamma_protocol.h"
+#include "../windows_gamma/gamma_live_ev.h"
 #include "../windows_aec/original_aec_engine.h"
+#include "../windows_aec/front_start.h"
+#include "../windows_aec/rear_start.h"
 struct math_client {int fd,protocol;struct talkman_completed_awb completed_wb;struct original_awb_engine wb;struct original_aec_engine ae;
  struct original_gamma_engine gamma;struct original_gamma_input gamma_input;
- uint32_t gamma_frame,gamma_sequence;int gamma_ready;struct talkman_gamma_reply gamma_reply;};
+ uint64_t wb_start_us;
+ uint32_t gamma_frame,gamma_sequence;uint8_t gamma_descriptor;int gamma_ready;struct talkman_gamma_reply gamma_reply;};
+static uint64_t wb_monotonic_us(void){
+ struct timespec ts;
+ if(clock_gettime(CLOCK_MONOTONIC,&ts))return 0;
+ return (uint64_t)ts.tv_sec*1000000u+ts.tv_nsec/1000u;
+}
 static void close_math_client(struct math_client *c){talkman_completed_awb_reset(&c->completed_wb);if(c->fd>=0)close(c->fd);c->fd=-1;c->protocol=0;original_aec_release(&c->ae);original_gamma_destroy(&c->gamma);c->gamma_frame=c->gamma_sequence=0;c->gamma_ready=0;}
 int main(int argc,char **argv){
  if(argc!=3||strlen(argv[1])>=100)return 64;front_mode=atoi(argv[2]);if(front_mode<0||front_mode>1)return 64;
@@ -36,15 +47,17 @@ int main(int argc,char **argv){
     talkman_completed_awb_get(c->protocol==1?&c->completed_wb:NULL,&q->compact,&r);
     if(send(c->fd,&r,sizeof(r),MSG_NOSIGNAL)!=sizeof(r))close_math_client(c);
    }else if(size==sizeof(q->gamma)&&q->gamma.magic==TALKMAN_GAMMA_MAGIC){
-    struct talkman_gamma_reply r={.magic=q->gamma.magic,.version=1,.sequence=q->gamma.sequence,.frame=q->gamma.frame,.status=1};
-    if((c->protocol==1||c->protocol==4)&&q->gamma.version==1&&q->gamma.frame&&
+    const int live=c->protocol==2&&q->gamma.version==TALKMAN_GAMMA_AEC_VERSION&&talkman_gamma_live_ev_enabled();
+    struct talkman_gamma_reply r={.magic=q->gamma.magic,.version=q->gamma.version,.sequence=q->gamma.sequence,.frame=q->gamma.frame,.status=1};
+    if((live||((c->protocol==1||c->protocol==4)&&q->gamma.version==1))&&q->gamma.frame&&
        q->gamma.frame==c->gamma_frame&&q->gamma.sequence==c->gamma_sequence){
      if(!c->gamma_ready){
       r.analog_q8=c->gamma_input.analog_q8;r.digital_q8=c->gamma_input.digital_q8;
       r.normalized_flag=c->gamma_input.normalized_flag;r.temporal_control=c->gamma_input.temporal_control;
       r.exposure_adjustment=c->gamma_input.exposure_adjustment;
-      r.status=(!c->gamma.adapter&&original_gamma_construct(&c->gamma,c->wb.tuning+0x500))?2:
-          original_gamma_frame(&c->gamma,&c->gamma_input,r.byte_curve,r.rgb_vfe);
+      const uintptr_t tuning=live?c->ae.wb.tuning:c->wb.tuning;
+      r.status=(!c->gamma.adapter&&original_gamma_construct(&c->gamma,tuning+0x500))?2:
+          original_gamma_frame_with_descriptor(&c->gamma,&c->gamma_input,live?c->gamma_descriptor:0,r.byte_curve,r.rgb_vfe);
       if(!r.status){c->gamma_reply=r;c->gamma_ready=1;}
      }else r=c->gamma_reply;
     }
@@ -72,13 +85,24 @@ int main(int argc,char **argv){
     if(c->protocol&&c->protocol!=1){close_math_client(c);continue;}
     char value[PROP_VALUE_MAX]={0};
     __system_property_get("persist.vendor.camera.talkman.re16.awb",value);
-    int re16=value[0]=='1'&&!value[1];
-    if(!c->protocol||c->wb.re16_controls!=re16){
+    const int re16=value[0]=='1'&&!value[1];
+    const int fast_start=talkman_legacy_start(front_mode);
+    /* The startup property owns only the first window; steady AWB controls follow re16.awb. */
+    const int use_re16=re16;
+    const uint64_t now=wb_monotonic_us();
+    const int reset=!c->protocol||c->wb.re16_controls!=use_re16;
+    if(reset){
      int status=c->wb.tuning?original_awb_reset(&c->wb):original_awb_construct(&c->wb);
      if(status){close_math_client(c);continue;}
-     c->wb.re16_controls=re16;c->protocol=1;
-     __android_log_print(ANDROID_LOG_INFO,"TalkmanWindowsAWB","RE16_AWB_CONTROLS profile=%d enabled=%d control0=%u control1=%u aperture=profile-tuning",front_mode,re16,re16?0u:q->wb.preview_control,re16?1u:0u);
+     c->wb.re16_controls=use_re16;c->wb.startup_no_iir=0;c->protocol=1;c->wb_start_us=now;
     }
+    const int fast=fast_start&&!q->wb.windows_mode&&c->wb_start_us&&now>=c->wb_start_us&&
+        now-c->wb_start_us<TALKMAN_FRONT_START_WB_WINDOW_US;
+    if(reset)
+     __android_log_print(ANDROID_LOG_INFO,"TalkmanWindowsAWB","RE16_AWB_CONTROLS profile=%d enabled=%d control0=%u control1=%u aperture=profile-tuning",front_mode,use_re16||fast,fast?1u:use_re16?0u:q->wb.preview_control,fast||use_re16?1u:0u);
+    if(fast!=c->wb.startup_no_iir)
+     __android_log_print(ANDROID_LOG_INFO,"TalkmanWindowsAWB",front_mode?"RE16_FRONT_START_WB phase=%s frame=%u control0=%u control1=%u":"RE16_REAR_START_WB phase=%s frame=%u control0=%u control1=%u",fast?"fast":"steady",q->wb.frame,fast?1u:use_re16?0u:q->wb.preview_control,fast||use_re16?1u:0u);
+    c->wb.startup_no_iir=fast;
     talkman_completed_awb_reset(&c->completed_wb);
     struct talkman_awb_reply r={.magic=q->wb.magic,.sequence=q->wb.sequence,.frame=q->wb.frame};r.status=original_awb_frame(&c->wb,&q->wb,&r);
     if(!r.status)talkman_completed_awb_record(&c->completed_wb,front_mode,&q->wb,&r,(const uint8_t *)(c->wb.adapter+8));
@@ -95,9 +119,22 @@ int main(int argc,char **argv){
     }else if(send(c->fd,&r,sizeof(r),MSG_NOSIGNAL)!=sizeof(r))close_math_client(c);
    }else if(size==sizeof(q->ae)&&q->ae.magic==TALKMAN_AEC_MAGIC){
     if(c->protocol&&c->protocol!=2){close_math_client(c);continue;}c->protocol=2;
-    struct talkman_aec_reply r={.magic=q->ae.magic,.sequence=q->ae.sequence,.frame=q->ae.statistics.frame,.profile=q->ae.profile,.generation=q->ae.generation,.epoch=q->ae.epoch};r.status=original_aec_frame(&c->ae,&q->ae,&r);
+    struct talkman_aec_reply r={.magic=q->ae.magic,.sequence=q->ae.sequence,.frame=q->ae.statistics.frame,.profile=q->ae.profile,.generation=q->ae.generation,.epoch=q->ae.epoch};r.status=original_aec_frame(&c->ae,&q->ae,&r,&c->gamma_descriptor);
+    c->gamma_frame=c->gamma_sequence=0;c->gamma_ready=0;
+    if(!r.status&&!q->ae.locked&&!q->ae.tail_reserved&&c->gamma_descriptor==1&&talkman_gamma_live_ev_enabled()){
+     float ev;
+     memcpy(&ev,(const void *)(c->ae.wb.settings+0x150),sizeof(ev));
+     c->gamma_frame=r.frame;c->gamma_sequence=r.sequence;
+     c->gamma_input=(struct original_gamma_input){
+      q->ae.statistics.analog_q8,q->ae.statistics.digital_q8,
+      *(const uint8_t *)(c->ae.wb.statistics+0x6e),0,ev};
+    }
+    const int tone_live=tone_re16_live_enabled();
+    if(tone_live&&!q->ae.tail_reserved)
+     original_tone_shadow_frame(&c->ae.tone_shadow,&q->ae,&r);
     if(send(c->fd,&r,sizeof(r),MSG_NOSIGNAL)!=sizeof(r))close_math_client(c);
-    else original_tone_shadow_frame(&c->ae.tone_shadow,&q->ae,&r);
+    else if(!tone_live&&!q->ae.tail_reserved)
+     original_tone_shadow_frame(&c->ae.tone_shadow,&q->ae,&r);
    }else close_math_client(c);
   }
   if(pollers[0].revents&POLLIN){

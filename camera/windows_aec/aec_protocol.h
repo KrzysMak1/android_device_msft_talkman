@@ -22,7 +22,7 @@ struct talkman_aec_request {
  uint32_t reserved[2];
  struct talkman_exposure_program program;
  struct talkman_awb_request statistics;
- uint32_t tail_reserved;
+ uint32_t tail_reserved; /* optional front still cap in microseconds, otherwise zero */
 };
 struct talkman_aec_reply {
  uint32_t magic,sequence,frame,status,profile,generation;
@@ -31,6 +31,28 @@ struct talkman_aec_reply {
  uint32_t grid_fnv,factory_base_iso,split_gain_q8[2];
  uint32_t reserved;
 };
+/* Optional RE16 live WinCore tone index packed into reply.reserved (keeps 280 B ABI). */
+#define TALKMAN_AEC_TONE_VALID_BIT  0x80000000u
+#define TALKMAN_AEC_TONE_INDEX_MASK 0x0000ffffu
+#define TALKMAN_AEC_TONE_MAX_INDEX  10000u
+static inline uint32_t talkman_aec_tone_pack(float delayed_index){
+ if(!(delayed_index>=0.0f&&delayed_index<=(float)TALKMAN_AEC_TONE_MAX_INDEX))return 0u;
+ uint32_t idx=(uint32_t)(delayed_index+0.5f);
+ if(idx>TALKMAN_AEC_TONE_MAX_INDEX)idx=TALKMAN_AEC_TONE_MAX_INDEX;
+ return TALKMAN_AEC_TONE_VALID_BIT|(idx&TALKMAN_AEC_TONE_INDEX_MASK);
+}
+static inline int talkman_aec_tone_reserved_valid(uint32_t reserved){
+ if(!reserved)return 1;
+ return (reserved&~TALKMAN_AEC_TONE_INDEX_MASK)==TALKMAN_AEC_TONE_VALID_BIT&&
+        (reserved&TALKMAN_AEC_TONE_INDEX_MASK)<=TALKMAN_AEC_TONE_MAX_INDEX;
+}
+static inline int talkman_aec_tone_unpack(uint32_t reserved,int32_t *out_index){
+ if((reserved&~TALKMAN_AEC_TONE_INDEX_MASK)!=TALKMAN_AEC_TONE_VALID_BIT)return 0;
+ uint32_t idx=reserved&TALKMAN_AEC_TONE_INDEX_MASK;
+ if(idx>TALKMAN_AEC_TONE_MAX_INDEX)return 0;
+ if(out_index)*out_index=(int32_t)idx;
+ return 1;
+}
 _Static_assert(sizeof(struct talkman_aec_limits)==48,"AEC actual limits v1");
 _Static_assert(sizeof(struct talkman_aec_request)==128760,"AEC request v1");
 _Static_assert(sizeof(struct talkman_aec_reply)==280,"AEC reply v1");

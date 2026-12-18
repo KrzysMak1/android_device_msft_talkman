@@ -20,7 +20,7 @@ static inline int talkman_completed_awb_record(struct talkman_completed_awb *c,u
  const struct talkman_awb_request *q,const struct talkman_awb_reply *r,const uint8_t *native){
  talkman_completed_awb_reset(c);
  if(!q||!r||!native||profile>1||r->status||q->magic!=TALKMAN_AWB_MAGIC||
-    (q->version!=2&&q->version!=3)||!q->frame||!q->sequence||r->magic!=q->magic||
+    (q->version!=2&&q->version!=3&&q->version!=TALKMAN_AWB_FACE_VERSION)||!q->frame||!q->sequence||r->magic!=q->magic||
     r->sequence!=q->sequence||r->frame!=q->frame||native[112]>1)return 1;
  c->reply=(struct talkman_awb_compact_reply){.magic=TALKMAN_AWB_COMPACT_MAGIC,.version=1,
   .sequence=q->sequence,.frame=q->frame,.profile=profile,.grid_fnv=r->grid_fnv,.output_bytes=113};

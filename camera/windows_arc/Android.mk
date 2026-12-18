@@ -18,7 +18,24 @@ LOCAL_REQUIRED_MODULES := talkman-icaros-stock
 ifneq ($(wildcard $(LOCAL_PATH)/rom/talkman-icaros-temp-gpu),)
 LOCAL_REQUIRED_MODULES += talkman-icaros-temp-gpu
 endif
-LOCAL_REQUIRED_MODULES += talkman-icaros-hdr-pair
+LOCAL_REQUIRED_MODULES += talkman-icaros-hdr-pair talkman-icaros-direct-analyzer talkman-hwjpeg
+include $(BUILD_EXECUTABLE)
+
+# E8: hardware JPEG encoder helper for the ARC render (protocol v8, opt-in
+# persist.vendor.camera.talkman.re16.hwjpeg). Same mm_jpeg_interface / OMX path as the camera HAL.
+include $(CLEAR_VARS)
+LOCAL_MODULE := talkman-hwjpeg
+LOCAL_SRC_FILES := talkman_hwjpeg.c
+LOCAL_CFLAGS := -Os -Wall -Wextra -Werror -D_ANDROID_
+LOCAL_C_INCLUDES := \
+    frameworks/native/include/media/openmax \
+    $(LOCAL_PATH)/../QCamera2/stack/common \
+    $(LOCAL_PATH)/../mm-image-codec/qexif \
+    $(LOCAL_PATH)/../mm-image-codec/qomx_core
+LOCAL_HEADER_LIBRARIES := generated_kernel_headers
+LOCAL_SHARED_LIBRARIES := libmmjpeg_interface liblog libcutils
+LOCAL_VENDOR_MODULE := true
+LOCAL_MULTILIB := 32
 include $(BUILD_EXECUTABLE)
 
 # Keep the deployed v19 service executable on the property-off path.
@@ -81,6 +98,18 @@ include $(CLEAR_VARS)
 LOCAL_MODULE := talkman-icaros-hdr-pair
 LOCAL_MODULE_CLASS := EXECUTABLES
 LOCAL_SRC_FILES := rom/talkman-icaros-hdr-pair
+LOCAL_VENDOR_MODULE := true
+LOCAL_MULTILIB := 32
+LOCAL_STRIP_MODULE := false
+LOCAL_CHECK_ELF_FILES := false
+include $(BUILD_PREBUILT)
+
+
+# Same Analyzer harness, with an inherited output memfd for the single still.
+include $(CLEAR_VARS)
+LOCAL_MODULE := talkman-icaros-direct-analyzer
+LOCAL_MODULE_CLASS := EXECUTABLES
+LOCAL_SRC_FILES := rom/talkman-icaros-direct-analyzer
 LOCAL_VENDOR_MODULE := true
 LOCAL_MULTILIB := 32
 LOCAL_STRIP_MODULE := false

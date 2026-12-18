@@ -91,6 +91,11 @@ TARGET_KERNEL_CLANG_COMPILE := false
 BOARD_KERNEL_IMAGE_NAME := Image.gz-dtb
 # Preserve the hardware baseline validated with this Lumia, including camera DT.
 TARGET_KERNEL_ADDITIONAL_FLAGS += TALKMAN_COMPAT_DTBS=1
+# E6 (LUKA 29): Hill 3-LED flash over CCI, kernel variant. Off unless the build is
+# started with TALKMAN_HILL_FLASH=true (see changes.md, "Hill flash").
+ifeq ($(TALKMAN_HILL_FLASH),true)
+TARGET_KERNEL_ADDITIONAL_FLAGS += TALKMAN_HILL_FLASH=1
+endif
 TARGET_COMPILE_WITH_MSM_KERNEL := true
 TARGET_KERNEL_ARCH := arm64
 TARGET_KERNEL_HEADER_ARCH := arm64

@@ -14,6 +14,7 @@
 #include "af_pdaf_wire.h"
 #include <android/log.h>
 #include <sys/system_properties.h>
+#include "../preview_diagnostics.h"
 #include "af_posture.h"
 #include "af_flat_guard.h"
 #include <time.h>
@@ -392,7 +393,7 @@ static int process_af_inner(struct original_af_engine *e,struct original_histogr
   r->original_result[1]=2;r->original_result[2]=650+25*k;r->original_result[3]=0;
  }
  if(pd_available&&(e->pd_report_count++<32||e->pd_report_count%120==0||
-                   r->original_result[1]==2))
+                   (r->original_result[1]==2&&!talkman_preview_quiet())))
   __android_log_print(ANDROID_LOG_INFO,"TalkmanWindowsAF",
       "PDAF_NIPS frame=%u physical=%u confidenceCells=%u minDefocus=%d minDefocusTarget=%d"
       " state=%u action=%u resultTarget=%u orient=%d win=%d minConf=%u"
@@ -457,7 +458,8 @@ int main(int argc,char **argv) {
    int rgb=base_bytes==sizeof(*q);
    struct af_rgb_reply r={.base={.magic=TALKMAN_AF_MAGIC,.sequence=q->base.sequence,.frame=q->base.frame}};
    r.base.status=(uint32_t)process_af(&e,&hist,&q->base,&r.base,rgb?&q->rgb:NULL,&r,phase,live?&posture:NULL,live?&guard:NULL);
-   if(!r.base.status)inspect_pdaf(&e,&q->base,rgb?&q->rgb:NULL,phase,&pd_reports);
+   if(!r.base.status&&phase&&!talkman_preview_quiet())
+    inspect_pdaf(&e,&q->base,rgb?&q->rgb:NULL,phase,&pd_reports);
    size_t bytes=rgb?sizeof(r):sizeof(r.base);
    capture_af_rgb(&e,q,base_bytes,&r,bytes);
    if(send(client,&r,bytes,MSG_NOSIGNAL)!=(ssize_t)bytes)break;

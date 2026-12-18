@@ -39,3 +39,6 @@ get_prop(cameraserver, vendor_talkman_video_prop)
 # v20 wineis observation (persist.camera.talkman.wineis=1, default off): the
 # passthrough HAL inside cameraserver subscribes to the framework sensor service.
 allow cameraserver fwk_sensor_hwservice:hwservice_manager find;
+
+# Same-frame lens shading metadata from the passthrough HAL to talkman-icarosd.
+allow cameraserver camera:unix_dgram_socket sendto;

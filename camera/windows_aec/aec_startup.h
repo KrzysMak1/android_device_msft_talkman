@@ -6,6 +6,7 @@
 #include <stdint.h>
 #include <string.h>
 #include "../sensors/imx230_long_exposure/clark_sensor_abi.h"
+#include "front_start.h"
 
 static uint32_t aec_start_word(const void *p,unsigned offset){
  uint32_t v;memcpy(&v,(const uint8_t*)p+offset,4);return v;
@@ -50,14 +51,22 @@ static int aec_start_program(const struct ducati_sensor_lib *lib,const void *ctx
  if(!matched)return 0;
  *coarse=found;*gain=1.f;return 1;
 }
-static int aec_start_apply(const void *ctx,void *out,const struct ducati_sensor_lib *lib){
+static int aec_start_apply_seed(const void *ctx,void *out,const struct ducati_sensor_lib *lib,int windows_seed){
  if(!ctx||!out||aec_start_word(ctx,0)!=2||((const uint8_t*)ctx)[0x9644]||
     aec_start_word(ctx,0x12e4)||aec_start_word(ctx,0x12e8)||
     aec_start_word(out,0)!=10||aec_start_word(out,0x3c)!=1)return 0;
  for(unsigned i=0;i<3;i++)if(aec_start_word(out,0xc+4*i)||aec_start_word(out,0x20+4*i))return 0;
  uint32_t lines;float gain;
  if(!aec_start_program(lib,ctx,&lines,&gain))return 0;
+ if(windows_seed){
+  uint32_t seed=talkman_front_start_lines(aec_start_word(ctx,0x43b0),aec_start_word(ctx,0x43ac),
+    aec_start_word(ctx,0x4398),lib->exposure_addresses.margin);
+  if(seed){lines=seed;windows_seed=2;}
+ }
  memcpy((uint8_t*)out+0xc,&gain,4);memcpy((uint8_t*)out+0x20,&lines,4);
- return 1;
+ return windows_seed==2?2:1;
+}
+static inline int aec_start_apply(const void *ctx,void *out,const struct ducati_sensor_lib *lib){
+ return aec_start_apply_seed(ctx,out,lib,0);
 }
 #endif

@@ -96,7 +96,8 @@ vendor_tag_info_t qcamera3_tuning_meta_data[QCAMERA3_TUNING_META_DATA_END -
 vendor_tag_info_t qcamera3_lumia_camera[QCAMERA3_LUMIA_CAMERA_END - QCAMERA3_LUMIA_CAMERA_START] = {
     { "kelvin", TYPE_INT32 },
     { "kelvinRange", TYPE_INT32 },
-    { "windowsDngProfile", TYPE_BYTE }
+    { "windowsDngProfile", TYPE_BYTE },
+    { "dngWin", TYPE_BYTE }
 };
 
 vendor_tag_info_t *qcamera3_tag_info[QCAMERA3_SECTIONS_END -
@@ -127,7 +128,8 @@ uint32_t qcamera3_all_tags[] = {
     (uint32_t)QCAMERA3_TUNING_META_DATA_BLOB,
     (uint32_t)QCAMERA3_LUMIA_KELVIN,
     (uint32_t)QCAMERA3_LUMIA_KELVIN_RANGE,
-    (uint32_t)QCAMERA3_LUMIA_WINDOWS_DNG_PROFILE
+    (uint32_t)QCAMERA3_LUMIA_WINDOWS_DNG_PROFILE,
+    (uint32_t)QCAMERA3_LUMIA_DNG_WIN
 };
 
 const vendor_tag_ops_t* QCamera3VendorTags::Ops = NULL;

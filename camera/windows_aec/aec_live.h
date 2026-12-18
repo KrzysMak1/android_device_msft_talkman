@@ -11,4 +11,9 @@ void talkman_windows_aec_submit_v1(unsigned profile,uint64_t start,uint32_t fram
  const struct talkman_exposure_program *program,const void *bg,const void *hist);
 void talkman_windows_aec_native(void *ctx,unsigned type,const void *parameter,void *out,int status);
 void talkman_windows_aec_close(void *ctx);
+struct windows_tone_sample;
+int talkman_windows_aec_tone_sample_v1(unsigned profile,uint32_t session,uint32_t aec_frame,struct windows_tone_sample *out);
+struct talkman_re16_la40_lut;
+/* E5 LUKA 19: ContrastLUTY of the original MICOPT step, published by the AEC worker (persist.vendor.camera.talkman.re16.la40=1). */
+int talkman_windows_aec_contrast_lut_v1(struct talkman_re16_la40_lut *out);
 #endif

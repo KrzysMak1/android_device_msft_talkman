@@ -14,3 +14,7 @@ on property:persist.camera.talkman.windowsaf=1
 
 on property:persist.camera.talkman.windowsaf=0
     stop talkman-stock-af
+
+# Front Ducati CAMIF line padding (kernel msm_isp44 camif_front_line_pad, 0 = off, 8 = fix camif 0xa28).
+on property:persist.camera.talkman.camifpad=*
+    write /sys/module/msm_isp44/parameters/camif_front_line_pad ${persist.camera.talkman.camifpad}

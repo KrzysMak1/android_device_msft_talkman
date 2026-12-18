@@ -31,9 +31,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <cutils/properties.h>
 #include <utils/Log.h>
 
 #include "QCameraTorch.h"
+#include "talkman_flash_logic.h"
 
 namespace qcamera {
 
@@ -41,6 +43,20 @@ static const char TORCH_BRIGHTNESS[] =
         "/sys/class/leds/led:flash_torch/brightness";
 static const char TORCH_MAX_BRIGHTNESS[] =
         "/sys/class/leds/led:flash_torch/max_brightness";
+
+/* E6 (LUKA 29): Hill 3-LED flash (variant kernel TALKMAN_HILL_FLASH=1) exports the
+ * torch as the LED class device "flash-torch" (hill.c, hraj9258/giannoccarol).
+ * Used only when persist.vendor.camera.talkman.re16.hillflash=1 (default 0) and the
+ * node exists. The kernel caps the level (hill.max_level, default 1) and refuses
+ * any write while hill_stage is 0, so the value written here is only a request. */
+static const char HILL_BRIGHTNESS[] = "/sys/class/leds/flash-torch/brightness";
+static const char HILL_MAX_BRIGHTNESS[] = "/sys/class/leds/flash-torch/max_brightness";
+
+static bool useHillTorch()
+{
+    return property_get_bool("persist.vendor.camera.talkman.re16.hillflash", 0) &&
+            access(HILL_BRIGHTNESS, F_OK) == 0;
+}
 
 static int readInt(const char *path, int def)
 {
@@ -59,6 +75,8 @@ static int readInt(const char *path, int def)
 
 bool QCameraTorch::hasTorch()
 {
+    if (useHillTorch())
+        return access(HILL_BRIGHTNESS, W_OK) == 0 && readInt(HILL_MAX_BRIGHTNESS, 0) > 0;
     if (access(TORCH_BRIGHTNESS, W_OK) != 0) {
         ALOGV("%s: %s not writable: %s", __func__, TORCH_BRIGHTNESS,
                 strerror(errno));
@@ -70,11 +88,18 @@ bool QCameraTorch::hasTorch()
 int32_t QCameraTorch::setTorch(bool on)
 {
     char buf[16];
-    int level = on ? readInt(TORCH_MAX_BRIGHTNESS, 255) : 0;
-    int fd = open(TORCH_BRIGHTNESS, O_WRONLY | O_CLOEXEC);
+    const bool hill = useHillTorch();
+    const char *path = hill ? HILL_BRIGHTNESS : TORCH_BRIGHTNESS;
+    /* Hill: brightness 1 = the lowest level that emits (hill.c maps 1..255 onto levels 1..7). */
+    /* E7: level from persist.vendor.camera.talkman.re16.torchlevel (default 1 = brightness 1, as in E6);
+     * the kernel still caps it (hill.max_level, default 1) */
+    int level = on ? (hill ? talkman_flash::torch_brightness_for_level(
+                        property_get_int32("persist.vendor.camera.talkman.re16.torchlevel", 1))
+                    : readInt(TORCH_MAX_BRIGHTNESS, 255)) : 0;
+    int fd = open(path, O_WRONLY | O_CLOEXEC);
     if (fd < 0) {
         int err = errno;
-        ALOGE("%s: open %s failed: %s", __func__, TORCH_BRIGHTNESS,
+        ALOGE("%s: open %s failed: %s", __func__, path,
                 strerror(err));
         return -err;
     }
@@ -83,17 +108,47 @@ int32_t QCameraTorch::setTorch(bool on)
     int err = (n < 0) ? errno : 0;
     close(fd);
     if (n < 0) {
-        ALOGE("%s: write %s failed: %s", __func__, TORCH_BRIGHTNESS,
+        ALOGE("%s: write %s failed: %s", __func__, path,
                 strerror(err));
         return -err;
     }
-    ALOGI("%s: led:flash_torch brightness=%d", __func__, level);
+    ALOGI("%s: %s brightness=%d", __func__, hill ? "flash-torch (Hill)" : "led:flash_torch", level);
     return 0;
+}
+
+static const char HILL_WIN_TARGET[] = "/sys/module/msm_flash/parameters/hill_win_target";
+static const char HILL_WIN_MIX[] = "/sys/module/msm_flash/parameters/hill_win_mix";
+
+int32_t QCameraTorch::setFlashTarget(int rg, int bg)
+{
+    char buf[32];
+    int fd = open(HILL_WIN_TARGET, O_WRONLY | O_CLOEXEC);
+    if (fd < 0) {
+        return -errno;
+    }
+    int len = snprintf(buf, sizeof(buf), "%d %d\n", rg, bg);
+    ssize_t n = write(fd, buf, len);
+    int err = (n < 0) ? errno : 0;
+    close(fd);
+    ALOGI("%s: hill_win_target %d %d -> %s", __func__, rg, bg, err ? strerror(err) : "ok");
+    return err ? -err : 0;
+}
+
+bool QCameraTorch::getFlashMix(int *rg, int *bg)
+{
+    char buf[32] = {0};
+    int fd = open(HILL_WIN_MIX, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        return false;
+    }
+    ssize_t n = read(fd, buf, sizeof(buf) - 1);
+    close(fd);
+    return n > 0 && sscanf(buf, "%d %d", rg, bg) == 2 && *rg > 0 && *bg > 0;
 }
 
 bool QCameraTorch::isTorchOn()
 {
-    return readInt(TORCH_BRIGHTNESS, 0) > 0;
+    return readInt(useHillTorch() ? HILL_BRIGHTNESS : TORCH_BRIGHTNESS, 0) > 0;
 }
 
 }; // namespace qcamera

@@ -136,17 +136,17 @@ LOCAL_ADDITIONAL_DEPENDENCIES := $(LOCAL_PATH)/proprietary/vendor/lib/libchromat
 include $(BUILD_SHARED_LIBRARY)
 
 # Reuse each donor block and let CPP interpolate from its native AEC event.
-# Args: module suffix, donor suffix, Video/VF tuning (0 or 1).
+# Args: module suffix, donor suffix, Video/VF tuning (0 or 1), optional front sensor prefix.
 define talkman-cpp-provider
 include $$(CLEAR_VARS)
 LOCAL_PATH := $$(TALKMAN_VENDOR_PATH)
-LOCAL_MODULE := libchromatix_mot_imx230_cpp_$(1)
+LOCAL_MODULE := libchromatix_$(if $(4),$(4),mot_imx230)_cpp_$(1)
 LOCAL_VENDOR_MODULE := true
 LOCAL_MULTILIB := 32
 LOCAL_SRC_FILES := talkman_cpp_chromatix.c talkman_cpp_chromatix_data.S
-LOCAL_CFLAGS := -fvisibility=hidden -DTALKMAN_CPP_VIDEO=$(3) -DTALKMAN_CPP_NAME=\"$(1)\"
-LOCAL_ASFLAGS := -DTALKMAN_CPP_FILE=\"$$(abspath $$(LOCAL_PATH)/proprietary/vendor/lib/libchromatix_mot_imx230_cpp_$(2).so)\"
-LOCAL_ADDITIONAL_DEPENDENCIES := $$(LOCAL_PATH)/proprietary/vendor/lib/libchromatix_mot_imx230_cpp_$(2).so
+LOCAL_CFLAGS := -fvisibility=hidden -DTALKMAN_CPP_VIDEO=$(3) -DTALKMAN_CPP_FRONT=$(if $(4),1,0) -DTALKMAN_CPP_NAME=\"$(1)\"
+LOCAL_ASFLAGS := -DTALKMAN_CPP_FILE=\"$$(abspath $$(LOCAL_PATH)/proprietary/vendor/lib/libchromatix_$(if $(4),$(4),mot_imx230)_cpp_$(2).so)\"
+LOCAL_ADDITIONAL_DEPENDENCIES := $$(LOCAL_PATH)/proprietary/vendor/lib/libchromatix_$(if $(4),$(4),mot_imx230)_cpp_$(2).so
 LOCAL_SHARED_LIBRARIES := liblog
 include $$(BUILD_SHARED_LIBRARY)
 endef
@@ -157,6 +157,10 @@ TALKMAN_CPP_STILL_PROFILES := snapshot snapshot_night liveshot liveshot_video_4k
 $(foreach profile,$(TALKMAN_CPP_VIDEO_PROFILES),$(eval $(call talkman-cpp-provider,$(profile),$(profile),1)))
 $(foreach profile,$(TALKMAN_CPP_STILL_PROFILES),$(eval $(call talkman-cpp-provider,$(profile),$(profile),0)))
 $(eval $(call talkman-cpp-provider,fullres_vf,snapshot,1))
+$(eval $(call talkman-cpp-provider,preview,preview,1,ov5693))
+$(eval $(call talkman-cpp-provider,video,video,1,ov5693))
+$(eval $(call talkman-cpp-provider,snapshot,snapshot,0,ov5693))
+$(eval $(call talkman-cpp-provider,liveshot,liveshot,0,ov5693))
 
 # Payload storage is system; the kernel keeps the same vendor firmware names.
 # Keep the path saved above: BUILD_PREBUILT includes may change LOCAL_PATH.

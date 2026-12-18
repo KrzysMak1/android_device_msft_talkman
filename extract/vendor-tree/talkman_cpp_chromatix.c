@@ -265,9 +265,70 @@ static bool re16_cpp_profile(void)
     return false;
 }
 
+/* LUKA 22: Clark-only iHDR/HFR/night providers. Windows returns one block for every
+ * role (qccamrearsensor:0x47aa8, op 0x72); stream exceptions are handled elsewhere
+ * (qccamcore:0x508fbc), so the table contents are portable, but the trigger rows of
+ * these donors encode Clark's own operating points (video_ihdr row0 = 1.8..3.0). */
+static bool re16_cppext_profile(void)
+{
+    const char *profiles[] = {
+        "video_ihdr", "video_ihdr_4k", "hfr_120", "snapshot_night",
+        "liveshot_video_ihdr", "liveshot_video_ihdr_4k",
+    };
+    for (size_t i = 0; i < sizeof(profiles) / sizeof(profiles[0]); ++i)
+        if (strcmp(TALKMAN_CPP_NAME, profiles[i]) == 0)
+            return true;
+    return false;
+}
+
+#define RE16_TRIGGER_BYTES 8u
+
+/* keep_trigger: keep the donor's (start,end) gain pair at the head of each row. */
+static void configure_re16_asf(unsigned char *data, bool keep_trigger)
+{
+    for (size_t i = 0; i < CURVE_ROWS; ++i) {
+        unsigned char *row = data + ASF_ROWS + i * ASF_STRIDE;
+        size_t skip = keep_trigger ? RE16_TRIGGER_BYTES : 0;
+        memcpy(row + skip, (const unsigned char *)re16_asf_rows[i] + skip,
+               sizeof(re16_asf_rows[i]) - skip);
+    }
+}
+
+static void configure_re16_wnr(unsigned char *data, bool keep_trigger)
+{
+    for (size_t i = 0; i < CURVE_ROWS; ++i) {
+        unsigned char *row = data + WNR_ROWS + i * WNR_STRIDE;
+        size_t skip = keep_trigger ? RE16_TRIGGER_BYTES : 0;
+        memcpy(row + skip, (const unsigned char *)re16_wnr_rows[i] + skip,
+               sizeof(re16_wnr_rows[i]) - skip);
+    }
+}
+
+#ifndef TALKMAN_CPP_FRONT
+#define TALKMAN_CPP_FRONT 0
+#endif
+
 static void configure_cpp(void)
 {
     unsigned char *data = talkman_cpp_chromatix_data;
+    if (TALKMAN_CPP_FRONT) {
+        /* LUKA 23: qccamfrontsensor:0x47aa8 is byte-identical to the rear block, so the
+         * Windows ASF rows (incl. triggers) also apply to ov5693. frontasf is separate
+         * from frontcpp (WNR) so each can be rolled back on its own. */
+        bool front_wnr = data[WNR_CONTROL] == 1 &&
+            property_mode("persist.vendor.camera.talkman.re16.frontcpp") == 1;
+        bool front_asf = data[ASF_CONTROL] == 1 &&
+            property_mode("persist.vendor.camera.talkman.re16.frontasf") == 1;
+        if (front_asf)
+            configure_re16_asf(data, false);
+        if (front_wnr)
+            configure_re16_wnr(data, false);
+        if (front_asf || front_wnr)
+            __android_log_print(ANDROID_LOG_INFO, "TalkmanCPP",
+                "TALKMAN_CPP_PROFILE ov5693/%s re16Asf=%d re16Wnr=%d trigger=aec_gain",
+                TALKMAN_CPP_NAME, front_asf, front_wnr);
+        return;
+    }
     int asf = data[ASF_CONTROL] == 1 ? property_mode("persist.camera.talkman.winasf") : 0;
     int wnr = data[WNR_CONTROL] == 1 ? property_mode("persist.camera.talkman.winwnr") : 0;
     bool re16 = re16_cpp_profile() &&
@@ -275,25 +336,36 @@ static void configure_cpp(void)
     bool re16_asf = re16 && data[ASF_CONTROL] == 1;
     bool re16_wnr = re16 && data[WNR_CONTROL] == 1;
     const bool fullres_vf = strcmp(TALKMAN_CPP_NAME, "fullres_vf") == 0;
+    /* LUKA 22: 1 = Windows tables, Clark triggers; 2 = Windows tables + Windows triggers. */
+    int ext = re16_cppext_profile()
+        ? property_mode("persist.vendor.camera.talkman.re16.cppext") : 0;
+    bool ext_asf = !re16 && ext && data[ASF_CONTROL] == 1;
+    bool ext_wnr = !re16 && ext && data[WNR_CONTROL] == 1;
     if (re16_asf) {
-        for (size_t i = 0; i < CURVE_ROWS; ++i)
-            memcpy(data + ASF_ROWS + i * ASF_STRIDE, re16_asf_rows[i], sizeof(re16_asf_rows[i]));
+        configure_re16_asf(data, false);
+    } else if (ext_asf) {
+        configure_re16_asf(data, ext == 1);
     } else if (asf == 1)
         configure_asf(data + ASF_ROWS, TALKMAN_CPP_VIDEO);
     else if (asf == 2) {
         const struct asf_fit *fit = TALKMAN_CPP_VIDEO ? vf_asf_fit : still_asf_fit;
         configure_asf_fit(data + ASF_ROWS, fullres_vf ? fullres_vf_asf_fit : fit);
     }
-    if (re16_wnr) {
-        for (size_t i = 0; i < CURVE_ROWS; ++i)
-            memcpy(data + WNR_ROWS + i * WNR_STRIDE, re16_wnr_rows[i], sizeof(re16_wnr_rows[i]));
-    } else if (wnr == 1)
+    if (re16_wnr)
+        configure_re16_wnr(data, false);
+    else if (ext_wnr)
+        configure_re16_wnr(data, ext == 1);
+    else if (wnr == 1)
         configure_wnr(data + WNR_ROWS);
     else if (wnr == 2) {
         const struct wnr_fit *fit = TALKMAN_CPP_VIDEO && !fullres_vf ? vf_wnr_fit : still_wnr_fit;
         configure_wnr_fit(data + WNR_ROWS, fit);
     }
-    if (re16_asf || re16_wnr)
+    if (ext_asf || ext_wnr)
+        __android_log_print(ANDROID_LOG_INFO, "TalkmanCPP",
+            "TALKMAN_CPP_PROFILE %s re16Asf=%d re16Wnr=%d cppext=%d trigger=%s",
+            TALKMAN_CPP_NAME, ext_asf, ext_wnr, ext, ext == 1 ? "clark" : "windows");
+    else if (re16_asf || re16_wnr)
         __android_log_print(ANDROID_LOG_INFO, "TalkmanCPP",
             "TALKMAN_CPP_PROFILE %s re16Asf=%d re16Wnr=%d trigger=aec_gain",
             TALKMAN_CPP_NAME, re16_asf, re16_wnr);

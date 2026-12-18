@@ -32,6 +32,12 @@ struct ltm_frame {
 
 static struct ltm_frame slots[8];
 static pthread_mutex_t guard = PTHREAD_MUTEX_INITIALIZER;
+static unsigned ltm_is_split_latest;
+
+EXPORT int talkman_re16_ltm_is_split_v1(void)
+{
+    return (int)__atomic_load_n(&ltm_is_split_latest, __ATOMIC_RELAXED);
+}
 
 static int enabled(const char *key)
 {
@@ -118,7 +124,8 @@ EXPORT int talkman_ltm_aec(void *module, void *ctx, void *event, event_fn origin
     int status = original(module, ctx, event);
     if (!ctx || !event)
         return status;
-    int opted_in = enabled("persist.camera.talkman.winltmalgo") &&
+    int opted_in = enabled(RE16_LTM_PROPERTY) &&
+        enabled("persist.camera.talkman.winltmalgo") &&
         enabled("persist.camera.talkman.winltm");
     if (!opted_in) {
         pthread_mutex_lock(&guard);
@@ -226,6 +233,9 @@ EXPORT int talkman_ltm_aec(void *module, void *ctx, void *event, event_fn origin
  * private cache remain available for an immediate fallback. */
 EXPORT int talkman_ltm_dmi(void *ctx, void *state, writer_fn original)
 {
+    if (state)
+        __atomic_store_n(&ltm_is_split_latest, tone_word(state, 0x3280) ? 1u : 0u,
+                         __ATOMIC_RELAXED);
     struct ltm_frame frame = {0};
     pthread_mutex_lock(&guard);
     struct ltm_frame *slot = find_slot(ctx, 0);
@@ -237,7 +247,7 @@ EXPORT int talkman_ltm_dmi(void *ctx, void *state, writer_fn original)
 
     uint64_t now = now_us();
     int re16 = enabled(RE16_LTM_PROPERTY);
-    int replace = enabled("persist.camera.talkman.winltmalgo") &&
+    int replace = re16 && enabled("persist.camera.talkman.winltmalgo") &&
         enabled("persist.camera.talkman.winltm") && frame.time_us && frame.re16 == re16 &&
         now >= frame.time_us && now - frame.time_us <= 250000u &&
         frame.chromatix && rear_profile(ctx, state) == frame.chromatix;

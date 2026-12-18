@@ -6,8 +6,11 @@
 #include "front_colour_diag.h"
 #include <android/log.h>
 #include "original_color_math.h"
-static int calculate_full_lsc(const struct lsc_request *request,struct lsc_reply *reply) {
- int direct_lux=request->magic==LSC_ORIGINAL_CCT_LUX_MAGIC||request->magic==LSC_ORIGINAL_CCT_LUX_META_MAGIC;
+static int calculate_full_lsc(const struct lsc_request *request,struct lsc_reply *reply,
+ uint64_t temporal_stream,uint32_t awb_result_mode) {
+ const int temporal=request->magic==LSC_TEMPORAL_MAGIC||request->magic==LSC_TEMPORAL_META_MAGIC;
+ if(temporal&&!temporal_stream)return 1;
+ int direct_lux=temporal||request->magic==LSC_ORIGINAL_CCT_LUX_MAGIC||request->magic==LSC_ORIGINAL_CCT_LUX_META_MAGIC;
  int direct=direct_lux||request->magic==LSC_ORIGINAL_CCT_MAGIC||request->magic==LSC_ORIGINAL_CCT_META_MAGIC;
  if((!direct&&request->magic!=LSC_MAGIC&&request->magic!=LSC_META_MAGIC)||request->gain_q8<256||request->gain_q8>65535)return 1;
  int16_t cct=-1;
@@ -29,9 +32,21 @@ static int calculate_full_lsc(const struct lsc_request *request,struct lsc_reply
  }
  /* Real NIPS scene illuminance (LuxLevelFloat from AWB+0x48) activates the
   * priority-1 DCC 0006/03 lux table in 0x4d5420; -1.0f keeps gain fallback. */
- uintptr_t selected=(request->magic==LSC_META_MAGIC||request->magic==LSC_ORIGINAL_CCT_META_MAGIC||request->magic==LSC_ORIGINAL_CCT_LUX_META_MAGIC)?metadata_core:core;
- if(FN(lsc_frame_fn,0x4d5420)(selected,lux,(uint32_t)cct,request->gain_q8,0,0,
-                   (uintptr_t)empty_analysis,0,0,0,0))return 4;
+ const int metadata=request->magic==LSC_META_MAGIC||request->magic==LSC_ORIGINAL_CCT_META_MAGIC||
+     request->magic==LSC_ORIGINAL_CCT_LUX_META_MAGIC||request->magic==LSC_TEMPORAL_META_MAGIC;
+ const uintptr_t selected=metadata?metadata_core:core;
+ static uint64_t history_stream[2];
+ if(temporal&&history_stream[metadata]!=temporal_stream){
+  *(uint8_t *)(selected+0xac)=0;  /* previous result validity */
+  *(uint8_t *)(selected+0x134)=0; /* illuminant selection state */
+  *(uint32_t *)(selected+0x138)=0;
+ }
+ history_stream[metadata]=0;
+ /* 0x49f978 supplies -1 for each auxiliary score when neither upstream
+  * illuminant analysis is available. AWB+0x40 feeds the post-pass mode. */
+ const int32_t absent=temporal?-1:0;
+ if(FN(lsc_frame_fn,0x4d5420)(selected,lux,(uint32_t)cct,request->gain_q8,absent,absent,
+                   (uintptr_t)empty_analysis,0,temporal,awb_result_mode,0))return 4;
  const uint8_t *r=(const uint8_t *)(selected+0x5c);
  if(!r[0x14]||*(uint32_t *)(r+0xc)!=17||*(uint32_t *)(r+0x10)!=13)return 5;
  const unsigned offsets[]={0x2c,0x30,0x34,0x38}; /* R,Gr,B,Gb */
@@ -42,6 +57,7 @@ static int calculate_full_lsc(const struct lsc_request *request,struct lsc_reply
    reply->gains[c*221+i]=p[i];
   }
  }
+ history_stream[metadata]=temporal_stream;
  reply->cct=(uint32_t)cct;reply->strength=*(const float *)(r+0x18);
  return 0;
 }
@@ -63,7 +79,7 @@ int main(int argc,char **argv) {
  if(status){fprintf(stderr,"Stock LSC initialization failed=%d\n",status);return 65;}
  struct lsc_request selftest={LSC_MAGIC,0,front_mode?158:171,front_mode?114:130,256};
  struct lsc_reply proof={0};
- if(calculate_full_lsc(&selftest,&proof)||proof.cct!=(front_mode?3945u:3695u)){fprintf(stderr,"Stock response/CCT self-test failed\n");return 66;}
+ if(calculate_full_lsc(&selftest,&proof,0,0)||proof.cct!=(front_mode?3945u:3695u)){fprintf(stderr,"Stock response/CCT self-test failed\n");return 66;}
  if(geteuid()==0&&(setgroups(0,NULL)||setgid(1006)||setuid(1006)))return 70;
  int server=socket(AF_UNIX,SOCK_SEQPACKET|SOCK_CLOEXEC,0);if(server<0)return 67;
  struct sockaddr_un address={.sun_family=AF_UNIX};
@@ -86,7 +102,7 @@ int main(int argc,char **argv) {
    }
   }
   for(unsigned i=1;i<9;++i)if(peers[i].fd>=0&&peers[i].revents) {
-   union {struct lsc_request legacy;struct color_original_request full;} input;
+   union {struct lsc_request legacy;struct lsc_temporal_request temporal;struct color_original_request full;} input;
    ssize_t bytes=(peers[i].revents&POLLIN)?recv(peers[i].fd,&input,sizeof(input),MSG_TRUNC):-1;
    if(bytes==sizeof(input.full)&&(input.full.magic==COLOR_SRGB_VIEW_MAGIC||input.full.magic==COLOR_SRGB_STILL_MAGIC)){
     struct color_srgb_reply reply={.plain={.magic=input.full.magic,.sequence=input.full.sequence}};
@@ -97,6 +113,14 @@ int main(int argc,char **argv) {
    if(bytes==sizeof(input.full)&&(input.full.magic==COLOR_ORIGINAL_VIEW_MAGIC||input.full.magic==COLOR_ORIGINAL_STILL_MAGIC)){
     struct color_reply reply={.magic=input.full.magic,.sequence=input.full.sequence};reply.status=calculate_original_color(&input.full,&reply,NULL);
     if(send(peers[i].fd,&reply,sizeof(reply),MSG_NOSIGNAL)!=sizeof(reply)){close(peers[i].fd);peers[i].fd=-1;}continue;
+   }
+   if(bytes==sizeof(input.temporal)&&(input.temporal.base.magic==LSC_TEMPORAL_MAGIC||
+      input.temporal.base.magic==LSC_TEMPORAL_META_MAGIC)){
+    const struct lsc_temporal_request *request=&input.temporal;
+    struct lsc_reply reply={.magic=request->base.magic,.sequence=request->base.sequence};
+    reply.status=calculate_full_lsc(&request->base,&reply,request->stream,request->awb_result_mode);
+    if(send(peers[i].fd,&reply,sizeof(reply),MSG_NOSIGNAL)!=sizeof(reply)){close(peers[i].fd);peers[i].fd=-1;}
+    continue;
    }
    if(bytes!=sizeof(input.legacy)){close(peers[i].fd);peers[i].fd=-1;continue;}
    struct lsc_request request=input.legacy;
@@ -112,7 +136,7 @@ int main(int argc,char **argv) {
     if(send(peers[i].fd,&reply,sizeof(reply),MSG_NOSIGNAL)!=sizeof(reply)){close(peers[i].fd);peers[i].fd=-1;}
    } else {
     struct lsc_reply reply={.magic=request.magic,.sequence=request.sequence};
-    reply.status=(uint32_t)calculate_full_lsc(&request,&reply);
+    reply.status=(uint32_t)calculate_full_lsc(&request,&reply,0,0);
     if(send(peers[i].fd,&reply,sizeof(reply),MSG_NOSIGNAL)!=sizeof(reply)){close(peers[i].fd);peers[i].fd=-1;}
    }
   }

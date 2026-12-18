@@ -11,7 +11,7 @@
 #include <sys/mman.h>
 #include <time.h>
 #include <sys/stat.h>
-#include <sys/system_properties.h>
+#include "../preview_diagnostics.h"
 #include <pthread.h>
 #include <dlfcn.h>
 #include <android/log.h>
@@ -20,6 +20,8 @@
 #include "color_table_identity.h"
 #include "../windows_lsc/talkman_nvm_check.h"
 #include "windows_saturation.h"
+#include "windows_vibrance_snapshot.h"
+#include "windows_srgb_pack.h"
 #include "winsrgb_diag.h"
 #include "../windows_awb/applied_wb.h"
 #include "color_calibration_file.h"
@@ -31,6 +33,40 @@ static struct table tables[4];
 static pthread_once_t once[4]={PTHREAD_ONCE_INIT,PTHREAD_ONCE_INIT,PTHREAD_ONCE_INIT,PTHREAD_ONCE_INIT};
 static unsigned reported[2];
 static unsigned front_colour_reports;
+static pthread_mutex_t vibrance_lock = PTHREAD_MUTEX_INITIALIZER;
+static struct talkman_re16_vibrance_snapshot vibrance_latest;
+static unsigned vibrance_reports;
+static pthread_mutex_t srgb_lock = PTHREAD_MUTEX_INITIALIZER;
+static struct talkman_re16_srgb_snapshot srgb_latest;
+static unsigned srgb_reports;
+
+static int re16_vibrance_enabled(void) {
+ char v[PROP_VALUE_MAX]={0};
+ return __system_property_get(TALKMAN_RE16_VIBRANCE_PROP,v)==1 && v[0]=='1';
+}
+
+static int re16_srgb_enabled(void) {
+ char v[PROP_VALUE_MAX]={0};
+ return __system_property_get(TALKMAN_RE16_SRGB_PROP,v)==1 && v[0]=='1';
+}
+
+__attribute__((visibility("default")))
+int talkman_re16_vibrance_snapshot_v1(struct talkman_re16_vibrance_snapshot *out) {
+ if(!out)return 1;
+ pthread_mutex_lock(&vibrance_lock);
+ *out=vibrance_latest;
+ pthread_mutex_unlock(&vibrance_lock);
+ return out->version==TALKMAN_RE16_VIBRANCE_VERSION?0:1;
+}
+
+__attribute__((visibility("default")))
+int talkman_re16_srgb_snapshot_v1(struct talkman_re16_srgb_snapshot *out) {
+ if(!out)return 1;
+ pthread_mutex_lock(&srgb_lock);
+ *out=srgb_latest;
+ pthread_mutex_unlock(&srgb_lock);
+ return out->version==TALKMAN_RE16_SRGB_VERSION?0:1;
+}
 static uint64_t sensor_components(unsigned sensor){
  void *handle=dlopen(sensor?"/vendor/lib/libmmcamera_ducati.so":"/vendor/lib/libmmcamera_mot_imx230_longexp.so",RTLD_NOW|RTLD_LOCAL|RTLD_NOLOAD);if(!handle)return 0;
  uint64_t (*get)(void)=dlsym(handle,sensor?"talkman_ducati_components_q8":"talkman_sensor_components_q8");uint64_t pair=get?get():0;dlclose(handle);return pair;
@@ -113,7 +149,7 @@ static void winsrgb_report_candidate(unsigned sensor, uint32_t identity, unsigne
                                    const struct color_srgb_reply *reply, int status)
 {
  static unsigned reports;
- if(__atomic_fetch_add(&reports,1,__ATOMIC_RELAXED)>=240)return;
+ if(talkman_preview_quiet()||__atomic_fetch_add(&reports,1,__ATOMIC_RELAXED)>=240)return;
  struct timespec now;
  if(clock_gettime(CLOCK_MONOTONIC,&now))return;
  uint64_t us=(uint64_t)now.tv_sec*1000000u+now.tv_nsec/1000u;
@@ -174,6 +210,8 @@ int talkman_windows_color_awb(void *module,void *context,void *event,original_fn
  while(lo<hi){unsigned mid=lo+(hi-lo)/2;if(t->runs[mid].end<blue-32)lo=mid+1;else hi=mid;}
  const int32_t *matrix=t->runs[lo].matrix;
  struct color_reply dynamic={0};uint64_t components=0;int still=-1,original_gain=0,original_wb=0;
+ struct color_srgb_reply srgb_ext={0};int srgb_ext_ok=0;
+ int re16_srgb=re16_srgb_enabled();
  struct talkman_applied_wb applied={0};uint32_t native_cct;memcpy(&native_cct,awb+20,4);
  uint32_t session;memcpy(&session,(const uint8_t *)event+4,4);
  int full_wb=!talkman_awb_applied_lookup(sensor,session,gains,native_cct,&applied)&&applied.version==1;
@@ -191,12 +229,12 @@ int talkman_windows_color_awb(void *module,void *context,void *event,original_fn
     struct color_original_request original_request={.magic=still?COLOR_ORIGINAL_STILL_MAGIC:COLOR_ORIGINAL_VIEW_MAGIC,.analog_q8=q.analog_q8,.digital_q8=q.digital_q8};
     memcpy(original_request.original_awb,applied.original_output,sizeof(original_request.original_awb));
     int original_status=-1;
-    if(winsrgb_enabled()){
-     struct color_srgb_reply extended={0};
-     original_status=talkman_srgb_query(sensor,&original_request,&extended);
-     winsrgb_report_candidate(sensor,identity,profile,session,&applied,&original_request,
-                              &extended,original_status);
-     if(!original_status)dynamic=extended.plain;
+    if(winsrgb_enabled()||re16_srgb){
+     original_status=talkman_srgb_query(sensor,&original_request,&srgb_ext);
+     if(winsrgb_enabled())
+      winsrgb_report_candidate(sensor,identity,profile,session,&applied,&original_request,
+                               &srgb_ext,original_status);
+     if(!original_status){dynamic=srgb_ext.plain;srgb_ext_ok=1;}
     }
     if(original_status)original_status=talkman_original_color_query(sensor,&original_request,&dynamic);
     if(!original_status){matrix=dynamic.matrix;original_gain=1;original_wb=1;}
@@ -205,19 +243,81 @@ int talkman_windows_color_awb(void *module,void *context,void *event,original_fn
    if(!original_gain&&!talkman_color_query(sensor,&q,&dynamic)){matrix=dynamic.matrix;original_gain=1;}
   }
  }
+ if(re16_srgb){
+  int use_full=srgb_ext_ok&&full_wb&&
+      windows_srgb_full_is_coherent(applied.original_output,srgb_ext.full);
+  const int32_t *pack_q14=use_full?srgb_ext.full:matrix;
+  float wb_in[3]={gains[0],gains[1],gains[2]};
+  if(use_full){
+   uint32_t wb_raw[3];
+   memcpy(wb_raw,applied.original_output,sizeof(wb_raw));
+   for(unsigned c=0;c<3;++c)wb_in[c]=(float)wb_raw[c]/256.0f;
+  }
+  uint32_t wb40_w[2]={0},cc40_w[13]={0},q_code=2u;
+  float wb_ovf=1.0f,extra_app=1.0f,wb_cap[3]={1.0f,1.0f,1.0f};
+  int16_t zero_off[3]={0,0,0};
+  windows_wb40_pack_v1(wb_in,wb40_w,&wb_ovf,wb_cap);
+  windows_cc40_gen_scale_pack_v1(pack_q14,zero_off,1.0f,wb_ovf,cc40_w,&q_code,&extra_app);
+  struct timespec ts;uint64_t now_us=0;
+  if(!clock_gettime(CLOCK_MONOTONIC,&ts))
+   now_us=(uint64_t)ts.tv_sec*1000000u+(uint64_t)ts.tv_nsec/1000u;
+  pthread_mutex_lock(&srgb_lock);
+  srgb_latest=(struct talkman_re16_srgb_snapshot){
+   .version=TALKMAN_RE16_SRGB_VERSION,.sensor=sensor,
+   .session=session&0xffff0000u,.sequence=srgb_latest.sequence+1u,
+   .mono_us=now_us,.q_code=q_code,.used_full=(uint32_t)use_full,
+   .wb_overflow=wb_ovf,.extra_applied=extra_app,
+  };
+  memcpy(srgb_latest.wb40_words,wb40_w,sizeof(wb40_w));
+  memcpy(srgb_latest.cc40_words,cc40_w,sizeof(cc40_w));
+  memcpy(srgb_latest.wb_rgb,wb_cap,sizeof(wb_cap));
+  pthread_mutex_unlock(&srgb_lock);
+  unsigned rep=__atomic_fetch_add(&srgb_reports,1,__ATOMIC_RELAXED);
+  if(rep<24||rep%120==0)
+   LOG("RE16_SRGB_STATE sensor=%u session=%08x mode=%s q=%u ovf=%.4f extra=%.4f "
+       "wb=%.4f/%.4f/%.4f wb40=%08x/%08x cc0=%03x/%03x/%03x",
+       sensor,session&0xffff0000u,use_full?"full":"plain-safe",q_code,wb_ovf,extra_app,
+       wb_cap[0],wb_cap[1],wb_cap[2],wb40_w[0],wb40_w[1],cc40_w[0],cc40_w[1],cc40_w[2]);
+ }
  /* The original consumer reads only event+0x14 and AWB through0x177.
   * Make private copies: other stats consumers must see their original data. */
  uint32_t copied_event[6],copied_awb[0x178/4];memcpy(copied_event,event,sizeof(copied_event));memcpy(copied_awb,awb,sizeof(copied_awb));
  copied_event[5]=(uintptr_t)copied_awb;copied_awb[0x150/4]=1;
  float native_matrix[9];for(unsigned i=0;i<9;++i)native_matrix[i]=(float)matrix[i]/16384.0f;
+ float base_matrix[9];memcpy(base_matrix,native_matrix,sizeof(base_matrix));
  float saturation=1;
- char sat[PROP_VALUE_MAX]={0};__system_property_get("persist.camera.talkman.winsat",sat);
- if(sat[0]=='1'&&!sat[1]&&original_gain){
+ int re16_vib=re16_vibrance_enabled();
+ if(re16_vib){
   unsigned ag=(uint32_t)(components>>32),dg=(uint32_t)components;
+  if(!ag||!dg){uint64_t c=sensor_components(sensor);ag=(uint32_t)(c>>32);dg=(uint32_t)c;}
   if(ag>=256&&ag<=4096&&dg>=256&&dg<=65535){
-   unsigned total=(ag*dg+128)/256;
-   saturation=windows_sat_gain(sensor,total);
-   if(saturation!=1)windows_sat_matrix(native_matrix,saturation);
+   uint32_t total_q8=0;float vib_str=0,skin_str=0,yb_sat=1.0f;
+   windows_vibrance_dcc_params(sensor,ag,dg,&total_q8,&vib_str,&skin_str,&yb_sat);
+   struct timespec ts;uint64_t now_us=0;
+   if(!clock_gettime(CLOCK_MONOTONIC,&ts))
+    now_us=(uint64_t)ts.tv_sec*1000000u+(uint64_t)ts.tv_nsec/1000u;
+   pthread_mutex_lock(&vibrance_lock);
+   vibrance_latest=(struct talkman_re16_vibrance_snapshot){
+    .version=TALKMAN_RE16_VIBRANCE_VERSION,.sensor=sensor,
+    .session=session&0xffff0000u,.total_q8=total_q8,
+    .sequence=vibrance_latest.sequence+1u,.mono_us=now_us,
+    .vib_strength=vib_str,.skin_strength=skin_str,.yboost_sat=yb_sat,
+   };
+   pthread_mutex_unlock(&vibrance_lock);
+   unsigned rep=__atomic_fetch_add(&vibrance_reports,1,__ATOMIC_RELAXED);
+   if(rep<24||rep%120==0)
+    LOG("RE16_VIBRANCE_STATE sensor=%u session=%08x totalQ8=%u AG=%u DG=%u vib=%.3f skin=%.3f yboost=%.4f ccmClean=1",
+        sensor,session&0xffff0000u,total_q8,ag,dg,vib_str,skin_str,yb_sat);
+  }
+ }else{
+  char sat[PROP_VALUE_MAX]={0};__system_property_get("persist.camera.talkman.winsat",sat);
+  if(sat[0]=='1'&&!sat[1]&&original_gain){
+   unsigned ag=(uint32_t)(components>>32),dg=(uint32_t)components;
+   if(ag>=256&&ag<=4096&&dg>=256&&dg<=65535){
+    unsigned total=(ag*dg+128)/256;
+    saturation=windows_sat_gain(sensor,total);
+    if(saturation!=1)windows_sat_matrix(native_matrix,saturation);
+   }
   }
  }
  memcpy((uint8_t *)copied_awb+0x154,native_matrix,sizeof(native_matrix));
@@ -246,7 +346,7 @@ int talkman_windows_color_awb(void *module,void *context,void *event,original_fn
    * coefficients as the hardware path. Its native trigger performs the
    * usual Q7 rational conversion. Never change the original AWB event.
    */
-  memcpy((uint8_t *)state+0xcec,native_matrix,sizeof(native_matrix));
+  memcpy((uint8_t *)state+0xcec,(re16_vib||re16_srgb)?base_matrix:native_matrix,sizeof(base_matrix));
   *(uint32_t *)((uint8_t *)context+0x48)=1;
   pthread_mutex_unlock(lock);
   if(saturation!=1&&trace)

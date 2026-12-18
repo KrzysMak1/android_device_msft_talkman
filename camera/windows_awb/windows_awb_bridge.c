@@ -9,6 +9,7 @@
 #include <sys/un.h>
 #include <sys/time.h>
 #include <sys/system_properties.h>
+#include "../windows_aec/start_policy.h"
 #include <android/log.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -17,13 +18,19 @@
 #include "awb_protocol.h"
 #include "completed_awb.h"
 #include "applied_wb.h"
+#include "startup_wb.h"
+#include "../windows_aec/front_start.h"
+#include "../windows_aec/rear_start.h"
+#include "../windows_lsc/lsc_live_pair.h"
 #include "../windows_gamma/gamma_snapshot.h"
+#include "../windows_gamma/gamma_live_ev.h"
 #include <sys/uio.h>
 #include <sys/mman.h>
 #include "../windows_arc/talkman_3a_live.h"
 #include "../sensors/imx230_long_exposure/gain_snapshot.h"
 #include "../sensor_ack/confirmed_program.h"
 #include "../windows_aec/physical_timing.h"
+#include "../windows_aec/front_face.h"
 #include "../windows_aec/tone_diag_gate.h"
 #ifndef TALKMAN_AWB_SOCKET_REAR
 #define TALKMAN_AWB_SOCKET_REAR "/data/vendor/camera/windows-awb-rear.sock"
@@ -35,11 +42,13 @@
 typedef int (*event_fn)(void *,void *);
 typedef int (*init_fn)(void *,void *);
 typedef void (*done_fn)(void *);
-struct applied_entry {struct talkman_awb_reply value;struct talkman_awb_compact_reply full;uint64_t time,source_us,epoch,ae_generation;};
+struct applied_entry {struct talkman_awb_reply value;struct talkman_awb_compact_reply full;uint64_t time,source_us,epoch,ae_generation;uint32_t lsc_gain_q8;};
 typedef int (*kelvin_fn)(void *,float *,float *,float *,float);
 static int kelvin_callback(void *,float *,float *,float *,float);
 static int kelvin_full_query(int,const struct talkman_awb_request *,struct talkman_awb_reply *);
+#include "camera_cpu.h"
 struct awb_port {
+ struct talkman_cpu_port cpu;
  void *port,*awb_object;kelvin_fn *kelvin_slot;int profile,active;uint32_t session,sequence,last_frame,lines;
  uint64_t start,aec_time,result_time,applied_time,lock_applied_time;float seconds,requested_gain;
  int flash,wb_mode,locked,hold_valid,ae_manual;uint32_t kelvin;
@@ -51,11 +60,14 @@ struct awb_port {
  struct talkman_gain_snapshot queued_gain;
  struct talkman_exposure_program queued_program;
  struct talkman_exposure_program result_program;
- uint32_t result_valid_us;
+ uint32_t result_valid_us,result_lsc_gain_q8;
  struct talkman_gamma_reply gamma;uint64_t gamma_time;uint32_t gamma_generation,queued_gamma_generation;int queued_gamma;unsigned gamma_reports;
  unsigned ae_control_count;uint32_t ae_control_seen[128];
  /* Mode/Kelvin switch: last actually forwarded original output, bounded. */
  struct talkman_awb_reply transition;uint64_t transition_time;
+ unsigned startup_wb_reports;
+ int startup_wb;
+ uint64_t startup_wb_first_stats;
 };
 static struct awb_port ports[8];static event_fn native_event;
 static pthread_mutex_t guard=PTHREAD_MUTEX_INITIALIZER;
@@ -133,7 +145,7 @@ static int kelvin_callback(void *object,float *red,float *green,float *blue,floa
  for(unsigned i=0;i<8;++i)if(ports[i].port&&ports[i].awb_object==object&&ports[i].profile>=0&&ports[i].kelvin==value){profile=ports[i].profile;epoch=ports[i].epoch;slot=i;++matches;}
  if(matches==1&&profile<=1&&frame){struct awb_port *s=ports+slot;uint64_t now=now_us();
   if(s->queued.frame&&s->queued_time>=s->start&&now>=s->queued_time&&now-s->queued_time<=250000u&&s->queued_ae_generation==s->ae_generation){
-   *frame=s->queued;frame->version=3;frame->sequence=++s->sequence;frame->windows_mode=6;frame->kelvin=value;have_frame=1;}}
+   *frame=s->queued;frame->version=3;frame->sequence=++s->sequence;frame->windows_mode=6;frame->kelvin=value;frame->reserved=0;have_frame=1;}}
  pthread_mutex_unlock(&guard);if(matches!=1||profile>1){free(frame);return 0;}
  struct talkman_kelvin_reply r={0};if(kelvin_query(profile,value,&r)){free(frame);return 0;}
  struct talkman_awb_reply full={0};int full_ready=have_frame&&!kelvin_full_query(profile,frame,&full)&&word(full.original_output,24)==value;
@@ -149,19 +161,29 @@ static int kelvin_callback(void *object,float *red,float *green,float *blue,floa
  * cycle and no original worker wait on this MCT callback. */
 static int (*ae_mode)(void);
 static int (*ae_gamma)(unsigned,uint64_t,uint32_t *);
+static int (*ae_gamma_latest)(unsigned,uint64_t,uint32_t,uint64_t,struct talkman_gamma_snapshot *);
 static int gamma_enabled(void){char v[PROP_VALUE_MAX]={0};__system_property_get("persist.camera.talkman.wingamma",v);return v[0]=='1'&&!v[1];}
 static void (*ae_stream)(unsigned,uint64_t,uint32_t,unsigned);
 static void (*ae_manual)(unsigned,uint64_t,int);
 static void (*ae_submit)(unsigned,uint64_t,uint32_t,int,const struct talkman_exposure_program *,const void *,const void *);
+static int (*ae_face_edges)(unsigned,uint64_t,uint32_t,const struct talkman_awb_grid *,uint64_t,uint16_t *);
 static pthread_once_t ae_once=PTHREAD_ONCE_INIT;
 static void ae_resolve(void){
  void *h=dlopen("/vendor/lib/libtalkman_windows_af.so",RTLD_NOW|RTLD_LOCAL|RTLD_NOLOAD);if(!h)return;
+ ae_face_edges=dlsym(h,"talkman_windows_aec_face_edges_v1");
+ ae_gamma_latest=dlsym(h,"talkman_windows_aec_gamma_latest_v1");
  ae_gamma=dlsym(h,"talkman_windows_aec_gamma_state_v1");ae_mode=dlsym(h,"talkman_windows_aec_mode_v1");ae_stream=dlsym(h,"talkman_windows_aec_stream_v1");
  ae_manual=dlsym(h,"talkman_windows_aec_manual_v1");ae_submit=dlsym(h,"talkman_windows_aec_submit_v1");
  dlclose(h);
 }
 static void disconnect(struct awb_port *s){s->epoch=++next_epoch;s->pending=0;s->history_count=s->history_cursor=0;s->gamma_time=0;s->queued_gamma=0;pthread_cond_signal(&ready);}
-static void clear_stream(struct awb_port *s){if(ae_stream&&s->profile>=0&&s->start)ae_stream(s->profile,s->start,s->session,2);disconnect(s);s->active=0;s->aec_time=s->result_time=s->applied_time=0;s->last_frame=0;s->locked=s->hold_valid=s->wb_mode=s->ae_manual=0;s->lock_applied_time=0;s->kelvin=0;s->transition_time=0;++s->ae_generation;}
+static void update_cpu_streams(void){
+ unsigned streams=0;
+ for(unsigned i=0;i<8;i++)
+  streams+=ports[i].cpu.count;
+ talkman_cpu_streams(streams);
+}
+static void clear_stream(struct awb_port *s){if(ae_stream&&s->profile>=0&&s->start)ae_stream(s->profile,s->start,s->session,2);disconnect(s);s->active=0;s->aec_time=s->result_time=s->applied_time=0;s->last_frame=0;s->locked=s->hold_valid=s->wb_mode=s->ae_manual=0;s->lock_applied_time=0;s->kelvin=0;s->transition_time=0;s->startup_wb_reports=0;s->startup_wb=0;s->startup_wb_first_stats=0;++s->ae_generation;}
 static void ae_control(struct awb_port *s,const void *data){
  /* Actual Clark MCT/Q3A container: AEC op53 is enable, aligned scalar+24.
   * Recorded public Camera2 AUTO/OFF/AUTO transitions on both cameras prove
@@ -209,10 +231,18 @@ static int physical_timing(unsigned profile,uint64_t start,uint64_t now,unsigned
  else{int(*get)(unsigned,uint64_t,uint64_t,unsigned,struct talkman_aec_timing *)=dlsym(h,"talkman_aec_timing_v1");if(get)status=get(profile,start,now,lines,out);}
  dlclose(h);return status;
 }
+/* Keep the Android donor's ordinary AWB publication in the uncapped
+ * raw+44/48/52 domain. The atomic sRGB path consumes capped raw+0/4/8
+ * together with the corresponding full CCM (Windows Run3A: 0x452100). */
+static uint32_t srgb_awb_cap_q8(void){
+ char value[PROP_VALUE_MAX]={0};
+ const int full=__system_property_get("persist.vendor.camera.talkman.re16.srgb",value)==1&&value[0]=='1';
+ return full?4096u:256u;
+}
 static int enqueue(struct awb_port *s,const void *header,uint64_t now){
  if(!__atomic_load_n(&thread_ready,__ATOMIC_ACQUIRE))return 12;
  int wb=selected_windows_mode(s);
- uint32_t gamma_generation=0;int want_gamma=gamma_enabled()&&ae_gamma&&s->profile>=0&&!ae_gamma(s->profile,s->start,&gamma_generation);
+ uint32_t gamma_generation=0;int want_gamma=!talkman_gamma_live_ev_enabled()&&gamma_enabled()&&ae_gamma&&s->profile>=0&&!ae_gamma(s->profile,s->start,&gamma_generation);
  if(s->profile<0||!s->active||s->flash||((wb<0||s->locked)&&!want_gamma))return 1;
  struct talkman_gain_snapshot gain;struct talkman_exposure_program program;
  if(snapshot(s->profile,s->start,now,&gain,&program,0,0)||gain.version!=1||gain.reserved||!gain.lines||gain.monotonic_us<s->start||gain.monotonic_us>now)return 2;
@@ -228,7 +258,7 @@ static int enqueue(struct awb_port *s,const void *header,uint64_t now){
  if(!bg||!hist||word(bg,0x3cc24))return 5;
  struct talkman_awb_request q={.magic=TALKMAN_AWB_MAGIC,.version=wb==6?3:TALKMAN_AWB_VERSION,.sequence=++s->sequence,.frame=frame,
   .exposure_us=exposure_us,.analog_q8=gain.analog_q8,.digital_q8=gain.digital_q8,
-  .preview_control=1,.gain_cap_q8=256,.windows_mode=wb<0?0u:(uint32_t)wb,.kelvin=wb==6?s->kelvin:0};
+  .preview_control=1,.gain_cap_q8=srgb_awb_cap_q8(),.windows_mode=wb<0?0u:(uint32_t)wb,.kelvin=wb==6?s->kelvin:0};
  struct talkman_aec_timing timing={0};uint32_t actual_us=0;
  if(s->ae_manual){
   if(physical_timing(s->profile,s->start,now,gain.lines,1,&timing))return 13;
@@ -247,6 +277,12 @@ static int enqueue(struct awb_port *s,const void *header,uint64_t now){
   q.exposure_us=actual_us;
  }
  memcpy(&q.grid,bg,sizeof(q.grid));for(unsigned c=0;c<4;++c)memcpy(q.histogram[c],hist+c*0x4000,1024);
+ uint16_t face_edges[4];
+ if(wb==0&&!s->locked&&!s->ae_manual&&ae_face_edges&&
+    ae_face_edges(s->profile,s->start,s->session,&q.grid,now,face_edges))
+  talkman_awb_face_set(&q,face_edges);
+ if(s->startup_wb&&!s->startup_wb_first_stats&&!q.windows_mode&&!s->ae_manual)
+  s->startup_wb_first_stats=now;
  s->queued_gamma=want_gamma;s->queued_gamma_generation=gamma_generation;s->queued=q;s->queued_timing=timing;s->queued_gain=gain;s->queued_program=program;s->queued_ae_generation=s->ae_generation;s->queued_time=now;s->pending=1;s->last_frame=frame;pthread_cond_signal(&ready);return 0;
 }
 /* Explicit, bounded diagnostic capture on the existing math thread. No disk
@@ -392,11 +428,19 @@ static void *math_loop(void *unused){
    }else s->gamma_time=0;
   }
   if(do_wb&&s->port&&s->epoch==epoch&&s->ae_generation==ae_generation&&s->active&&!s->locked&&selected_windows_mode(s)>=0&&!s->flash){
-   if(!status&&completed>=received&&completed-received<=250000u){
+   const uint32_t rgb[3]={word(r.original_output,44),word(r.original_output,48),word(r.original_output,52)};
+   const int defer=!status&&s->startup_wb&&!s->ae_manual&&!s->result_time&&
+       s->startup_wb_first_stats&&received>=s->startup_wb_first_stats&&
+       talkman_start_wb_defer(profile,&q,rgb,received-s->startup_wb_first_stats);
+   if(defer){
+    if(s->reports++<12)LOG("RE16_START_WB_DEFER profile=%d frame=%u CCT=%u gainsQ8=%u/%u/%u source=dark-BHIST",
+        profile,q.frame,word(r.original_output,24),rgb[0],rgb[1],rgb[2]);
+   }else if(!status&&completed>=received&&completed-received<=250000u){
     s->result=r;s->result_full=full;s->result_time=received;s->result_program=program;s->result_valid_us=250000u;
+    s->result_lsc_gain_q8=talkman_lsc_pair_gain(q.analog_q8,q.digital_q8);
     if(s->ae_manual&&timing.version==4){struct talkman_aec_timing clock=timing;uint32_t period=0;clock.version=3;clock.lines=clock.reserved=0;
      if(!talkman_register_program_period(&clock,profile,start,received,&program,&period))s->result_valid_us=period+250000u;}
-    if(s->reports<12){LOG("ORIGINAL_AWB_SOLVER profile=%d windowsMode=%u frame=%u CCT=%u gainsQ8=%u/%u/%u elapsedUs=%llu source=same-frame-BG-BHIST exposure=%s",profile,q.windows_mode,q.frame,word(r.original_output,24),word(r.original_output,44),word(r.original_output,48),word(r.original_output,52),(unsigned long long)(completed-received),(timing.version==2||timing.version==4)?"manual-mode-clock-and-register-program":timing.version?"active-sensor-clock-and-matching-register-program":"native-AEC-and-matching-register-program");++s->reports;}
+    if(s->reports<12){LOG("ORIGINAL_AWB_SOLVER profile=%d windowsMode=%u frame=%u CCT=%u gainsQ8=%u/%u/%u elapsedUs=%llu face=%u source=same-frame-BG-BHIST exposure=%s",profile,q.windows_mode,q.frame,word(r.original_output,24),word(r.original_output,44),word(r.original_output,48),word(r.original_output,52),(unsigned long long)(completed-received),q.version==TALKMAN_AWB_FACE_VERSION,(timing.version==2||timing.version==4)?"manual-mode-clock-and-register-program":timing.version?"active-sensor-clock-and-matching-register-program":"native-AEC-and-matching-register-program");++s->reports;}
    }else if(s->unavailable++<3)LOG("ORIGINAL_AWB_WORKER_UNAVAILABLE profile=%d reason=%d",profile,status);
   }
   pthread_mutex_unlock(&guard);
@@ -437,7 +481,7 @@ static void note_manual_publication(struct awb_port *s,const void *bus,uint64_t 
  float gains[3];memcpy(gains,(const uint8_t *)p+12,sizeof(gains));
  for(unsigned c=0;c<3;++c)if(gains[c]!=(float)word(r->original_output,44+c*4)/256.f)return;
  s->applied=*r;s->applied_time=now;
- s->history[s->history_cursor]=(struct applied_entry){.value=*r,.full=r==&s->result?s->result_full:(struct talkman_awb_compact_reply){0},.time=now,.source_us=s->result_time,.epoch=s->epoch,.ae_generation=s->ae_generation};s->history_cursor=(s->history_cursor+1)%32;if(s->history_count<32)++s->history_count;
+ s->history[s->history_cursor]=(struct applied_entry){.value=*r,.full=r==&s->result?s->result_full:(struct talkman_awb_compact_reply){0},.lsc_gain_q8=r==&s->result?s->result_lsc_gain_q8:0,.time=now,.source_us=s->result_time,.epoch=s->epoch,.ae_generation=s->ae_generation};s->history_cursor=(s->history_cursor+1)%32;if(s->history_count<32)++s->history_count;
  if(s->applications<6)LOG("ORIGINAL_KELVIN_PUBLISHED profile=%d CCT=%u sourceFrame=%u nativeBus=58 actual_RGB_match=true",s->profile,s->kelvin,r->frame);
  ++s->applications;
 }
@@ -450,7 +494,7 @@ static void begin_transition(struct awb_port *s){
  s->transition_time=0;
  if(!s->locked&&!s->flash&&s->applied_time&&now>=s->applied_time&&now-s->applied_time<=250000u&&s->applied.frame){s->transition=s->applied;s->transition_time=now;}
 }
-static int observe(void *port,void *event){
+static int observe_3a(void *port,void *event){
  event_fn original=__atomic_load_n(&native_event,__ATOMIC_ACQUIRE);if(!event)return original?original(port,event):0;
  pthread_once(&ae_once,ae_resolve);
  int selected=mode(),ae_selected=ae_mode?ae_mode():0;if(!selected&&!ae_selected)return original?original(port,event):0;
@@ -461,7 +505,10 @@ static int observe(void *port,void *event){
    clear_stream(s);uint32_t id=word(data,0),w=word(data,4),h=word(data,8);s->profile=-1;s->session=word(event,4)&0xffff0000u;s->start=now_us();s->reports=s->controls=s->applications=s->unavailable=s->timing_reports=s->ae_control_count=0;
    if(id==0&&w==5344&&(h==3744||h==3008||h==4016))s->profile=0;
    if(id==1&&((w==1296&&(h==972||h==728))||(w==2592&&(h==1944||h==1456))))s->profile=1;
-   if(ae_stream&&s->profile>=0)ae_stream(s->profile,s->start,s->session,0);
+   if(s->profile>=0){
+    s->startup_wb=talkman_legacy_start(s->profile);
+    if(ae_stream)ae_stream(s->profile,s->start,s->session,0);
+   }
    LOG("ORIGINAL_AWB_SESSION profile=%d sensor=%u dimensions=%ux%u session=%u",s->profile,id,w,h,s->session);
   }
   if(s->session==(word(event,4)&0xffff0000u)){
@@ -508,7 +555,7 @@ static int observe(void *port,void *event){
       const void *bg=(const void *)(uintptr_t)word(header,0xa0),*hist=(const void *)(uintptr_t)word(header,0xdc);
       struct talkman_gain_snapshot gain;struct talkman_exposure_program program;
       if(bg&&hist&&!word(bg,0x3cc24)&&!snapshot(s->profile,s->start,now_us(),&gain,&program,word(header,8),s->session)&&program.version==2)
-       ae_submit(s->profile,s->start,word(header,8),selected_windows_mode(s),&program,bg,hist);
+       ae_submit(s->profile,s->start,word(header,8),s->wb_mode==0?0:selected_windows_mode(s),&program,bg,hist);
      }
      int status=selected?enqueue(s,header,now_us()):0;if(status&&s->unavailable++<3)LOG("ORIGINAL_AWB_INPUT_UNAVAILABLE profile=%d reason=%d",s->profile,status);
     }
@@ -526,11 +573,18 @@ static int observe(void *port,void *event){
     }
     if(r==&s->result)s->transition_time=0;
     else if(!r&&!s->locked&&s->transition_time&&now>=s->transition_time&&now-s->transition_time<=250000u)r=&s->transition;
+    if(!r&&(s->profile==1||s->startup_wb)&&s->startup_wb_reports<4){
+     float gains[3];memcpy(gains,(const uint8_t *)data+8,sizeof(gains));
+     LOG(s->profile?"RE16_FRONT_START_WB_NATIVE CCT=%u gains=%f/%f/%f":
+                    "RE16_REAR_START_WB_NATIVE CCT=%u gains=%f/%f/%f",
+         word(data,20),gains[0],gains[1],gains[2]);
+     ++s->startup_wb_reports;
+    }
     if(r){
      float gains[3];for(unsigned c=0;c<3;++c)gains[c]=(float)word(r->original_output,44+c*4)/256.f;
      memcpy((uint8_t *)data+8,gains,sizeof(gains));uint32_t cct=word(r->original_output,24);memcpy((uint8_t *)data+20,&cct,4);
      s->applied=*r;s->applied_time=now;if(r==&s->hold)s->lock_applied_time=now;
-     s->history[s->history_cursor]=(struct applied_entry){.value=*r,.full=r==&s->result?s->result_full:(struct talkman_awb_compact_reply){0},.time=now,.source_us=r==&s->transition?s->transition_time:s->result_time,.epoch=s->epoch,.ae_generation=s->ae_generation};s->history_cursor=(s->history_cursor+1)%32;if(s->history_count<32)++s->history_count;
+     s->history[s->history_cursor]=(struct applied_entry){.value=*r,.full=r==&s->result?s->result_full:(struct talkman_awb_compact_reply){0},.lsc_gain_q8=r==&s->result?s->result_lsc_gain_q8:0,.time=now,.source_us=r==&s->transition?s->transition_time:s->result_time,.epoch=s->epoch,.ae_generation=s->ae_generation};s->history_cursor=(s->history_cursor+1)%32;if(s->history_count<32)++s->history_count;
      if(r==&s->result)publish_3a_live(s->profile,r,&s->result_full,&s->gamma,
       s->gamma_time&&now>=s->gamma_time&&now-s->gamma_time<=250000u&&s->gamma.magic==TALKMAN_GAMMA_MAGIC&&!s->gamma.status,now);
      if(r==&s->transition&&s->applications<64)LOG("ORIGINAL_AWB_SWITCH_HOLD profile=%d source_frame=%u nativeMode=%d windowsMode=%d",s->profile,r->frame,s->wb_mode,selected_windows_mode(s));
@@ -542,6 +596,25 @@ static int observe(void *port,void *event){
  }
  pthread_mutex_unlock(&guard);return original?original(port,event):0;
 }
+/* Track MCT stream lifetimes even for binned modes without a Windows 3A
+ * profile. Snapshot the event before forwarding it to the native handler. */
+static int observe(void *port,void *event){
+ if(!event||word(event,0)!=1||word(event,8)!=1)return observe_3a(port,event);
+ uint32_t type=word(event,12),identity=word(event,4);
+ int result=observe_3a(port,event);
+ if((type==1&&result)||type==2){
+  pthread_mutex_lock(&guard);
+  for(unsigned i=0;i<8;i++){
+   struct awb_port *s=ports+i;
+   if(s->port!=port)continue;
+   talkman_cpu_event(&s->cpu,identity,type==1);
+   update_cpu_streams();
+   break;
+  }
+  pthread_mutex_unlock(&guard);
+ }
+ return result;
+}
 /* Consumers can retrieve only a real, recently forwarded original result.
  * Never expose a merely queued/computed result or one from another session.
  * Native callbacks are invoked outside guard, so consumers do not recurse
@@ -550,11 +623,19 @@ __attribute__((visibility("default")))
 int talkman_gamma_latest_v1(unsigned profile,uint32_t session,uint64_t components,struct talkman_gamma_snapshot *out){
  if(profile>1||!session||!components||!out||!gamma_enabled()||!ae_gamma)return 1;
  uint64_t now=now_us();struct talkman_gamma_snapshot found={0};unsigned matches=0;
+ const int live_ev=talkman_gamma_live_ev_enabled();
  pthread_mutex_lock(&guard);
  for(unsigned i=0;i<8;i++){
   const struct awb_port *s=ports+i;const struct talkman_gamma_reply *r=&s->gamma;uint32_t generation=0;
-  if(!s->port||s->profile!=(int)profile||s->session!=session||!s->active||s->flash||s->ae_manual||
-     !s->gamma_time||now<s->gamma_time||now-s->gamma_time>250000u||
+  if(!s->port||s->profile!=(int)profile||s->session!=session||!s->active||s->flash||s->ae_manual)continue;
+  if(live_ev){
+   struct talkman_gamma_snapshot candidate;
+   if(ae_gamma_latest&&!ae_gamma_latest(profile,s->start,session,components,&candidate)){
+    found=candidate;++matches;
+   }
+   continue;
+  }
+  if(!s->gamma_time||now<s->gamma_time||now-s->gamma_time>250000u||
      r->magic!=TALKMAN_GAMMA_MAGIC||r->version!=1||r->status||!r->frame||
      r->analog_q8!=(uint32_t)(components>>32)||r->digital_q8!=(uint32_t)components||
      ae_gamma(profile,s->start,&generation)||generation!=s->gamma_generation)continue;
@@ -615,7 +696,7 @@ int talkman_awb_applied_full_v1(unsigned profile,uint32_t session,uint32_t sourc
       full->magic!=TALKMAN_AWB_COMPACT_MAGIC||full->version!=1||full->status||full->profile!=profile||full->frame!=r->frame||full->sequence!=r->sequence||full->grid_fnv!=r->grid_fnv||full->output_bytes!=113||full->original_output[112]>1||
       memcmp(full->original_output,r->original_output,112)||word(r->original_output,24)!=cct)continue;
    int match=1;for(unsigned c=0;c<3;c++)if(gains[c]!=(float)word(r->original_output,44+c*4)/256.f)match=0;if(!match)continue;
-   found=(struct talkman_applied_wb_full){.version=1,.profile=profile,.session=s->session,.frame=source_frame,.sequence=r->sequence,.windows_mode=(uint32_t)wb,.output_bytes=113,.epoch=s->epoch,.source_us=entry->source_us,.forwarded_us=entry->time};
+   found=(struct talkman_applied_wb_full){.version=1,.profile=profile,.session=s->session,.frame=source_frame,.sequence=r->sequence,.windows_mode=(uint32_t)wb,.output_bytes=113,.lsc_gain_q8=entry->lsc_gain_q8,.epoch=s->epoch,.source_us=entry->source_us,.forwarded_us=entry->time};
    memcpy(found.original_output,full->original_output,113);matches++;break;
   }
  }
@@ -639,7 +720,9 @@ __attribute__((visibility("default"))) int talkman_awb_port_init(void *port,void
 __attribute__((visibility("default"))) void talkman_awb_port_done(void *port,void *unused,done_fn original){
  (void)unused;pthread_mutex_lock(&guard);for(unsigned i=0;i<8;++i)if(ports[i].port==port){
   event_fn *slot=(event_fn *)((uint8_t *)port+0x40),expected=observe;event_fn event=__atomic_load_n(&native_event,__ATOMIC_ACQUIRE);
-  __atomic_compare_exchange_n(slot,&expected,event,0,__ATOMIC_RELEASE,__ATOMIC_RELAXED);if(ports[i].kelvin_slot){kelvin_fn held=kelvin_callback;__atomic_compare_exchange_n(ports[i].kelvin_slot,&held,NULL,0,__ATOMIC_RELEASE,__ATOMIC_RELAXED);}clear_stream(ports+i);memset(ports+i,0,sizeof(ports[i]));ports[i].epoch=++next_epoch;pthread_cond_signal(&ready);break;
+  __atomic_compare_exchange_n(slot,&expected,event,0,__ATOMIC_RELEASE,__ATOMIC_RELAXED);if(ports[i].kelvin_slot){kelvin_fn held=kelvin_callback;__atomic_compare_exchange_n(ports[i].kelvin_slot,&held,NULL,0,__ATOMIC_RELEASE,__ATOMIC_RELAXED);}clear_stream(ports+i);
+  ports[i].cpu.count=0;update_cpu_streams();
+  memset(ports+i,0,sizeof(ports[i]));ports[i].epoch=++next_epoch;pthread_cond_signal(&ready);break;
  }
  pthread_mutex_unlock(&guard);original(port);
 }

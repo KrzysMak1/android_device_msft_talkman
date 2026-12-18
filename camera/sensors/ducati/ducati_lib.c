@@ -239,7 +239,12 @@ static void initialize(void)
     sensor.slave.init_params_valid = 1;
     sensor.slave.modes_supported = 1;
     sensor.slave.position = 1;
-    sensor.slave.mount_angle = 90;
+    // Test the 180-degree mount correction without changing the SMIA Bayer phase.
+    const bool front_orient =
+        property_get_bool("persist.vendor.camera.talkman.re16.frontorient", false);
+    sensor.slave.mount_angle = front_orient ? 270 : 90;
+    if (front_orient)
+        ALOGI("FRONT_ORIENT: Ducati mount angle=%u", sensor.slave.mount_angle);
     sensor.slave.flash_supported = 0;
     sensor.slave.power.up[0] = (struct ducati_power){.type=1,.value=0,.config=0,.delay=1};
     sensor.slave.power.up[1] = (struct ducati_power){.type=2,.value=2,.config=1,.delay=5};
@@ -256,6 +261,11 @@ static void initialize(void)
     sensor.exposure_addresses = (struct ducati_exposure_addresses){0x0202,0x0204,9,0};
     sensor.aec = (struct ducati_aec){1.0f,16.0f,16.0f,65526U};
     sensor.frame_skip = 3;
+    /* Windows SMIApp mode query 0x4038a8 returns zero for normal preview. */
+    if (property_get_bool("persist.vendor.camera.talkman.re16.winstartdrop", false)) {
+        sensor.frame_skip = 0;
+        ALOGI("RE16_WIN_START_DROP sensor=front frames=%u", sensor.frame_skip);
+    }
     sensor.pipeline_delay = 2;
     /* Microsoft specifies front F2.4. Remaining optical fields are unknown
      * here and remain zero instead of copied rear/OV5693 metadata.

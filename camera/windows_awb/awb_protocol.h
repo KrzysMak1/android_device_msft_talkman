@@ -3,6 +3,7 @@
 #include <stdint.h>
 #define TALKMAN_AWB_MAGIC 0x31425757u
 #define TALKMAN_AWB_VERSION 2u
+#define TALKMAN_AWB_FACE_VERSION 4u /* kelvin and reserved carry four uint16 BG edges */
 #define TALKMAN_KELVIN_MAGIC 0x314b4257u
 struct talkman_kelvin_request {uint32_t magic,version,sequence,kelvin;};
 struct talkman_kelvin_reply {uint32_t magic,sequence,status,kelvin;uint32_t gains_q8[3];};

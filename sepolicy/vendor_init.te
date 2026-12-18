@@ -29,3 +29,4 @@ allow vendor_init talkman_dpp_file:file r_file_perms;
 
 # Camera defaults are also supplied by vendor.prop.
 set_prop(vendor_init, vendor_talkman_camera_prop)
+set_prop(vendor_init, vendor_talkman_camera_stream_prop)

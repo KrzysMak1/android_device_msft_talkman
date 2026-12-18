@@ -14,8 +14,8 @@
 static pthread_mutex_t lock=PTHREAD_MUTEX_INITIALIZER;
 /* A v21 worker closes the extended request. Its backoff must not affect
  * the legacy color, linearization or LSC connection. */
-static int descriptors[4]={-1,-1,-1,-1};
-static time_t retries[4];
+static int descriptors[6]={-1,-1,-1,-1,-1,-1};
+static time_t retries[6];
 static uint32_t sequence;
 static int connect_worker(unsigned sensor) {
  int descriptor=socket(AF_UNIX,SOCK_SEQPACKET|SOCK_CLOEXEC,0);
@@ -32,9 +32,11 @@ failed:
  close(descriptor);return -1;
 }
 static int exchange_size(unsigned sensor,const void *input,size_t input_bytes,uint32_t magic,void *output,size_t bytes) {
- if(sensor>1||!input||!output||(input_bytes!=20&&input_bytes!=128))return -1;
+ const int temporal=magic==LSC_TEMPORAL_MAGIC||magic==LSC_TEMPORAL_META_MAGIC;
+ if(sensor>1||!input||!output||(input_bytes!=20&&input_bytes!=128&&
+    !(temporal&&input_bytes==sizeof(struct lsc_temporal_request))))return -1;
  pthread_mutex_lock(&lock);
- const unsigned slot=sensor+((magic==COLOR_SRGB_VIEW_MAGIC||magic==COLOR_SRGB_STILL_MAGIC)?2u:0u);
+ const unsigned slot=sensor+(temporal?4u:(magic==COLOR_SRGB_VIEW_MAGIC||magic==COLOR_SRGB_STILL_MAGIC)?2u:0u);
  int descriptor=descriptors[slot];time_t retry_after=retries[slot];struct timespec now;clock_gettime(CLOCK_MONOTONIC,&now);
  int status=-1;
  int cached=descriptor>=0;
@@ -63,12 +65,21 @@ done:
  pthread_mutex_unlock(&lock);return status;
 }
 static int exchange(unsigned sensor,const void *input,uint32_t magic,void *output,size_t bytes){return exchange_size(sensor,input,20,magic,output,bytes);}
-static int query_lsc(unsigned sensor,const struct lsc_request *input,struct lsc_reply *output,uint32_t magic) {
- if(exchange(sensor,input,magic,output,sizeof(*output)))return -1;
+static int validate_lsc(const struct lsc_reply *output) {
  if(output->cct<1000||output->cct>20000)return -1;
  for(unsigned i=0;i<4*221;++i)
   if(!isfinite(output->gains[i])||output->gains[i]<.99f||output->gains[i]>=8.0f)return -1;
  return 0;
+}
+static int query_lsc(unsigned sensor,const struct lsc_request *input,struct lsc_reply *output,uint32_t magic) {
+ if(exchange(sensor,input,magic,output,sizeof(*output)))return -1;
+ return validate_lsc(output);
+}
+int talkman_lsc_temporal_query(unsigned sensor,const struct lsc_temporal_request *input,
+ struct lsc_reply *output,int metadata){
+ const uint32_t magic=metadata?LSC_TEMPORAL_META_MAGIC:LSC_TEMPORAL_MAGIC;
+ if(exchange_size(sensor,input,sizeof(*input),magic,output,sizeof(*output)))return -1;
+ return validate_lsc(output);
 }
 static uint32_t lsc_wire_magic(const struct lsc_request *input,int meta) {
  if(!input)return meta?LSC_META_MAGIC:LSC_MAGIC;

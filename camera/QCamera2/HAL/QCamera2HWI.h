@@ -469,6 +469,8 @@ private:
     void ledStrobeStop();
     void ledStrobeFrameReceived();
     void ledStrobeAecUpdate(uint32_t frame_idx, const cam_3a_params_t &ae);
+    void flashTargetFromAwb(const cam_awb_params_t &awb);   // E7 (re16.flashwb)
+    void flashTargetWrite();                                  // E7 (re16.flashwb)
 
     int32_t getPPConfig(cam_pp_feature_config_t &pp_config, int curCount);
     static void camEvtHandle(uint32_t camera_handle,
@@ -588,6 +590,7 @@ private:
     pthread_t mLiveSnapshotThread;
     pthread_t mIntPicThread;
     bool mFlashNeeded;
+    int mFlashTargetRG = 0, mFlashTargetBG = 0;   // E7: ambient (R/G*256, B/G*256), 0 = unknown
 
     // led:flash_torch software strobe state. m_ledStrobeLock guards it: the
     // metadata callback thread feeds AEC samples while take_picture() waits
@@ -605,6 +608,8 @@ private:
         int32_t on_iso;
         bool reacted;           // AEC changed exposure since the LED went on
         bool stable;            // exposure unchanged from the previous report
+        nsecs_t last_ns;        // E7: monotonic time of the last AEC report
+        float fps;              // E7: preview frame rate estimated from the report cadence
     } led_strobe_t;
     led_strobe_t mLedStrobe;
     pthread_mutex_t m_ledStrobeLock;

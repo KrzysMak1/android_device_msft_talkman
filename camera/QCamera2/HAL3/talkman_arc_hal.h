@@ -11,6 +11,8 @@
 #include <stdint.h>
 namespace qcamera {
 bool talkmanArcEnabled();
+bool talkmanArcHalLscEnabled(uint32_t camera);
+void talkmanArcPublishLsc(uint32_t camera, int64_t timestampNs, uint32_t frame, const float *gains);
 /* Copies/decodes one RAW dump frame (MIPI10 or front DPCM10-8) into a
  * RAW16 packet kept for the matching JPEG. Only real full sensor geometries. */
 void talkmanArcStoreRaw(uint32_t camera, uint32_t frameIdx, int64_t timestampNs,

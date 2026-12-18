@@ -101,7 +101,9 @@ static void af_measure_pd_event(struct af_measure_port *m,const void *event,uint
      : frame&&raw&&used>=AF_PD_PACKED_BYTES&&used<=capacity&&
          af_pd_compact(compact,raw,AF_PD_PACKED_BYTES)==0;
  unsigned report=m->pd_reports++;
- if(report<8||(rdi&&report%120==0)){
+ const int report_census=report<8||(rdi&&report%120==0);
+ const int quiet=report_census&&talkman_preview_quiet();
+ if(report_census&&!quiet){
   const unsigned min_conf=af_pd_min_confidence();
   unsigned phased=0,confident=0,confident_min=0;
   if(usable){
@@ -113,7 +115,7 @@ static void af_measure_pd_event(struct af_measure_port *m,const void *event,uint
       frame,buffer.type,usable?(stride?stride:5)*(1+AF_PD_CELLS):0,used,capacity,usable,rdi,
       stride,phased,confident,confident_min,min_conf);
  }
- if(report<8&&af_pd_property("persist.camera.talkman.pdafdiag")){
+ if(report<8&&!quiet&&af_pd_property("persist.camera.talkman.pdafdiag")){
   LOG("PDAF2_DIVERT id=%08x frame=%u idx=%u memory=%u planes=%u"
       " flags=0x%x used=%u capacity=%u mapped=%d",
       identity,frame,buffer.index,buffer.memory,buffer.length,buffer.flags,

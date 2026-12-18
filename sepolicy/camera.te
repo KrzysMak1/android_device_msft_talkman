@@ -78,6 +78,19 @@ r_dir_file(camera, firmware_file)
 # leftover MATCH: mot_imx230 /vendor/lib (libmmcamera_mot_imx230.so + chromatix)
 allow camera vendor_file:dir r_dir_perms;
 allow camera vendor_file:file { r_file_perms execute };
+# E8: talkman-icarosd (domain camera) runs the helpers /vendor/bin/talkman-hwjpeg (hardware JPEG encoder for the
+# ARC render) and the Icaros workers from vendor_file without a domain transition. The helper's other needs are
+# already above: /dev/jpeg* (camera_device), /dev/ion (ion_device), the engine libraries (vendor_file execute),
+# sysfs_camera, and persist.vendor.camera.talkman.re16.* (vendor_talkman_camera_prop, get_prop below). The
+# memfds arrive from the app exactly as for the existing ARC requests (no new rule; the device runs permissive).
+# The shared JPEG-device lock file (mm_jpeg_hw.lock) lives in /data/vendor/camera (vendor_camera_data_file,
+# create_file_perms includes lock) for both this domain and the camera HAL (hal_camera.te).
+allow camera vendor_file:file execute_no_trans;
+allow camera vendor_file:file entrypoint;
+# E8: the app's ARC memfds (render in, JPEG out, parameters), as seen in the denials of the first phone test
+# (permissive): fd use from the app, read/write/getattr/map of its tmpfs files, ftruncate of the output.
+allow camera untrusted_app:fd use;
+allow camera appdomain_tmpfs:file { getattr read write map setattr };
 allow camera vendor_file:lnk_file r_file_perms;
 
 # leftover MATCH: /vendor/etc/camera XML (msm8992_camera.xml, mot_imx230_chromatix.xml)
@@ -88,3 +101,4 @@ r_dir_file(camera, camera_config_file)
 get_prop(camera, vendor_talkman_camera_prop)
 get_prop(camera, vendor_talkman_perf_prop)
 set_prop(camera, vendor_talkman_camera_pdaf_prop)
+set_prop(camera, vendor_talkman_camera_stream_prop)

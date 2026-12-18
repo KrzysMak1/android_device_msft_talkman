@@ -18,6 +18,7 @@
 #include "talkman_raw10.h"
 #include "talkman_dpcm.h"
 #include "../../windows_arc/talkman_arc_protocol.h"
+#include "../../windows_arc/talkman_arc_hal_lsc.h"
 
 namespace qcamera {
 namespace {
@@ -85,6 +86,35 @@ bool talkmanArcEnabled() {
     char v[PROPERTY_VALUE_MAX];
     property_get("persist.camera.talkman.windowsarc", v, "0");
     return !strcmp(v, "1");
+}
+
+bool talkmanArcHalLscEnabled(uint32_t camera) {
+    return camera <= 1 && property_get_bool(camera == 1 ?
+            "persist.vendor.camera.talkman.re16.frontcolor" : TALKMAN_ARC_HAL_LSC_PROP, false);
+}
+
+void talkmanArcPublishLsc(uint32_t camera, int64_t timestampNs, uint32_t frame, const float *gains) {
+    if (timestampNs <= 0)
+        return;
+    talkman_arc_hal_lsc sample = {};
+    sample.raw_ns = timestampNs;
+    sample.camera = camera;
+    memcpy(sample.gains, gains, sizeof(sample.gains));
+    if (!talkman_arc_lsc_valid(&sample))
+        return;
+
+    const int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+    if (fd < 0)
+        return;
+    struct sockaddr_un address;
+    const socklen_t addressSize = talkman_arc_lsc_address(&address);
+    const ssize_t bytes = talkman_arc_lsc_size(camera);
+    const ssize_t sent = sendto(fd, &sample, bytes, MSG_DONTWAIT,
+                               reinterpret_cast<struct sockaddr *>(&address), addressSize);
+    const int error = sent == bytes ? 0 : errno;
+    close(fd);
+    ALOGI("RE16_ARC_HAL_LSC frame=%u raw_ns=%lld sent=%d errno=%d camera=%u",
+          frame, (long long)timestampNs, sent == bytes, error, camera);
 }
 
 void talkmanArcDropAll() {

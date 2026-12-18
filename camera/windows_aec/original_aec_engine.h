@@ -1,11 +1,13 @@
 #ifndef TALKMAN_ORIGINAL_AEC_ENGINE_H
 #define TALKMAN_ORIGINAL_AEC_ENGINE_H
 #include "front_face.h"
+#include "rear_still.h"
 #include <fcntl.h>
 #include <time.h>
 #include <sys/system_properties.h>
 #include "physical_timing.h"
 #include "original_tone_shadow.h"
+#include "micopt_share.h"
 /* Run the unchanged ordinary BG/BHIST Windows frame dispatcher. Each client
  * owns its actual original objects; no camera/device entry point is called. */
 struct original_aec_engine {
@@ -13,12 +15,14 @@ struct original_aec_engine {
  uintptr_t aec,config,results,commands,caps,hardware;
  struct talkman_aec_limits limits;
  uint32_t factory_iso,configured;
- int run3a;
+ int run3a,run_awb_controls,logged_awb_controls;
  unsigned face_active;
  struct tone_shadow *tone_shadow;
  /* Windows Nips3A bracketing (CNips3A::Run3A tail): frame info object, applied
   * TMultiframeMode (1 = OFF as after the original constructor). */
  uintptr_t frameinfo;uint32_t bracket_mode,bracket_frames;uint8_t *bracket_tuning;
+ /* E5 LUKA 19: CNips3AMICOPTAdapter (CNips3A+0x34) and its publisher, only with re16.la40=1. */
+ uintptr_t micopt;int micopt_failed;unsigned micopt_runs;struct talkman_micopt_writer micopt_writer;
 };
 static uint32_t ae_u32(uintptr_t p,unsigned o){uint32_t v;memcpy(&v,(void *)(p+o),4);return v;}
 static void ae_w32(uintptr_t p,unsigned o,uint32_t v){memcpy((void *)(p+o),&v,4);}
@@ -32,6 +36,8 @@ static void original_aec_release(struct original_aec_engine *e){
  if(e->results){FN(f3,0x48e9b4)(e->results,0,0);pool_free((void *)e->results);}
  if(e->config){FN(f3,0x44047c)(e->config,0,0);pool_free((void *)e->config);}
  if(e->configured&&e->wb.settings){FN(f3,0x48bf5c)(e->wb.settings,0,0);memset((void *)e->wb.settings,0,0x3ac);FN(f1,0x48c71c)(e->wb.settings);}
+ /* MICOPT adapter: scalar deleting destructor vtable[0]=0x49ab4c (vtable 0x5ea208), flags 0, then pool free. */
+ if(e->micopt){FN(f3,0x49ab4c)(e->micopt,0,0);pool_free((void *)e->micopt);}e->micopt=0;e->micopt_failed=0;
  free((void *)e->commands);free((void *)e->caps);free((void *)e->hardware);if(e->frameinfo)pool_free((void *)e->frameinfo);e->frameinfo=0;free(e->bracket_tuning);e->bracket_tuning=NULL;
  e->aec=e->results=e->config=e->commands=e->caps=e->hardware=0;e->configured=0;e->face_active=0;
 }
@@ -39,6 +45,11 @@ static int original_run3a_enabled(void){
  char value[PROP_VALUE_MAX]={0};
  __system_property_get("persist.camera.talkman.run3aglue",value);
  return !(value[0]=='0'&&!value[1]);
+}
+static int original_re16_aec_awb_enabled(void){
+ char value[PROP_VALUE_MAX]={0};
+ __system_property_get("persist.vendor.camera.talkman.re16.aecawb",value);
+ return value[0]=='1'&&!value[1];
 }
 static int original_bracketing_enabled(void){char v[PROP_VALUE_MAX]={0};__system_property_get("persist.camera.talkman.bracketing",v);return v[0]=='1';}
 static int original_aec_limits_valid(const struct talkman_aec_limits *l){
@@ -94,7 +105,17 @@ static int original_aec_construct(struct original_aec_engine *e,const struct tal
   * this preserves the original physical AG/DG ranges and factory ISP cap. */
  int32_t bounds[5]={0,-1,-1,-1,(int32_t)((uint64_t)iso*l->max_total_q8/256u)};
  if(FN(f3,0x48e490)(s,(uintptr_t)bounds,0))return 8;
- FN(f3,0x48cc5c)(s,0,0);e->limits=*l;e->run3a=original_run3a_enabled();e->configured=1;return 0;
+ FN(f3,0x48cc5c)(s,0,0);e->limits=*l;e->run3a=original_run3a_enabled();
+ char control_prop[PROP_VALUE_MAX]={0};
+ __system_property_get("persist.vendor.camera.talkman.re16.aecawbctl",control_prop);
+ e->run_awb_controls=control_prop[0]=='1'&&!control_prop[1];
+ e->logged_awb_controls=0;
+ e->wb.re16_controls=original_re16_aec_awb_enabled();
+ if(!e->run_awb_controls)
+ __android_log_print(ANDROID_LOG_INFO,"TalkmanWindowsAEC",
+  "RE16_AEC_AWB_CONTROLS profile=%d enabled=%d control0=%u control1=%u aperture=profile-tuning",
+  front_mode,e->wb.re16_controls,e->wb.re16_controls?0u:1u,e->wb.re16_controls?1u:0u);
+ e->configured=1;return 0;
 }
 /* NokiaElfsPlugIn::EnableAutomaticAECBracketing53e550 for mode 0 (Auto) and 1 (OFF),
  * Windows MFT arguments: TAECBracketingMode 1, ints -1 (the constructor defaults). */
@@ -140,14 +161,60 @@ static uint32_t original_bracketing_requested(void){
  char v[8]={0};int fd=open("/data/vendor/camera/windows-bracketing-mode",O_RDONLY|O_CLOEXEC);if(fd<0)return 1;
  ssize_t n=read(fd,v,sizeof v-1);close(fd);if(n<=0)return 1;unsigned m=(unsigned)atoi(v);return m<=9?m:1;
 }
-static int original_aec_frame(struct original_aec_engine *e,const struct talkman_aec_request *q,struct talkman_aec_reply *reply){
+typedef uintptr_t (*micopt_f2)(uintptr_t,uintptr_t);
+static int original_re16_la40_enabled(void){
+ char value[PROP_VALUE_MAX]={0};
+ __system_property_get("persist.vendor.camera.talkman.re16.la40",value);
+ return value[0]=='1'&&!value[1];
+}
+/* CNips3A::Run3A 0x452942..0x4529ba: the MICOPT stage runs when config+0xa9 is set and the 3A stage is not 5:
+ *   4953ec(stats,results,stage); si=494590(stats); ci=48d6c0(settings); ri=48ed8c(results,ci);
+ *   49aca0(micopt, si, ci, ri, config+0x34);  results+0xb40 = u16(micopt+0x30).
+ * Its output is the 256-byte ContrastLUTY at *(results+0x1a74) (count results+0x1a6c=256, bits +0x1a70=8), the
+ * input of 0x48f1b8 and of the LA40 live path (0x524ccc via interface slot 0x2e8). The CNips3A bookkeeping after
+ * the call (config+0x9c/+0x80, 0x4960f0) is NOT replayed: this engine's AE schedule stays bit-identical.
+ * Run before the AE block like Run3A does. Unicorn: tests/micopt-oracle.py (rear LUT = identity, front shaped). */
+static void original_micopt_frame(struct original_aec_engine *e,const struct talkman_aec_request *q){
+ uintptr_t d=e->config,r=e->results,s=e->wb.settings,st=e->wb.statistics;
+ if(e->micopt_failed||!*(uint8_t *)(d+0xa9)||ae_u32(d,0x4c)==5)return;
+ if(!e->micopt){
+  e->micopt=FN(f1,0x49aab4)(e->wb.tuning+4);
+  if(!e->micopt){e->micopt_failed=1;
+   __android_log_print(ANDROID_LOG_WARN,"TalkmanWindowsAEC","RE16_MICOPT profile=%d create=failed",front_mode);return;}
+ }
+ FN(f3,0x4953ec)(st,r,ae_u32(d,0x3c));
+ uintptr_t stats_in=FN(f1,0x494590)(st),set_in=FN(f1,0x48d6c0)(s),res_in=(uintptr_t)FN(micopt_f2,0x48ed8c)(r,set_in);
+ FN(f5,0x49aca0)(e->micopt,stats_in,set_in,res_in,d+0x34);
+ {uint16_t v=ae_u16(e->micopt,0x30);memcpy((void *)(r+0xb40),&v,2);}
+ uintptr_t lut=ae_u32(r,0x1a74);
+ if(!lut||ae_u32(r,0x1a6c)!=256||ae_u32(r,0x1a70)!=8)return;
+ struct timespec ts;if(clock_gettime(CLOCK_MONOTONIC,&ts))return;
+ uint64_t now=(uint64_t)ts.tv_sec*1000000u+(uint64_t)ts.tv_nsec/1000u;
+ uint8_t bytes[256];memcpy(bytes,(void *)lut,256);
+ int rc=talkman_micopt_publish(&e->micopt_writer,front_mode?TALKMAN_MICOPT_PATH_FRONT:TALKMAN_MICOPT_PATH_REAR,
+                               (unsigned)front_mode,q->statistics.frame,now,bytes);
+ if(e->micopt_runs++<8||(rc<0&&e->micopt_runs%300==0))
+  __android_log_print(ANDROID_LOG_INFO,"TalkmanWindowsAEC",
+   "RE16_MICOPT profile=%d frame=%u identity=%d publish=%d lut16=%u/%u/%u/%u/%u/%u/%u/%u gainScale=%u",front_mode,
+   q->statistics.frame,talkman_micopt_is_identity(bytes),rc,bytes[16],bytes[32],bytes[64],bytes[96],bytes[128],
+   bytes[160],bytes[192],bytes[224],ae_u16(e->micopt,0x30));
+}
+static int original_aec_frame(struct original_aec_engine *e,const struct talkman_aec_request *q,struct talkman_aec_reply *reply,uint8_t *gamma_descriptor){
+ if(gamma_descriptor)*gamma_descriptor=0;
  const unsigned face_active=q->version==TALKMAN_AEC_FACE_VERSION;
+ const uint32_t still_limit=q->tail_reserved;
+ char still_property[PROP_VALUE_MAX]={0};
+ if(still_limit)
+  __system_property_get(front_mode?TALKMAN_FRONT_STILL_PROPERTY:TALKMAN_REAR_STILL_PROPERTY,still_property);
  struct talkman_windows_face_roi face={0};
  if(q->magic!=TALKMAN_AEC_MAGIC||(!face_active&&q->version!=TALKMAN_AEC_VERSION)||q->profile>1||
     q->profile!=(unsigned)front_mode||q->limits.profile!=q->profile||q->statistics.sequence!=q->sequence||!q->epoch||
     !q->start_us||q->queued_us<q->start_us||q->locked>1||
     (face_active?(!talkman_windows_face_input(q,&face)||q->locked):(q->reserved[0]||q->reserved[1]))||
-    q->tail_reserved||q->ev_sixths< -18||q->ev_sixths>18)return 1;
+    (still_limit&&(q->locked||still_limit!=q->limits.max_exposure_us||
+                   still_limit!=(front_mode?talkman_front_still_limit(still_property):
+                                            talkman_rear_still_limit(still_property))))||
+    q->ev_sixths< -18||q->ev_sixths>18)return 1;
  if(!e->configured){int status=original_aec_construct(e,&q->limits);if(status)return 10+status;}
  if(memcmp(&e->limits,&q->limits,sizeof(e->limits)))return 2;
  if(face_active||e->face_active){
@@ -163,8 +230,14 @@ static int original_aec_frame(struct original_aec_engine *e,const struct talkman
    FN(f3,0x499478)(e->wb.adapter,UINT32_MAX,0);
   e->face_active=face_active;
  }
- struct talkman_awb_reply wb={0};int status=original_awb_frame(&e->wb,&q->statistics,&wb);if(status)return 100+status;
+ struct talkman_awb_reply wb={0};int status=original_awb_statistics(&e->wb,&q->statistics);if(status)return 100+status;
  uintptr_t d=e->config,r=e->results,s=e->wb.settings,st=e->wb.statistics;
+ if(still_limit){
+  /* 48cc5c stage 5 takes the still capability slot (+0x228) and
+   * auto-still duration (+0x2b8). Clamp to the selected DCC limit. */
+  ae_w32(d,0x3c,5);
+  ae_w32(s,0x2b8,still_limit);
+ }
  /* Original ConfigExposureCompensation443894 stores this float at the three
   * settings offsets4438dc/e0/e4; native input is the measured n/6 control. */
  float ev=(float)q->ev_sixths/6.f;memcpy((void *)(s+0x10),&ev,4);memcpy((void *)(s+0x1a0),&ev,4);memcpy((void *)(s+0x150),&ev,4);
@@ -175,11 +248,25 @@ static int original_aec_frame(struct original_aec_engine *e,const struct talkman
  const unsigned counters[]={0x54,0x58,0x90,0x94,0x88,0x8c,0x98,0x9c};
  for(unsigned i=0;i<(e->run3a?8u:4u);++i)ae_w32(d,counters[i],ae_u32(d,counters[i])+1);
  if(e->run3a){ae_w8(d,0xb2,0);ae_w8(d,0xb6,0);}
- FN(f3,0x4960f0)(d,r+8,0);FN(f3,0x48efa4)(r,e->wb.adapter+8,0);
+ FN(f3,0x4960f0)(d,r+8,0);
+ /* Run3A 0x452100: arg5 is config+0x18, not a preview boolean.
+  * The scheduler writes the byte, Run3A supplies the current stage. */
+ if(e->run_awb_controls){
+  ae_w32(d,0x1c,ae_u32(d,0x3c));
+  if(!e->logged_awb_controls){
+   e->logged_awb_controls=1;
+   __android_log_print(ANDROID_LOG_INFO,"TalkmanWindowsAEC",
+    "RE16_AEC_AWB_CONTROLS profile=%d source=Run3A control0=%u control1=%u",
+    front_mode,(unsigned)*(uint8_t *)(d+0x18),ae_u32(d,0x1c));
+  }
+ }
+ original_awb_solve(&e->wb,&q->statistics,&wb,e->run_awb_controls?d+0x18:0);
+ FN(f3,0x48efa4)(r,e->wb.adapter+8,0);
  uint8_t skip=*(uint8_t *)(e->wb.adapter+0x78);ae_w8(d,0xb7,skip);
  /* Run3A never clears d+0xb4 here: it is the previous AE pass's aec+0x16c, written after AE below. */
  if(!skip){ae_w32(d,0x74,ae_u32(d,0x74)+1);ae_w32(d,0x90,0);if(!e->run3a)ae_w8(d,0xb4,0);}
  FN(f3,0x4960f0)(d,r+8,0);
+ if(original_re16_la40_enabled())original_micopt_frame(e,q);
  if(*(uint8_t *)(d+0xa4)&&ae_u32(d,0x4c)!=5&&!q->locked){
   FN(f3,0x48cc5c)(s,ae_u32(d,0x3c),0);
   ae_w8(st,0x163,0);ae_w8(st,0x164,0);ae_w8(st,0x2e6,1);ae_w8(st,0x2e5,1);
@@ -194,7 +281,9 @@ static int original_aec_frame(struct original_aec_engine *e,const struct talkman
    if(mode==0||mode==1||mode==3)cap=ae_u32(s,0x3a0);
    else if(mode!=2&&mode!=4&&mode!=6&&mode!=7)cap=ae_u32(s,0x39c);
   }
-  FN(f3,0x48ee84)(r,e->aec+0x120,cap);ae_w32(d,0x5c,ae_u32(d,0x5c)+1);ae_w8(d,0xae,0);
+  FN(f3,0x48ee84)(r,e->aec+0x120,cap);
+  if(gamma_descriptor)*gamma_descriptor=*(const uint8_t *)(r+0x1950);
+  ae_w32(d,0x5c,ae_u32(d,0x5c)+1);ae_w8(d,0xae,0);
   /* Run3A 452100:236-258 post-AE bookkeeping (0x4929b4 zone feedback and the 0x9c9 flag have no consumer here). */
   if(e->run3a){
    if(*(uint8_t *)(d+0x35))ae_w8(d,0x13,0);
@@ -205,7 +294,7 @@ static int original_aec_frame(struct original_aec_engine *e,const struct talkman
   }
  }
  if(ae_u32(ae_u32(e->aec,8),4))return 3;
- if(ae_u32(e->commands,0x6c)){
+ if(!still_limit&&ae_u32(e->commands,0x6c)){
   uint32_t want=original_bracketing_requested();
   if(want!=e->bracket_mode){int st=original_bracketing_set_mode(e,want);fprintf(stderr,"ORIGINAL_BRACKETING_MODE %u status=%d\n",want,st);}
   original_bracketing_frame(e);

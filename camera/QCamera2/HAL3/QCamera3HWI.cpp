@@ -46,10 +46,20 @@
 #include <ui/Fence.h>
 #include <gralloc_priv.h>
 #include "QCamera3HWI.h"
+#include "../../preview_diagnostics.h"
 #include "talkman_dng_profile.h"
+#include "talkman_dng_win.h"
+#include "../../sensor_ack/dng_frame.h"
+#include <errno.h>
+#include <inttypes.h>
+#define TALKMAN_DNG_META_WRITER
+#include "../../windows_arc/talkman_dng_meta.h"
 #include "talkman_frame_diag.h"
 #include "talkman_noise_model.h"
 #include "talkman_arc_hal.h"
+#include "../../windows_arc/talkman_arc_hal_lsc.h"
+#include "../../windows_aec/rear_still.h"
+#include <fcntl.h>
 #include "QCamera3Mem.h"
 #include "QCamera3Channel.h"
 #include "QCamera3PostProc.h"
@@ -64,12 +74,31 @@ using namespace android;
 
 namespace qcamera {
 
+static uint64_t talkmanMonotonicUs()
+{
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now)) return 0;
+    return (uint64_t)now.tv_sec * 1000000u + now.tv_nsec / 1000u;
+}
+
 static bool talkmanCppTuningEnabled(const char *property)
 {
     char value[PROPERTY_VALUE_MAX];
     // Match the exact single-digit modes accepted by the detail2 CPP provider.
     return property_get(property, value, "0") == 1 &&
             (value[0] == '1' || value[0] == '2');
+}
+
+static bool talkmanDngWinEnabled(const cam_capability_t &capability)
+{
+    // Characteristics and results must see the same setting within this HAL process.
+    static const bool enabled =
+            property_get_int32("persist.vendor.camera.talkman.re16.dngwin", 0) == 1;
+    return enabled && capability.sensor_type.sens_type == CAM_SENSOR_RAW &&
+            capability.white_level == 1023 &&
+            capability.color_arrangement >= CAM_FILTER_ARRANGEMENT_RGGB &&
+            capability.color_arrangement <= CAM_FILTER_ARRANGEMENT_BGGR &&
+            (capability.position == CAM_POSITION_BACK || capability.position == CAM_POSITION_FRONT);
 }
 
 /* Talkman: offline CPP reprocess streams are rejected by the mm-camera daemon
@@ -329,6 +358,9 @@ QCamera3HardwareInterface::QCamera3HardwareInterface(uint32_t cameraId,
       mAnalysisChannel(NULL),
       mRawDumpChannel(NULL),
       mFirstRequest(false),
+      mStillOverride(false),
+      mArcLscOverride(false),
+      mStillStreamFloorUs(0),
       mFirstConfiguration(true),
       mFlush(false),
       mParamHeap(NULL),
@@ -911,8 +943,10 @@ int32_t QCamera3HardwareInterface::getSensorOutputSize(cam_dimension_t &sensor_d
 
 uint64_t QCamera3HardwareInterface::talkmanRoiMapStart() const
 {
+    // RAW_DIMENSION can describe an unbinned readout even when STREAMON
+    // selects a binned viewfinder. Use its confirmed geometry for scaler and 3A.
     if (!talkmanNativeModes(mCameraId) ||
-            !property_get_bool(TALKMAN_ROI_MAP_PROP, false) || mInputStream)
+            !property_get_bool(TALKMAN_ROI_MAP_PROP, true) || mInputStream)
         return 0;
     for (uint32_t i = 0; i < mStreamConfigInfo.num_streams; ++i) {
         const cam_stream_type_t type = mStreamConfigInfo.type[i];
@@ -1634,6 +1668,10 @@ int QCamera3HardwareInterface::configureStreams(
     mPendingReprocessResultList.clear();
 
     mFirstRequest = true;
+    mArcLscOverride = false;
+    mArcLscRequestedMode = CAM_LENS_SHADING_MAP_MODE_OFF;
+    mStillOverride = false;
+    mStillStreamFloorUs = talkmanMonotonicUs();
     const bool observeEis = m_bIsVideo && mCameraId == 0 && talkmanWineisEnabled();
     mWineis.configure(observeEis, wineisVideoWidth, wineisVideoHeight);
     if (observeEis) {
@@ -2033,7 +2071,8 @@ void QCamera3HardwareInterface::handleMetadataWithLock(
                 result.result =
                     translateCbUrgentMetadataToResultMetadata(metadata);
                 if (gCamCapability[mCameraId]->position == CAM_POSITION_BACK &&
-                        property_get_bool("persist.camera.talkman.flashtrace", false)) {
+                        property_get_bool("persist.camera.talkman.flashtrace", false) &&
+                        !talkman_preview_quiet()) {
                     const uint32_t *ae = POINTER_OF_META(CAM_INTF_META_AEC_STATE, metadata);
                     const cam_trigger_t *trigger =
                             POINTER_OF_META(CAM_INTF_META_AEC_PRECAPTURE_TRIGGER, metadata);
@@ -2153,9 +2192,27 @@ void QCamera3HardwareInterface::handleMetadataWithLock(
 
             i->timestamp = capture_time;
 
+            bool hasRaw16 = false;
+            bool hasFullArcRaw = false;
+            for (const auto &buffer : i->buffers) {
+                if (buffer.stream->format == HAL_PIXEL_FORMAT_RAW16) {
+                    hasRaw16 = true;
+                    hasFullArcRaw |= talkman_arc_lsc_geometry(mCameraId,
+                            buffer.stream->width, buffer.stream->height);
+                }
+            }
+            if (hasFullArcRaw && talkmanArcHalLscEnabled(mCameraId)) {
+                const auto &size = gCamCapability[mCameraId]->lens_shading_map_size;
+                IF_META_AVAILABLE(cam_lens_shading_map_t, map,
+                                  CAM_INTF_META_LENS_SHADING_MAP, metadata) {
+                    if (size.width == TALKMAN_ARC_LSC_WIDTH &&
+                            size.height == TALKMAN_ARC_LSC_HEIGHT)
+                        talkmanArcPublishLsc(mCameraId, i->timestamp, frame_number, map->lens_shading);
+                }
+            }
             result.result = translateFromHalMetadata(metadata,
                     i->timestamp, i->request_id, i->jpegMetadata, i->pipeline_depth,
-                    i->capture_intent);
+                    i->capture_intent, hasRaw16, metadata_buf->bufs[0]->frame_idx);
 
             saveExifParams(metadata);
 
@@ -2955,6 +3012,10 @@ int QCamera3HardwareInterface::processCaptureRequest(
     if(request->input_buffer == NULL) {
         /*set the parameters to backend*/
         int setRc = mCameraHandle->ops->set_parms(mCameraHandle->camera_handle, mParameters);
+        if (mParameters->is_valid[CAM_INTF_META_SCALER_CROP_REGION]) {
+            CDBG_HIGH("TALKMAN_ZOOM_SUBMIT camera=%u frame=%u rc=%d",
+                    mCameraId, frameNumber, setRc);
+        }
         if (gCamCapability[mCameraId]->position == CAM_POSITION_BACK &&
                 property_get_bool("persist.camera.talkman.flashtrace", false)) {
             const cam_trigger_t *ae =
@@ -3468,9 +3529,25 @@ QCamera3HardwareInterface::translateFromHalMetadata(
                                  int32_t request_id,
                                  const CameraMetadata& jpegMetadata,
                                  uint8_t pipeline_depth,
-                                 uint8_t capture_intent)
+                                 uint8_t capture_intent, bool hasRaw16, uint32_t driverFrame)
 {
     CameraMetadata camMetadata;
+    const auto &capability = *gCamCapability[mCameraId];
+    const bool dngWin = hasRaw16 && talkmanDngWinEnabled(capability);
+    const bool front = capability.position == CAM_POSITION_FRONT;
+    // E5/LUKA 28: the Windows black/noise/neutral of this RAW16 frame, also handed to the ARC DNG
+    // worker (talkman-icaros-dng) through a small ring file, matched by the sensor timestamp.
+    struct talkman_dng_meta dngMeta;
+    memset(&dngMeta, 0, sizeof(dngMeta));
+    if (dngWin) {
+        dngMeta.timestamp_ns = timestamp > 0 ? static_cast<uint64_t>(timestamp) : 0;
+        dngMeta.flags = front ? TALKMAN_DNG_META_FRONT : 0;
+        const uint8_t enabled = 1;
+        // E5/E8 RawImage skips protocol v5 when this result key is present.
+        // Keep standard Camera2 fields for the app's DngCreator fallback.
+        if (!front || property_get_int32("persist.vendor.camera.talkman.re16.dngfront", 0) != 1)
+            camMetadata.update(QCAMERA3_LUMIA_DNG_WIN, &enabled, 1);
+    }
     camera_metadata_t *resultMetadata;
 
     if (jpegMetadata.entryCount())
@@ -3693,22 +3770,67 @@ QCamera3HardwareInterface::translateFromHalMetadata(
                 sensorRollingShutterSkew, 1);
     }
 
+    int32_t resultIso = 0;
+    bool hasSensitivity = false;
     IF_META_AVAILABLE(int32_t, sensorSensitivity, CAM_INTF_META_SENSOR_SENSITIVITY, metadata) {
         CDBG("%s: sensorSensitivity = %d", __func__, *sensorSensitivity);
         camMetadata.update(ANDROID_SENSOR_SENSITIVITY, sensorSensitivity, 1);
+        resultIso = *sensorSensitivity;
+        hasSensitivity = true;
+    }
 
-        //calculate the noise profile based on sensitivity
-        double noise_profile_S = computeNoiseModelEntryS(*sensorSensitivity);
-        double noise_profile_O = computeNoiseModelEntryO(*sensorSensitivity);
-        double noise_profile[2 * gCamCapability[mCameraId]->num_color_channels];
-        for (int i = 0; i < 2 * gCamCapability[mCameraId]->num_color_channels; i += 2) {
-            noise_profile[i]   = noise_profile_S;
-            noise_profile[i+1] = noise_profile_O;
+    // Register evidence does not depend on Camera2 sensitivity. Only the
+    // legacy estimate needs ISO and the selected sensor split policy.
+    unsigned ag = 0, dg = 0;
+    const bool tryRegisters = dngWin && property_get_int32(DNG_FRAME_PROP, 0) == 1;
+    bool found = false;
+    if (tryRegisters) {
+        IF_META_AVAILABLE(int64_t, et, CAM_INTF_META_SENSOR_EXPOSURE_TIME, metadata) {
+            found = *et > 0 && dng_read_frame(front, driverFrame,
+                    dngMeta.timestamp_ns, *et, &ag, &dg);
         }
-        CDBG("%s: noise model entry (S, O) is (%f, %f)", __func__,
-                noise_profile_S, noise_profile_O);
-        camMetadata.update(ANDROID_SENSOR_NOISE_PROFILE, noise_profile,
-                (size_t) (2 * gCamCapability[mCameraId]->num_color_channels));
+        if (found) dngMeta.flags |= TALKMAN_DNG_META_REGISTERS;
+    }
+    if (hasSensitivity || found) {
+        const bool useWindowsNoise = found || (dngWin && resultIso > 0);
+        const size_t channels = useWindowsNoise ? 4 : capability.num_color_channels;
+        double noise[2];
+        if (useWindowsNoise) {
+            if (!found) {
+                const bool windowsSplit = property_get_bool(front ?
+                        "persist.camera.talkman.winfrontgain" :
+                        "persist.camera.talkman.wingainsplit", false);
+                talkman_dng_win_gains(front, resultIso, windowsSplit, &ag, &dg);
+            }
+            if (tryRegisters) {
+                ALOGI("RE16_DNG_GAIN camera=%u frame=%u ts=%" PRIu64 " source=%s ag=%u dg=%u",
+                        mCameraId, driverFrame, dngMeta.timestamp_ns,
+                        found ? "registers-pix" : "iso-fallback", ag, dg);
+            }
+            talkman_dng_win_noise(front, ag, dg, noise);
+            const float black = talkman_dng_win_black(front, ag, dg);
+            const float blackLevels[4] = {black, black, black, black};
+            camMetadata.update(ANDROID_SENSOR_DYNAMIC_BLACK_LEVEL, blackLevels, 4);
+            dngMeta.flags |= TALKMAN_DNG_META_GAINS | TALKMAN_DNG_META_BLACK | TALKMAN_DNG_META_NOISE;
+            dngMeta.analog_q8 = ag;
+            dngMeta.digital_q8 = dg;
+            for (size_t i = 0; i < 4; ++i) dngMeta.black[i] = static_cast<uint16_t>(black);
+            dngMeta.noise[0] = noise[0];
+            dngMeta.noise[1] = noise[1];
+        } else {
+            noise[0] = computeNoiseModelEntryS(resultIso);
+            noise[1] = computeNoiseModelEntryO(resultIso);
+        }
+
+        // Windows stores one shared pair. Camera2 expects one pair per
+        // CFA site and DngCreator maps the pairs to the TIFF color planes.
+        double noiseProfile[2 * channels];
+        for (size_t i = 0; i < channels; ++i) {
+            noiseProfile[2 * i] = noise[0];
+            noiseProfile[2 * i + 1] = noise[1];
+        }
+        CDBG("%s: noise model entry (S, O) is (%f, %f)", __func__, noise[0], noise[1]);
+        camMetadata.update(ANDROID_SENSOR_NOISE_PROFILE, noiseProfile, 2 * channels);
     }
 
     IF_META_AVAILABLE(uint32_t, cppFrame, CAM_INTF_META_FRAME_NUMBER, metadata) {
@@ -3989,11 +4111,42 @@ QCamera3HardwareInterface::translateFromHalMetadata(
                 (size_t)(data-tuning_meta_data_blob) / sizeof(uint32_t));
     }
 
+    bool hasNeutral = false;
     IF_META_AVAILABLE(cam_neutral_col_point_t, neuColPoint,
             CAM_INTF_META_NEUTRAL_COL_POINT, metadata) {
-        camMetadata.update(ANDROID_SENSOR_NEUTRAL_COLOR_POINT,
-                (camera_metadata_rational_t *)(void *)neuColPoint->neutral_col_point,
-                NEUTRAL_COL_POINTS);
+        const auto *neutral = reinterpret_cast<const camera_metadata_rational_t *>(
+                neuColPoint->neutral_col_point);
+        if (!dngWin || (neutral[0].numerator > 0 && neutral[0].denominator > 0 &&
+                        neutral[1].numerator > 0 && neutral[1].denominator > 0 &&
+                        neutral[2].numerator > 0 && neutral[2].denominator > 0)) {
+            camMetadata.update(ANDROID_SENSOR_NEUTRAL_COLOR_POINT, neutral, NEUTRAL_COL_POINTS);
+            hasNeutral = true;
+            if (dngWin) {
+                dngMeta.flags |= TALKMAN_DNG_META_NEUTRAL;
+                for (size_t i = 0; i < 3; ++i) {
+                    dngMeta.neutral[i][0] = neutral[i].numerator;
+                    dngMeta.neutral[i][1] = neutral[i].denominator;
+                }
+            }
+        }
+    }
+    if (dngWin && !hasNeutral) {
+        IF_META_AVAILABLE(cam_color_correct_gains_t, gains,
+                CAM_INTF_META_COLOR_CORRECT_GAINS, metadata) {
+            int32_t neutral[3];
+            if (talkman_dng_win_neutral(gains->gains[0], gains->gains[1], gains->gains[2],
+                    gains->gains[3], neutral)) {
+                const camera_metadata_rational_t point[3] = {
+                    {neutral[0], 10000}, {neutral[1], 10000}, {neutral[2], 10000},
+                };
+                camMetadata.update(ANDROID_SENSOR_NEUTRAL_COLOR_POINT, point, 3);
+                dngMeta.flags |= TALKMAN_DNG_META_NEUTRAL;
+                for (size_t i = 0; i < 3; ++i) {
+                    dngMeta.neutral[i][0] = point[i].numerator;
+                    dngMeta.neutral[i][1] = point[i].denominator;
+                }
+            }
+        }
     }
 
     IF_META_AVAILABLE(uint32_t, shadingMapMode, CAM_INTF_META_LENS_SHADING_MAP_MODE, metadata) {
@@ -4178,6 +4331,21 @@ QCamera3HardwareInterface::translateFromHalMetadata(
             camMetadata.update(ANDROID_COLOR_CORRECTION_ABERRATION_MODE, &fwkCacMode, 1);
         } else {
             ALOGE("%s: Invalid CAC camera parameter: %d", __func__, *cacMode);
+        }
+    }
+
+    // The ARC DNG worker (protocol v5) cannot see this result. Best effort: any failure
+    // leaves its previous fixed header.
+    if (dngWin && dngMeta.timestamp_ns &&
+            (dngMeta.flags & (TALKMAN_DNG_META_BLACK | TALKMAN_DNG_META_NOISE))) {
+        static unsigned failures;
+        if (talkman_dngm_publish(&dngMeta)) {
+            if (failures++ < 3)
+                ALOGW("TALKMAN_DNGWIN_META publish failed errno=%d", errno);
+        } else {
+            ALOGV("TALKMAN_DNGWIN_META ts=%" PRIu64 " ag=%u dg=%u black=%u neutral=%d",
+                    dngMeta.timestamp_ns, dngMeta.analog_q8, dngMeta.digital_q8,
+                    dngMeta.black[0], (dngMeta.flags & TALKMAN_DNG_META_NEUTRAL) ? 1 : 0);
         }
     }
 
@@ -5776,6 +5944,10 @@ int QCamera3HardwareInterface::initStaticMetadata(uint32_t cameraId)
        available_result_keys.add(ANDROID_SENSOR_NOISE_PROFILE);
        available_result_keys.add(ANDROID_SENSOR_GREEN_SPLIT);
     }
+    if (talkmanDngWinEnabled(*gCamCapability[cameraId])) {
+        available_result_keys.add(ANDROID_SENSOR_DYNAMIC_BLACK_LEVEL);
+        available_result_keys.add(QCAMERA3_LUMIA_DNG_WIN);
+    }
     staticInfo.update(ANDROID_REQUEST_AVAILABLE_RESULT_KEYS,
             available_result_keys.array(), available_result_keys.size());
 
@@ -6637,6 +6809,102 @@ int QCamera3HardwareInterface::setFrameParameters(
             memcpy(mPrevParameters, mParameters, sizeof(metadata_buffer_t));
     }
 
+    if (rc != NO_ERROR) return rc;
+
+    // Ask Clark for the grid on enabled full RAW requests, then restore the
+    // requested mode on the next request without such a buffer.
+    bool needsArcLsc = false;
+    if (talkmanArcHalLscEnabled(mCameraId)) {
+        for (size_t j = 0; j < request->num_output_buffers; ++j) {
+            const auto *stream = request->output_buffers[j].stream;
+            needsArcLsc |= stream->format == HAL_PIXEL_FORMAT_RAW16 &&
+                           talkman_arc_lsc_geometry(mCameraId, stream->width, stream->height);
+        }
+    }
+    IF_META_AVAILABLE(uint32_t, requestedLsc, CAM_INTF_META_LENS_SHADING_MAP_MODE, mParameters) {
+        mArcLscRequestedMode = *requestedLsc;
+    }
+    if (needsArcLsc || mArcLscOverride) {
+        const uint32_t mode = needsArcLsc ? CAM_LENS_SHADING_MAP_MODE_ON : mArcLscRequestedMode;
+        ADD_SET_PARAM_ENTRY_TO_BATCH(mParameters, CAM_INTF_META_LENS_SHADING_MAP_MODE, mode);
+    }
+    mArcLscOverride = needsArcLsc;
+
+    if (mStillOverride) {
+        // A NULL settings request inherits the framework's original auto AE.
+        if (!mParameters->is_valid[CAM_INTF_META_AEC_MODE]) {
+            uint8_t aeMode = CAM_AE_MODE_ON;
+            ADD_SET_PARAM_ENTRY_TO_BATCH(mParameters, CAM_INTF_META_AEC_MODE, aeMode);
+        }
+        mStillOverride = false;
+    }
+
+    if (!blob_request || !request->settings || m_bIsVideo)
+        return rc;
+    const bool front = gCamCapability[mCameraId]->position == CAM_POSITION_FRONT;
+    if (!front && mCameraId != 0)
+        return rc;
+    char value[PROPERTY_VALUE_MAX] = {};
+    property_get(front ? TALKMAN_FRONT_STILL_PROPERTY : TALKMAN_REAR_STILL_PROPERTY, value, "0");
+    const uint32_t cap = front ? talkman_front_still_limit(value) : talkman_rear_still_limit(value);
+    if (!cap) return rc;
+    if (!front) {
+        bool rearRaw = false;
+        for (size_t j = 0; j < request->num_output_buffers; ++j) {
+            const auto *stream = request->output_buffers[j].stream;
+            rearRaw |= stream->format == HAL_PIXEL_FORMAT_RAW16 &&
+                       stream->width == 5344 && stream->height == 3744;
+        }
+        if (!rearRaw) return rc;
+    }
+    property_get("persist.camera.talkman.windowsae", value, "0");
+    if (strcmp(value, "2")) return rc;
+    camera_metadata_ro_entry_t entry;
+    if (find_camera_metadata_ro_entry(request->settings, ANDROID_CONTROL_CAPTURE_INTENT, &entry) ||
+            entry.data.u8[0] != ANDROID_CONTROL_CAPTURE_INTENT_STILL_CAPTURE ||
+            find_camera_metadata_ro_entry(request->settings, ANDROID_CONTROL_AE_MODE, &entry) ||
+            entry.data.u8[0] != ANDROID_CONTROL_AE_MODE_ON)
+        return rc;
+    if ((!find_camera_metadata_ro_entry(request->settings, ANDROID_CONTROL_AE_LOCK, &entry) &&
+            entry.data.u8[0] == ANDROID_CONTROL_AE_LOCK_ON) ||
+            (!find_camera_metadata_ro_entry(request->settings, ANDROID_CONTROL_ENABLE_ZSL, &entry) &&
+             entry.data.u8[0]))
+        return rc;
+    if (!front && !find_camera_metadata_ro_entry(request->settings, ANDROID_FLASH_MODE, &entry) &&
+            entry.data.u8[0] != ANDROID_FLASH_MODE_OFF)
+        return rc;
+    int32_t ev = 0;
+    if (!find_camera_metadata_ro_entry(request->settings, ANDROID_CONTROL_AE_EXPOSURE_COMPENSATION, &entry))
+        ev = entry.data.i32[0];
+
+    talkman_front_still sample = {};
+    const int fd = open(front ? TALKMAN_FRONT_STILL_PATH : TALKMAN_REAR_STILL_PATH, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) return rc;
+    const bool ready = read(fd, &sample, sizeof(sample)) == sizeof(sample);
+    close(fd);
+    if (!ready || !talkman_still_sample_valid(&sample,
+                front ? TALKMAN_FRONT_STILL_MAGIC : TALKMAN_REAR_STILL_MAGIC,
+                front ? 66000u : 0u, cap, mStillStreamFloorUs, talkmanMonotonicUs(), ev))
+        return rc;
+
+    const int64_t exposureNs = (int64_t)sample.exposure_us * 1000;
+    const int64_t frameNs = MAX(exposureNs + (int64_t)sample.margin_us * 1000,
+                                getMinFrameDuration(request));
+    const auto *caps = gCamCapability[mCameraId];
+    if (frameNs > caps->max_frame_duration || exposureNs > caps->exposure_time_range[1] ||
+            sample.iso < (uint32_t)caps->sensitivity_range.min_sensitivity ||
+            sample.iso > (uint32_t)caps->sensitivity_range.max_sensitivity)
+        return rc;
+
+    const uint8_t aeMode = CAM_AE_MODE_OFF;
+    const int32_t iso = sample.iso;
+    ADD_SET_PARAM_ENTRY_TO_BATCH(mParameters, CAM_INTF_META_AEC_MODE, aeMode);
+    ADD_SET_PARAM_ENTRY_TO_BATCH(mParameters, CAM_INTF_META_SENSOR_EXPOSURE_TIME, exposureNs);
+    ADD_SET_PARAM_ENTRY_TO_BATCH(mParameters, CAM_INTF_META_SENSOR_FRAME_DURATION, frameNs);
+    ADD_SET_PARAM_ENTRY_TO_BATCH(mParameters, CAM_INTF_META_SENSOR_SENSITIVITY, iso);
+    mStillOverride = true;
+    ALOGI("RE16_%s_STILL_REQUEST frame=%u statsFrame=%u capUs=%u exposureNs=%lld iso=%d",
+            front ? "FRONT" : "REAR", request->frame_number, sample.frame, cap, (long long)exposureNs, iso);
     return rc;
 }
 
@@ -7252,15 +7520,18 @@ int QCamera3HardwareInterface::translateToHalMetadata
 
     cam_crop_region_t scalerCropRegion;
     bool scalerCropSet = false;
-    if (frame_settings.exists(ANDROID_SCALER_CROP_REGION)) {
-        scalerCropRegion.left = frame_settings.find(ANDROID_SCALER_CROP_REGION).data.i32[0];
-        scalerCropRegion.top = frame_settings.find(ANDROID_SCALER_CROP_REGION).data.i32[1];
-        scalerCropRegion.width = frame_settings.find(ANDROID_SCALER_CROP_REGION).data.i32[2];
-        scalerCropRegion.height = frame_settings.find(ANDROID_SCALER_CROP_REGION).data.i32[3];
+    const camera_metadata_entry_t crop = frame_settings.find(ANDROID_SCALER_CROP_REGION);
+    if (crop.count == 4) {
+        scalerCropRegion = {crop.data.i32[0], crop.data.i32[1],
+                crop.data.i32[2], crop.data.i32[3]};
 
         // Map coordinate system from active array to sensor output.
         mCropRegionMapper.toSensor(scalerCropRegion.left, scalerCropRegion.top,
                 scalerCropRegion.width, scalerCropRegion.height);
+        CDBG_HIGH("TALKMAN_ZOOM_MAP camera=%u frame=%u active=%d,%d %dx%d sensor=%d,%d %dx%d",
+                mCameraId, request->frame_number, crop.data.i32[0], crop.data.i32[1],
+                crop.data.i32[2], crop.data.i32[3], scalerCropRegion.left,
+                scalerCropRegion.top, scalerCropRegion.width, scalerCropRegion.height);
 
         if (ADD_SET_PARAM_ENTRY_TO_BATCH(hal_metadata, CAM_INTF_META_SCALER_CROP_REGION,
                 scalerCropRegion)) {

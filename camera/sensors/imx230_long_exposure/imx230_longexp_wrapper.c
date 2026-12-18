@@ -10,6 +10,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <time.h>
+#include <unistd.h>
 #include <android/log.h>
 #include <cutils/properties.h>
 #include "clark_sensor_abi.h"
@@ -536,6 +537,25 @@ static void initialize(void)
             || !expected_library(original_library, (uintptr_t)info.dli_fbase)) {
         __android_log_print(ANDROID_LOG_ERROR, TAG, "ABI validation failed; original unchanged");
         return;
+    }
+    /* E6 (LUKA 29): Hill flash library. Default off; needs the variant kernel
+     * (msm_flash_hill.c exports /sys/module/msm_flash/parameters/hill_stage). */
+    if (property_get_bool("persist.vendor.camera.talkman.re16.hillflash", false)) {
+        if (access("/sys/module/msm_flash/parameters/hill_stage", R_OK) != 0
+                || memcmp(original_library->slave.flash, "sky81296", sizeof("sky81296")) != 0) {
+            __android_log_print(ANDROID_LOG_ERROR, TAG,
+                    "TALKMAN_HILL_VENDOR variant kernel or Clark flash name unavailable; flash_name unchanged");
+        } else {
+            memset(original_library->slave.flash, 0, sizeof(original_library->slave.flash));
+            memcpy(original_library->slave.flash, "hill", sizeof("hill"));
+            __android_log_print(ANDROID_LOG_INFO, TAG, "TALKMAN_HILL_VENDOR flash_name=hill");
+        }
+    }
+    /* Windows SMIApp mode query 0x4038a8 returns zero for normal preview. */
+    if (property_get_bool("persist.vendor.camera.talkman.re16.winstartdrop", false)) {
+        original_library->frame_skip = 0;
+        __android_log_print(ANDROID_LOG_INFO, TAG,
+                "RE16_WIN_START_DROP sensor=rear frames=%u", original_library->frame_skip);
     }
     char pdafall[PROPERTY_VALUE_MAX];
     property_get("persist.camera.talkman.pdafall", pdafall, "0");

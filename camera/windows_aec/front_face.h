@@ -140,13 +140,11 @@ struct talkman_windows_face_roi {
 };
 _Static_assert(sizeof(struct talkman_windows_face_roi) == 0x1c, "Windows TROI layout");
 
-static inline int talkman_windows_face_input(const struct talkman_aec_request *request,
- struct talkman_windows_face_roi *roi)
+static inline int talkman_windows_face_from_edges(const struct talkman_awb_grid *grid,
+ const uint16_t edges[4], struct talkman_windows_face_roi *roi)
 {
- uint16_t edges[4];
  uint32_t width, height;
- memcpy(edges, request->reserved, sizeof(edges));
- if (request->profile > 1 || !talkman_face_grid_size(&request->statistics.grid, &width, &height) ||
+ if (!talkman_face_grid_size(grid, &width, &height) ||
      edges[0] >= edges[2] || edges[1] >= edges[3] || edges[2] > width || edges[3] > height)
   return 0;
  /* SaveFaceRoi divides both edges before subtracting. Default TROI weight is zero. */
@@ -156,5 +154,29 @@ static inline int talkman_windows_face_input(const struct talkman_aec_request *r
  roi->height = (float)edges[3] / (float)height - roi->top;
  roi->type = 1;
  return 1;
+}
+static inline int talkman_windows_face_input(const struct talkman_aec_request *request,
+ struct talkman_windows_face_roi *roi)
+{
+ uint16_t edges[4];
+ memcpy(edges, request->reserved, sizeof(edges));
+ return request->profile <= 1 && talkman_windows_face_from_edges(&request->statistics.grid, edges, roi);
+}
+
+static inline void talkman_awb_face_set(struct talkman_awb_request *q, const uint16_t edges[4])
+{
+ q->version=TALKMAN_AWB_FACE_VERSION;
+ memcpy(&q->kelvin,edges,4);
+ memcpy(&q->reserved,edges+2,4);
+}
+
+static inline int talkman_awb_face_input(const struct talkman_awb_request *q,
+ struct talkman_windows_face_roi *roi)
+{
+ uint16_t edges[4];
+ memcpy(edges,&q->kelvin,4);
+ memcpy(edges+2,&q->reserved,4);
+ return q->version==TALKMAN_AWB_FACE_VERSION && q->windows_mode==0 &&
+        talkman_windows_face_from_edges(&q->grid,edges,roi);
 }
 #endif

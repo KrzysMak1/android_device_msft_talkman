@@ -123,6 +123,8 @@ enum qcamera3_ext_tags {
     QCAMERA3_LUMIA_KELVIN_RANGE,
     // Read-only BYTE[304] LDP1 original owner DNG profile, schema1.
     QCAMERA3_LUMIA_WINDOWS_DNG_PROFILE,
+    // BYTE[1] result marker for RAW16 using the Windows metadata path.
+    QCAMERA3_LUMIA_DNG_WIN,
     QCAMERA3_LUMIA_CAMERA_END
 };
 

@@ -59,6 +59,86 @@
 #define MM_JPEG_CONCURRENT_SESSIONS_COUNT 1
 #endif
 
+/* TALKMAN E8 (opt-in persist.vendor.camera.talkman.re16.hwjpeg, default 0 = no code path below runs).
+ * The SoC has ONE JPEG encoder core and the kernel driver (msm_jpeg_sync.c, open_count) returns EBUSY to a
+ * second opener. The camera HAL opens /dev/jpeg0 for the lifetime of an OMX session (create_session ..
+ * destroy_session, ~0.45 s per photo) and talkman-hwjpeg (ARC render encoder, another process) needs it
+ * too. Whoever creates the first OMX session of its process takes an flock() on a shared file and gives it
+ * back when the last session is gone; the other process waits (bounded) instead of failing. flock dies with
+ * the process. On any problem we continue without the lock (= behaviour before E8). */
+#include <sys/file.h>
+#include <time.h>
+#include <cutils/properties.h>
+#include <log/log.h>
+#define TALKMAN_JPEG_HW_PROP "persist.vendor.camera.talkman.re16.hwjpeg"
+#define TALKMAN_JPEG_HW_LOCK "/data/vendor/camera/mm_jpeg_hw.lock"
+#define TALKMAN_JPEG_HW_LOCK_WAIT_MS 2000
+static pthread_mutex_t g_talkman_hw_lock_mutex = PTHREAD_MUTEX_INITIALIZER;
+static int g_talkman_hw_lock_fd = -1;
+
+static uint64_t talkman_jpeg_now_ms(void)
+{
+  struct timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return (uint64_t)t.tv_sec * 1000u + (uint64_t)t.tv_nsec / 1000000u;
+}
+
+static void talkman_jpeg_hw_lock(void)
+{
+  char value[PROPERTY_VALUE_MAX];
+  int fd;
+  uint64_t start;
+
+  property_get(TALKMAN_JPEG_HW_PROP, value, "0");
+  if (value[0] == '\0' || !strcmp(value, "0")) {
+    return;
+  }
+  pthread_mutex_lock(&g_talkman_hw_lock_mutex);
+  if (g_talkman_hw_lock_fd >= 0) {
+    pthread_mutex_unlock(&g_talkman_hw_lock_mutex);
+    return;
+  }
+  fd = open(TALKMAN_JPEG_HW_LOCK, O_RDWR | O_CREAT | O_CLOEXEC, 0666);
+  if (fd < 0) {
+    ALOGW("RE16_HWJPEG_LOCK open failed errno=%d (continuing without lock)", errno);
+    pthread_mutex_unlock(&g_talkman_hw_lock_mutex);
+    return;
+  }
+  (void)fchmod(fd, 0666);
+  start = talkman_jpeg_now_ms();
+  for (;;) {
+    if (!flock(fd, LOCK_EX | LOCK_NB)) {
+      g_talkman_hw_lock_fd = fd;
+      ALOGI("RE16_HWJPEG_LOCK acquired waited_ms=%u", (unsigned)(talkman_jpeg_now_ms() - start));
+      break;
+    }
+    if (errno != EWOULDBLOCK && errno != EINTR) {
+      ALOGW("RE16_HWJPEG_LOCK flock errno=%d (continuing without lock)", errno);
+      close(fd);
+      break;
+    }
+    if (talkman_jpeg_now_ms() - start > TALKMAN_JPEG_HW_LOCK_WAIT_MS) {
+      ALOGW("RE16_HWJPEG_LOCK timeout waited_ms=%u (continuing without lock)",
+          (unsigned)(talkman_jpeg_now_ms() - start));
+      close(fd);
+      break;
+    }
+    usleep(5000);
+  }
+  pthread_mutex_unlock(&g_talkman_hw_lock_mutex);
+}
+
+static void talkman_jpeg_hw_unlock(void)
+{
+  pthread_mutex_lock(&g_talkman_hw_lock_mutex);
+  if (g_talkman_hw_lock_fd >= 0) {
+    (void)flock(g_talkman_hw_lock_fd, LOCK_UN);
+    close(g_talkman_hw_lock_fd);
+    g_talkman_hw_lock_fd = -1;
+  }
+  pthread_mutex_unlock(&g_talkman_hw_lock_mutex);
+}
+
 OMX_ERRORTYPE mm_jpeg_ebd(OMX_HANDLETYPE hComponent,
     OMX_PTR pAppData,
     OMX_BUFFERHEADERTYPE* pBuffer);
@@ -306,12 +386,18 @@ OMX_ERRORTYPE mm_jpeg_session_create(mm_jpeg_job_session_t* p_session)
   omx_lib = "OMX.qcom.image.jpeg.encoder_pipeline";
 #endif
 
+  if (0 == my_obj->num_sessions) {
+    talkman_jpeg_hw_lock(); /* TALKMAN E8: first session of this process */
+  }
   rc = OMX_GetHandle(&p_session->omx_handle,
       omx_lib,
       (void *)p_session,
       &p_session->omx_callbacks);
   if (OMX_ErrorNone != rc) {
     CDBG_ERROR("%s:%d] OMX_GetHandle failed (%d)", __func__, __LINE__, rc);
+    if (0 == my_obj->num_sessions) {
+      talkman_jpeg_hw_unlock();
+    }
     return rc;
   }
 
@@ -385,6 +471,10 @@ void mm_jpeg_session_destroy(mm_jpeg_job_session_t* p_session)
   // Destroy next session
   if (p_session->next_session) {
     mm_jpeg_session_destroy(p_session->next_session);
+  }
+
+  if (0 == my_obj->num_sessions) {
+    talkman_jpeg_hw_unlock(); /* TALKMAN E8: last session of this process is gone */
   }
 
   CDBG_HIGH("%s:%d] Session destroy successful. X", __func__, __LINE__);

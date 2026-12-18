@@ -14,6 +14,7 @@
 #include "gamma_snapshot.h"
 #include "windows_base_gamma.h"
 #include "windows_tone_index.h"
+#include "windows_la40_pack.h"
 #define LOG(...) __android_log_print(4,"TalkmanWindowsGamma",__VA_ARGS__)
 typedef int (*gamma_three_fn)(void *,void *,void *);
 typedef int (*gamma_two_fn)(void *,void *);
@@ -25,6 +26,29 @@ struct gamma_state {
 };
 static struct gamma_state gamma_slots[8];
 static pthread_mutex_t gamma_guard=PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t la40_guard=PTHREAD_MUTEX_INITIALIZER;
+static struct talkman_re16_la40_lut la40_latest;
+
+static void la40_publish_tone(unsigned profile,uint32_t session,uint32_t frame,
+                              int32_t tone_index,uint32_t total_gain_q8,uint64_t now_us){
+ struct talkman_re16_la40_lut snap={
+  .version=TALKMAN_RE16_LA40_LUT_VERSION,.profile=profile,.session=session,
+  .frame=frame,.mono_us=now_us,.source=2u,.tone_index=tone_index,
+ };
+ windows_la40_synth_tone_lut(tone_index,total_gain_q8,snap.lut_y);
+ pthread_mutex_lock(&la40_guard);
+ la40_latest=snap;
+ pthread_mutex_unlock(&la40_guard);
+}
+
+__attribute__((visibility("default")))
+int talkman_re16_gamma_la40_snapshot_v1(struct talkman_re16_la40_lut *out){
+ if(!out)return 1;
+ pthread_mutex_lock(&la40_guard);
+ *out=la40_latest;
+ pthread_mutex_unlock(&la40_guard);
+ return out->version==TALKMAN_RE16_LA40_LUT_VERSION?0:1;
+}
 static uint32_t gamma_word(const void *p,unsigned offset){uint32_t value;memcpy(&value,(const uint8_t *)p+offset,4);return value;}
 static uint32_t gamma_fnv(const void *p,unsigned bytes){const uint8_t *s=p;uint32_t h=2166136261u;for(unsigned i=0;i<bytes;i++)h=(h^s[i])*16777619u;return h;}
 static int gamma_property(const char *key){char v[PROP_VALUE_MAX]={0};__system_property_get(key,v);return v[0]=='1'&&!v[1];}
@@ -145,19 +169,33 @@ int talkman_gamma_chromatix(void *module,void *context,void *event,gamma_three_f
 __attribute__((visibility("default")))
 int talkman_gamma_aec(void *module,void *context,void *event,gamma_three_fn original){
  int status=original(module,context,event);
- if(!context||!event||!gamma_property("persist.camera.talkman.wingammaauto"))return status;
+ int need_auto=gamma_property("persist.camera.talkman.wingammaauto");
+ int need_la40=gamma_property(TALKMAN_RE16_LA40_PROP);
+ if(!context||!event||(!need_auto&&!need_la40))return status;
  struct tone_aec aec={0};
  const void *payload=(const void *)(uintptr_t)gamma_word(event,0x14);
  int valid=status&&tone_aec_decode(payload,&aec);
+ uint64_t now=valid?gamma_now():0;
+ int pub_profile=-1;uint32_t pub_session=0;
  pthread_mutex_lock(&gamma_guard);
  struct gamma_state *s=gamma_find(context);
  if(s&&s->session==(gamma_word(event,4)&0xffff0000u)){
   if(!valid)s->aec_time=0;
   else if(!s->aec_time||(int32_t)(aec.frame-s->aec.frame)>0){
-   s->aec=aec;s->aec_time=gamma_now();
+   s->aec=aec;s->aec_time=now;
   }
+  if(valid&&need_la40){pub_profile=gamma_profile(s->fingerprint);pub_session=s->session;}
  }
  pthread_mutex_unlock(&gamma_guard);
+ if(valid&&need_la40&&pub_profile>=0){
+  struct windows_tone_sample tone={0};
+  int32_t idx=aec.index;
+  uint32_t gain_q8=(uint32_t)(aec.gain*256.0f+0.5f);
+  if(talkman_tone_sample((unsigned)pub_profile,pub_session,&aec,now,&tone)){
+   idx=tone.index;gain_q8=tone.gain_q8;
+  }
+  la40_publish_tone((unsigned)pub_profile,pub_session,aec.frame,idx,gain_q8,now);
+ }
  return status;
 }
 __attribute__((visibility("default")))

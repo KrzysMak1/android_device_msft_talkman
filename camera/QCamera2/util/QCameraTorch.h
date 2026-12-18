@@ -46,6 +46,11 @@ public:
     /* 0 on success, -errno on failure */
     static int32_t setTorch(bool on);
     static bool isTorchOn();
+    /* E7: ambient (R/G*256, B/G*256) for the Hill flash colour mix; only with the Hill kernel
+     * (hill_win_target). 0 on success, -errno on failure, -ENODEV when the node is absent. */
+    static int32_t setFlashTarget(int rg, int bg);
+    /* E7: (R/G*256, B/G*256) of the last Hill flash mixture, false when unavailable */
+    static bool getFlashMix(int *rg, int *bg);
 };
 
 }; // namespace qcamera

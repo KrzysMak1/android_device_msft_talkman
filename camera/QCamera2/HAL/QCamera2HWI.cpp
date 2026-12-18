@@ -44,6 +44,7 @@
 #include "QCameraMem.h"
 #include "QCamera2Factory.h"
 #include "QCameraTorch.h"
+#include "talkman_flash_logic.h"   /* E7 */
 #include "TalkmanWindowsSizes.h"
 
 #define MAP_TO_DRIVER_COORDINATE(val, base, scale, offset) \
@@ -695,6 +696,7 @@ int QCamera2HardwareInterface::take_picture(struct camera_device *device)
     /* talkman: flash-mode on/auto on the GPIO LED. Light the scene and let
      * the AEC settle before any capture frame is requested below. Failure
      * only means no flash; the capture still goes ahead. */
+    hw->flashTargetWrite();     /* E7: ambient (RG,BG) -> kernel colour-mix table (re16.flashwb) */
     hw->ledStrobeStart();
 
    /** Added support for Retro-active Frames:
@@ -3603,8 +3605,20 @@ int32_t QCamera2HardwareInterface::ledStrobeStart()
         bool dark = mLedStrobe.valid &&
                 (mLedStrobe.exp_time >= LED_STROBE_AUTO_EXP_TIME) &&
                 (mLedStrobe.iso >= LED_STROBE_AUTO_ISO);
+        bool autoWin = property_get_bool("persist.vendor.camera.talkman.re16.flashauto", 0) &&
+                mLedStrobe.valid;
+        if (autoWin) {
+            /* E7: Windows AUTO rule: lamp iff lux_idx >= threshold (qccamcore 0x63ceb4).
+             * lux_idx is ESTIMATED from exposure*ISO, threshold 250 is a HYPOTHESIS (E6c). */
+            float lux = talkman_flash::lux_idx_est(mLedStrobe.exp_time, mLedStrobe.iso);
+            float thr = (float)property_get_int32(
+                    "persist.vendor.camera.talkman.re16.flashauto_thr", 250);
+            dark = talkman_flash::auto_dark(lux, thr);
+            ALOGI("TALKMAN_FLASH_AUTO lux_idx_est=%.1f thr=%.0f -> %s", lux, thr,
+                    dark ? "lamp" : "no lamp");
+        }
         // mFlashNeeded is the daemon AEC's own request (CAM_INTF_META_AEC_INFO)
-        if (!dark && !mFlashNeeded) {
+        if (!dark && (!mFlashNeeded || autoWin)) {
             ALOGI("%s: led strobe auto: not needed (exp %.4f s, iso %d, "
                     "aec valid %d, flash_needed %d)", __func__,
                     mLedStrobe.exp_time, mLedStrobe.iso, mLedStrobe.valid,
@@ -3629,6 +3643,14 @@ int32_t QCamera2HardwareInterface::ledStrobeStart()
     mLedStrobe.stable = false;
 
     int capMs = mParameters.getBurstLEDOnPeriod();
+    /* E7: Windows preflash timeout: frames > 1.5*fps+3 (qccamcore 0x64469c) instead of the fixed ms cap */
+    int capFrames = 0;
+    if (property_get_bool("persist.vendor.camera.talkman.re16.flashpre", 0)) {
+        float fps = mLedStrobe.fps > 1.0f ? mLedStrobe.fps : 30.0f;
+        capFrames = talkman_flash::preflash_frame_limit(fps);
+        capMs = (int)((capFrames + 2) * 1000.0f / fps);
+        ALOGI("TALKMAN_FLASH_PRE fps=%.1f frame_limit=%d cap=%d ms", fps, capFrames, capMs);
+    }
     ALOGI("%s: led strobe on (mode %d) at frame %u, exp %.4f s, iso %d, "
             "%d snapshots, wait <= %d ms for AEC", __func__, mode,
             mLedStrobe.on_frame_idx, mLedStrobe.on_exp_time, mLedStrobe.on_iso,
@@ -3653,6 +3675,11 @@ int32_t QCamera2HardwareInterface::ledStrobeStart()
                         mLedStrobe.on_frame_idx + LED_STROBE_MIN_FRAMES) &&
                 mLedStrobe.reacted && mLedStrobe.stable &&
                 (mLedStrobe.settled != 0);
+        // E7: Windows "LED pre-flash timeout" (frame counter above the limit)
+        if (capFrames && mLedStrobe.frame_idx >= mLedStrobe.on_frame_idx + (uint32_t)capFrames) {
+            ALOGI("TALKMAN_FLASH_PRE LED pre-flash timeout after %d frames", capFrames);
+            break;
+        }
         // also leave if something (stopPreview, close) ended the strobe
         if (converged || (waitRc == ETIMEDOUT) || !mLedStrobe.on) {
             break;
@@ -3757,6 +3784,16 @@ void QCamera2HardwareInterface::ledStrobeAecUpdate(uint32_t frame_idx,
             mLedStrobe.reacted = true;
         }
     }
+    {   /* E7: preview fps from the cadence of the AEC reports (one per metadata frame) */
+        nsecs_t now = systemTime(SYSTEM_TIME_MONOTONIC);
+        if (mLedStrobe.last_ns && now > mLedStrobe.last_ns) {
+            float inst = 1e9f / (float)(now - mLedStrobe.last_ns);
+            if (inst > 1.0f && inst < 130.0f) {
+                mLedStrobe.fps = mLedStrobe.fps > 0.0f ? 0.9f * mLedStrobe.fps + 0.1f * inst : inst;
+            }
+        }
+        mLedStrobe.last_ns = now;
+    }
     mLedStrobe.valid = true;
     mLedStrobe.frame_idx = frame_idx;
     mLedStrobe.exp_time = ae.exp_time;
@@ -3766,6 +3803,39 @@ void QCamera2HardwareInterface::ledStrobeAecUpdate(uint32_t frame_idx,
         pthread_cond_broadcast(&m_ledStrobeCond);
     }
     pthread_mutex_unlock(&m_ledStrobeLock);
+}
+
+/*===========================================================================
+ * FUNCTION   : flashTargetFromAwb / flashTargetWrite   (E7, persist...re16.flashwb)
+ *
+ * DESCRIPTION: ambient colour (R/G*256, B/G*256) from the AWB gains of the preview metadata; at
+ *              take_picture it is written to the Hill kernel table lookup (hill_win_target), which
+ *              picks the 3-LED current mix nearest to it (Windows: algorithm B, 0x42dcfc).
+ *              CCT fallback when the gains are unusable. No-op unless the prop is 1 and the Hill kernel
+ *              node exists. The Windows AWB port has no flash input: the mixture is NOT fed back.
+ *==========================================================================*/
+void QCamera2HardwareInterface::flashTargetFromAwb(const cam_awb_params_t &awb)
+{
+    if (!property_get_bool("persist.vendor.camera.talkman.re16.flashwb", 0)) {
+        return;
+    }
+    int rg = 0, bg = 0;
+    if (talkman_flash::target_from_gains(awb.rgb_gains.r_gain, awb.rgb_gains.g_gain,
+            awb.rgb_gains.b_gain, &rg, &bg) ||
+        talkman_flash::target_from_cct(awb.cct_value, &rg, &bg)) {
+        mFlashTargetRG = rg;
+        mFlashTargetBG = bg;
+    }
+}
+
+void QCamera2HardwareInterface::flashTargetWrite()
+{
+    if (!property_get_bool("persist.vendor.camera.talkman.re16.flashwb", 0)) {
+        return;
+    }
+    if (mFlashTargetRG > 0 && mFlashTargetBG > 0) {
+        QCameraTorch::setFlashTarget(mFlashTargetRG, mFlashTargetBG);
+    }
 }
 
 /*===========================================================================

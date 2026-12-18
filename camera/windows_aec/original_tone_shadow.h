@@ -24,11 +24,15 @@ typedef float (__attribute__((pcs("aapcs-vfp"))) *tone_lux_fn)(void *);
 typedef int (*tone_bg_fn)(uint32_t *, uint32_t *, const struct tone_bg_descriptor *, unsigned);
 
 static void original_tone_shadow_frame(struct tone_shadow **slot,
-    const struct talkman_aec_request *q, const struct talkman_aec_reply *reply)
+    const struct talkman_aec_request *q, struct talkman_aec_reply *reply)
 {
     struct tone_shadow *s = *slot;
-    if (!tone_diag_enabled() || q->locked || q->ev_sixths || reply->status ||
-        q->version != TALKMAN_AEC_VERSION || !q->session ||
+    const int live = tone_re16_live_enabled();
+    const int diag = tone_diag_enabled();
+    const int version_ok = q->version == TALKMAN_AEC_VERSION ||
+        (live && q->profile == 0 && q->version == TALKMAN_AEC_FACE_VERSION);
+    if ((!live && !diag) || (!diag && q->profile != 0) || q->locked || q->ev_sixths || reply->status ||
+        !version_ok || !q->session ||
         q->program.version != 2 || !q->program.coarse_lines || q->program.integration_shift ||
         q->statistics.grid.h != 64 || q->statistics.grid.v != 48) {
         if (s)
@@ -77,6 +81,10 @@ static void original_tone_shadow_frame(struct tone_shadow **slot,
     const uint32_t stamp = tone_shadow_lookup(s, frame, &base);
     const float delayed = FN(tone_lux_fn, 0x64054c)(s->qc);
     FN(f1, 0x6447f4)((uintptr_t)s->qc);
+    if (live && q->profile == 0)
+        reply->reserved = talkman_aec_tone_pack(delayed);
+    if (!diag)
+        return;
     TONE_LOG("WIN_TONE_SHADOW profile=%u session=%08x epoch=%llu generation=%u statsFrame=%u statsUs=%llu"
              " programUs=%llu clock=%u/%u/%u exposureUs=%u lines=%u FLL=%u gainQ8=%u AG=%u sensorDG=%u statsDG=%u"
              " row=%u donorGain=%u donorLines=%u exactPairs=%u productTies=%u productError=%llu"
