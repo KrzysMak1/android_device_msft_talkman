@@ -1,0 +1,62 @@
+# Lumia 950 (talkman), LineageOS 24.0 (Android 17)
+
+Work in progress: this branch has never been built or booted. There is no release.
+
+`lineage-24-talkman` starts from `lineage-24-cityman`, the Lumia 950 XL tree (`README-cityman.md` describes what
+it carries: the Android 16 and 17 port, camera, iris, radio, audio). The two phones share most of the hardware,
+the kernel (`Image.gz-dtb` has both DTBs) and the blobs. What changes on the Lumia 950:
+
+| | Lumia 950 XL (cityman) | Lumia 950 (talkman) |
+|---|---|---|
+| SoC | MSM8994, 4 A53 + 4 A57, Adreno 430 | MSM8992, 4 A53 + 2 A57, Adreno 418 |
+| `soc_id` | 207 | 251 |
+| Firmware signature | HW_ID `009400E1` | HW_ID `009690E1` |
+| Panel | Sergej, 5.7" | Duke, 5.2" (both 1440x2560) |
+| Battery | 3340 mAh | 3000 mAh (BV-T5E) |
+| Wi-Fi PCIe | RC1 | RC0 |
+| Dual SIM model | RM-1116 | RM-1118 |
+
+## Done in this branch
+
+- Identity: `lineage_talkman`, `androidboot.hardware=talkman`, `init.talkman.*`, `fstab.talkman`,
+  `sensors.talkman`, `lights.talkman`, `thermal.talkman`, `device/msft/talkman`, `vendor/msft/talkman`. Internal
+  names (camera macros, SELinux types, radio and thermal service binaries, `CitymanParts`, `cityman-iris`) stay
+  as they are, so changes from `lineage-24-cityman` still merge.
+- Six CPUs: power script, cpusets, irqbalance, core_ctl (A57 range 1-2), input boost at 1.248 GHz, A57 up to
+  1.824 GHz.
+- thermal-engine and the AIDL thermal HAL on the MSM8992 tsens ids (cpu0-1 7, cpu2 9, cpu3 10, cpu4 13, cpu5 14).
+- Battery capacity 3000 mAh in the power profile (CPU clusters and speeds there were already the MSM8992 ones).
+- Install safety: the zip stops when `/sys/devices/soc0/soc_id` is not 251 (the Lumia TWRPs run on both phones and
+  report the same names); no LK or TWRP in the zip (`bootchain/` holds the Lumia 950 XL ones); no Updater list.
+- Vendor (`lineage-24-talkman` of the vendor tree): ADSP and Venus firmware signed for the MSM8992; no MSM8994 MBA
+  or modem, so the modem comes from the phone's modem partition.
+
+## To do before a first build and boot
+
+- Kernel DT (`msm8992-mmo-talkman.dts`, `msm8992-chi.dtsi`): the camera nodes are still the Qualcomm MTP ones
+  (`msm8992-camera-sensor-mtp.dtsi`), not the Lumia IMX230, front and iris sensors of `camera-cityman.dtsi`. The
+  TAS2553 speaker amplifier is in `common/audio.dtsi`, but the Q6 Quaternary MI2S speaker DAI that the cityman adds
+  in `cityman-audio.dtsi` is missing. Check Wi-Fi on RC0 (`&pcie0`) and the Duke panel.
+- Audio: mixer paths and `audio_platform_info.xml` are the cityman ones (TAS2553 on Quaternary MI2S); the ACDB files
+  are the Cityman ones. Talkman ACDB files and the speaker wiring are needed.
+- perfd: the vendor ships the MSM8994 perfd of the OnePlus 2; check that it handles two A57s, else go back to the
+  MSM8992 one of bullhead.
+- Camera: rear module tuning, DCC and front sensor of the Lumia 950; flash and AF.
+- Sensors: check I2C buses and addresses against the Lumia 950 DT (the HAL comes from the talkman one).
+- Display: brightness curve (now the Sergej panel table), density 564 is right for 5.2".
+- Measure thermal steps, pop_mem and GPU sensor ids.
+- LK and TWRP for the Lumia 950 with Android 16/17 support, then the `bootchain/` step and an Updater list.
+
+## Credits
+
+Besides everyone listed in `README-cityman.md`:
+
+- **Android4Lumia950** (djokcho, EpicLPer, sonic011gamer, j0sh1x and the community): the talkman device tree
+  (`android_device_msft_talkman` `lineage-18.1-talkman` @ `085f931`), vendor tree (`android_vendor_msft_talkman`
+  `lineage-18.1-julian` @ `4bc7a01`: MSM8992 ADSP and Venus firmware) and the commonized `android_kernel_mmo_msm8994`
+  with the talkman DT.
+- **archienz** (`android_device_msft_talkman` `lineage-18.1-talkman-hw` @ `e33ff2c`): talkman radio bring-up notes,
+  used for comparison.
+- **hraj9258** (Himanshu Raj): talkman camera work (gitlab.com/hraj9258/android_device_msft_talkman,
+  github.com/hraj9258/android_kernel_mmo_msm8994 `talkman-cam-clean`).
+- **Google/LGE**: bullhead (Nexus 5X, MSM8992) values for the power profile and the A57 frequency policy.
