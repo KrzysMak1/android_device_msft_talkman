@@ -49,14 +49,41 @@ the kernel (`Image.gz-dtb` has both DTBs) and the blobs. What changes on the Lum
 
 ## Credits
 
-Besides everyone listed in `README-cityman.md`:
+This branch builds on the work of others. Lumia 950 sources used here:
 
 - **Android4Lumia950** (djokcho, EpicLPer, sonic011gamer, j0sh1x and the community): the talkman device tree
-  (`android_device_msft_talkman` `lineage-18.1-talkman` @ `085f931`), vendor tree (`android_vendor_msft_talkman`
-  `lineage-18.1-julian` @ `4bc7a01`: MSM8992 ADSP and Venus firmware) and the commonized `android_kernel_mmo_msm8994`
-  with the talkman DT.
-- **archienz** (`android_device_msft_talkman` `lineage-18.1-talkman-hw` @ `e33ff2c`): talkman radio bring-up notes,
-  used for comparison.
-- **hraj9258** (Himanshu Raj): talkman camera work (gitlab.com/hraj9258/android_device_msft_talkman,
-  github.com/hraj9258/android_kernel_mmo_msm8994 `talkman-cam-clean`).
-- **Google/LGE**: bullhead (Nexus 5X, MSM8992) values for the power profile and the A57 frequency policy.
+  (`Android4Lumia950/android_device_msft_talkman`, `lineage-18.1-talkman` @ `085f931`) that the cityman tree, and so
+  this one, was forked from; the talkman vendor tree (`Android4Lumia950/android_vendor_msft_talkman`,
+  `lineage-18.1-julian` @ `4bc7a01`); the commonized `android_kernel_mmo_msm8994` with the talkman DT.
+- **sonic011gamer** (Android4Lumia950): the first talkman port on the Nexus 5X (bullhead) base, with the rename of
+  the trees to talkman (`d2ede8f`), the talkman bring-up (`df8c18b`), AOD (`87836a7`) and the software gatekeeper
+  (`5fb07a8`) in the device tree; the Lumia 950 blobs in the vendor tree (`637382e`), source of the MSM8992 ADSP
+  and Venus firmware this branch ships; the MMO devicetree for talkman and cityman in the kernel (`4042ac3f974`).
+- **EpicLPer** (Android4Lumia950): the AP I2C sensors HAL and the PN547 NFC configuration (`5f7c122`, `58be84b`),
+  the magnetometer and gyroscope calibration (`09c43fd`), the GNSS NMEA fix (`74ddc9f`) and the mmo kernel build
+  (`5ae46ed`) of the talkman device tree; the AP sensor I2C buses of the talkman DT (`7d96420fc1e`).
+- **djokcho** (Android4Lumia950): maintainer of the talkman trees (merges `0caaaf0`, `085f931`, vendor `4bc7a01`);
+  in the kernel the flashlight on both phones (`026ad243e88`) and the USB and charging fixes of the shared DT
+  (`73fe86913b4`).
+- **hiru**, **razorloves** and the LineageOS bullhead maintainers (Kevin F. Haggerty for the bullhead vendor
+  import `8329d64`): the bullhead LineageOS 18.1 tree the talkman tree started from.
+- **Google/LGE** (bullhead, Nexus 5X, MSM8992): the power script and the A57 frequency policy, the MSM8992 power
+  profile (CPU clusters and speeds) and the cpusets of the talkman tree.
+- **Qualcomm / Code Aurora Forum**: `msm8992.dtsi` (CPU frequency tables, tsens ids, `msm_thermal` sensors, GPU
+  levels) and the MSM8992 `soc_id` in socinfo (Stepan Moskovchenko, `60a841a89af`), used for the thermal-engine
+  rules, the thermal HAL and the install check.
+- **Himanshu Raj** (hraj9258): the Hill flash over CCI (`a44648b956e`) and the pstore placement (`4dadc1ce859`) in
+  the shared kernel; talkman camera work (gitlab.com/hraj9258/android_device_msft_talkman `lineage-18.1-talkman`
+  @ `901b039`, github.com/hraj9258/android_kernel_mmo_msm8994 `talkman-cam-clean`), credited in
+  `README-cityman.md` for the cityman camera and the reference for the talkman one.
+
+Inherited from the Lumia 950 XL tree, with details in `README-cityman.md` (Credits): shadowofleaf96 (audio),
+archienz (camera measurements on the Lumia 950), lk2nd (Stephan Gerhold and contributors), the OnePlus 2 ports
+(LineageOS, mukul2259, _undead, davigamer987/dvg987), LineageOS and TheMuppets, LineageOS-UL, ximi-libra-test,
+the Android4Lumia950 `lineage-21.0` kernel (j0sh1x, Yaroslav Zviezda/acroreiser, Derek, mukul2259),
+WOA-Project/SynapticsTouch (Bingxing Wang and the LumiaWoA authors), Pierre-Hugues Husson (phhusson), krazey,
+amikhasenko and ewan-xu (VoLTE), Samsung and Park Ju Hyung (arter97, exFAT), Huawei/Google (angler).
+
+Consulted for the Lumia 950, not used in this branch so far: archienz/android_device_msft_talkman
+(`lineage-18.1-talkman-hw` @ `e33ff2c`, radio and MBA notes), Mainline4Lumia (Sebastiano Barezzi, talkman on
+Linux 5.15), WOA-Project/Specifics-Talkman (Windows drivers), Android4Lumia950/firmware-microsoft-talkman.
