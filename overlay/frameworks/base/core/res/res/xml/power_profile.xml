@@ -22,8 +22,8 @@
     <!-- Nothing -->
     <item name="none">0</item>
 
-    <!-- This is the battery capacity in mAh -->
-    <item name="battery.capacity">2700</item>
+    <!-- This is the battery capacity in mAh (Lumia 950 BV-T5E, 3000 mAh) -->
+    <item name="battery.capacity">3000</item>
 
     <!-- Number of cores each CPU cluster contains -->
     <array name="cpu.clusters.cores">
