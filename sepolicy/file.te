@@ -117,3 +117,7 @@ type sysfs_poweroff, sysfs_type, fs_type;
 
 # Touch controller double tap to wake switch
 type sysfs_tap_to_wake, fs_type, sysfs_type;
+
+# Firmware in /vendor/firmware (Adreno microcode, audio CPE), read by the kernel
+# on behalf of the process that opens the device.
+type vendor_firmware_file, vendor_file_type, file_type;

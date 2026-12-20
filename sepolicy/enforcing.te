@@ -1,0 +1,226 @@
+# SELinux enforcing, first round: rules from the denials logged in permissive
+# mode on build 18 (boot, Wi-Fi, Bluetooth, NFC, cameras, screen recording).
+# To be reviewed and moved to the domain files; neverallows are ignored for now
+# (SELINUX_IGNORE_NEVERALLOWS in BoardConfig.mk).
+
+# camera
+get_prop(camera, default_prop)
+
+# cityman-sh
+allow cityman-sh radio_core_data_file:dir { add_name create getattr open read remove_name rmdir setattr write };  # rm /data/misc/radio/modem_config
+allow cityman-sh radio_core_data_file:file { create getattr open read setattr unlink write };  # rm /data/misc/radio/modem_config/mcfg_hw/generic/common/default/default/mcfg_hw.mbn
+allow cityman-sh self:capability { dac_override };  # init.cityman.wl
+allow cityman-sh sysfs_wlan_fwpath:file { open write };  # init.cityman.wl fwpath
+
+# hal_audio_default
+allow hal_audio_default system_file:file { getattr open read };  # audio.service sound_trigger_mixer_paths.xml
+get_prop(hal_audio_default, audio_prop)
+get_prop(hal_audio_default, default_prop)
+
+# hal_bluetooth_default
+allow hal_bluetooth_default bluetooth_data_file:file { append getattr open read write };  # HwBinder:939_2 bt_fw_version.txt
+
+# hal_camera_default
+get_prop(hal_camera_default, default_prop)
+
+# hal_face_cityman_iris
+allow hal_face_cityman_iris sysfs:file { getattr open read write };  # android.hardwar max_brightness
+
+# hal_gnss_default
+allow hal_gnss_default system_file:file { getattr open read };  # android.hardwar gps.conf
+allow hal_gnss_default vndbinder_device:chr_file { ioctl open read write };  # android.hardwar vndbinder
+get_prop(hal_gnss_default, default_prop)
+get_prop(hal_gnss_default, system_prop)
+
+# hal_graphics_allocator_default
+get_prop(hal_graphics_allocator_default, default_prop)
+
+# hal_graphics_composer_default
+allow hal_graphics_composer_default perfd_data_file:sock_file { write };  # composer@2.1-se mpctl
+get_prop(hal_graphics_composer_default, bootanim_system_prop)
+get_prop(hal_graphics_composer_default, default_prop)
+get_prop(hal_graphics_composer_default, system_prop)
+
+# hal_light_default
+allow hal_light_default sysfs:file { getattr };  # android.hardwar /sys/devices/soc.0/fd900000.qcom,mdss_mdp/qcom,mdss_fb_primary.177/leds/lcd-backlight/max_brightness
+
+# hal_power_default
+allow hal_power_default sysfs_graphics:dir { search };  # android.hardwar fb0
+
+# hal_radio_default
+set_prop(hal_radio_default, vendor_default_prop)
+
+# hal_wifi_default
+allow hal_wifi_default kernel:system { module_request };  # binder:2489_1
+allow hal_wifi_default proc_net:file { write };  # binder:2489_1 tcp_limit_output_bytes
+set_prop(hal_wifi_default, vendor_default_prop)
+
+# init
+allow init cache_block_device:lnk_file { relabelto };  # init cache
+allow init cache_recovery_file:dir { mounton };  # init /cache/recovery
+allow init mmc_block_device:file { open write };  # init discard_max_bytes
+allow init mnt_vendor_file:dir { mounton };  # init /mnt/vendor/dpp
+allow init qmux:unix_stream_socket { connectto };  # cityman-uim-boo /dev/socket/qmux_radio/qmux_connect_socket
+allow init qmuxd_socket:sock_file { write };  # cityman-uim-boo qmux_connect_socket
+allow init same_process_hal_file:file { execute };  # grep /vendor/lib64/libz.so
+allow init self:socket { create ioctl };  # cityman-uim-boo
+allow init subsys_modem_device:chr_file { open read };  # init.cityman.mo subsys_modem
+allow init sysfs:file { open };  # cityman-uim-boo /sys/devices/soc.0/6300000.qcom,cnss/subsys1/name
+allow init vendor_file:file { execute execute_no_trans };  # init init.cityman.simconfig.sh
+allow init vendor_toolbox_exec:file { execute_no_trans };  # init.cityman.si /vendor/bin/toybox_vendor
+
+# init-power-sh
+allow init-power-sh proc:file { open write };  # init.cityman.po sched_window_stats_policy
+allow init-power-sh self:capability { chown };  # chown
+allow init-power-sh sysfs:file { getattr open read write };  # init.cityman.po /sys/devices/soc.0/qcom,mincpubw.33/devfreq/qcom,mincpubw.33/governor
+allow init-power-sh sysfs_devices_system_cpu:file { setattr };  # chown min_cpus
+
+# init-qcom-devwait-sh
+get_prop(init-qcom-devwait-sh, system_prop)
+
+# irsc_util
+allow irsc_util system_file:file { getattr open read };  # irsc_util sec_config
+
+# kernel
+allow kernel debugfs_ipc:dir { search };  # kworker/u16:3 ipc_logging
+allow kernel vendor_file:file { getattr open read };  # kworker/1:2 cpe.mdt
+
+# location
+allow location system_file:file { getattr open read };  # loc_launcher gps.conf
+
+# mediacodec
+allow mediacodec perfd:unix_stream_socket { connectto };  # HwBinder:1198_1 /data/misc/perfd/mpctl
+allow mediacodec perfd_data_file:sock_file { write };  # HwBinder:1198_1 mpctl
+allow mediacodec system_file:file { getattr open read };  # android.hardwar /system/etc/media_codecs.xml
+get_prop(mediacodec, default_prop)
+
+# netd
+allow netd kernel:system { module_request };  # netd
+
+# netmgrd
+# Not here: the iptables run by netmgrd reads the xt_bpf program in
+# fs_bpf_netd_shared, a platform-private type; to check with mobile data.
+allow netmgrd netd_service:service_manager { find };  # netd
+allow netmgrd self:netlink_generic_socket { bind create read write };  # netmgrd
+allow netmgrd sysfs:file { open read };  # netmgrd name
+get_prop(netmgrd, default_prop)
+
+# nfc
+allow nfc nfc_device:chr_file { ioctl open read write };  # 4173796E635461736B202331 pn547
+allow nfc nfc_vendor_data_file:dir { search };  # 4173796E635461736B202331 nfc
+allow nfc nfc_vendor_data_file:file { getattr open read write };  # 4173796E635461736B202331 libnfc-nxpConfigState.bin
+
+# per_mgr
+allow per_mgr default_android_vndservice:service_manager { add find };  # vendor.qcom.PeripheralManager
+allow per_mgr sysfs:file { open read };  # pm-service name
+allow per_mgr vndbinder_device:chr_file { ioctl open read write };  # pm-service vndbinder
+allow per_mgr vndservicemanager:binder { call transfer };  # pm-service
+
+# perfd
+allow perfd cgroup:file { read };  # perfd cpu.notify_on_migrate
+allow perfd self:capability { dac_override };  # perfd
+allow perfd sysfs_kgsl:file { open read };  # perfd min_pwrlevel
+get_prop(perfd, default_prop)
+
+# qmux
+allow qmux self:capability { setpcap setuid };  # qmuxd
+allow qmux socket_device:dir { add_name write };  # qmuxd qmux_nfc
+allow qmux socket_device:sock_file { create setattr };  # qmuxd qmux_connect_socket
+allow qmux sysfs:file { open read };  # qmuxd name
+get_prop(qmux, default_prop)
+get_prop(qmux, radio_prop)
+
+# qti
+get_prop(qti, default_prop)
+
+# radio
+allow radio rild:unix_stream_socket { connectto };  # QcRilReceiver /dev/socket/qmux_radio/rild_oem0
+
+# rild
+allow rild default_android_vndservice:service_manager { find };  # vendor.qcom.PeripheralManager
+allow rild kernel:system { module_request };  # rild
+allow rild radio_core_data_file:dir { add_name getattr open read remove_name write };  # rild /data/misc/radio
+allow rild radio_core_data_file:file { create getattr ioctl lock open read unlink write };  # rild /data/misc/radio/qcril.db
+allow rild system_data_file:dir { getattr };  # rild /data/misc
+allow rild system_file:file { getattr open read };  # rild dsi_config.xml
+allow rild vndbinder_device:chr_file { ioctl open read write };  # rild vndbinder
+allow rild vndservicemanager:binder { call };  # rild
+get_prop(rild, default_prop)
+
+# surfaceflinger
+get_prop(surfaceflinger, vendor_default_prop)
+
+# thermal-engine
+get_prop(thermal-engine, default_prop)
+
+# timekeep
+allow timekeep vendor_data_file:file { getattr open write };  # timekeep ats_2
+
+# vendor_init
+allow vendor_init audio_data_file:dir { getattr };  # init /data/misc/audio
+allow vendor_init cache_recovery_file:dir { create getattr setattr };  # init /metadata/recovery
+allow vendor_init camera_data_file:dir { getattr };  # init /data/misc/camera
+allow vendor_init cnd_data_file:dir { getattr };  # init /data/connectivity
+allow vendor_init dhcp_data_file:dir { getattr setattr };  # init /data/misc/dhcp
+allow vendor_init diag_logs:dir { getattr };  # init /data/diag_logs
+allow vendor_init location_data_file:dir { getattr };  # init /data/misc/location
+allow vendor_init nfc_data_file:dir { getattr };  # init /data/nfc
+allow vendor_init perfd_data_file:dir { getattr remove_name setattr write };  # init /data/misc/perfd
+allow vendor_init perfd_data_file:file { unlink };  # init default_values
+allow vendor_init proc:file { write };  # init dirty_ratio
+allow vendor_init radio_core_data_file:dir { getattr setattr };  # init /data/misc/radio
+allow vendor_init radio_core_data_file:file { open setattr write };  # init copy_complete
+allow vendor_init ramdump_data_file:dir { getattr };  # init /data/ramdump
+allow vendor_init system_file:file { getattr open read };  # init qcril.db
+allow vendor_init tmpfs:dir { add_name write };  # init /
+allow vendor_init wifi_data_file:dir { getattr };  # init /data/misc/wifi
+get_prop(vendor_init, radio_prop)
+get_prop(vendor_init, system_prop)
+get_prop(vendor_init, wc_transport_prop)
+set_prop(vendor_init, default_prop)
+set_prop(vendor_init, fingerprint_prop)
+set_prop(vendor_init, radio_prop)
+set_prop(vendor_init, system_prop)
+
+# vold
+allow vold mmc_block_device:file { write };  # binder:493_2 uevent
+
+# wcnss_service
+allow wcnss_service kernel:system { module_request };  # cnss-daemon
+allow wcnss_service self:netlink_generic_socket { bind create getattr read setopt write };  # cnss-daemon
+allow wcnss_service sysfs:file { read };  # cnss-daemon name
+get_prop(wcnss_service, default_prop)
+
+# Second round, from the first enforcing boot.
+# The 2017 Adreno driver and the msm8994 camera and audio blobs still allocate
+# through /dev/ion, which Android 17 no longer grants: everything that renders
+# or shares buffers with them needs it.
+allow { appdomain bootanim system_server surfaceflinger mediacodec camera hal_audio_default hal_camera_default hal_graphics_allocator_default hal_graphics_composer_default } ion_device:chr_file r_file_perms;
+allow vendor_init { location_data_file nfc_data_file perfd_data_file radio_core_data_file wifi_data_file }:dir search;
+allow { cityman-sh rild } radio_core_data_file:dir search;
+get_prop(netmgrd, boot_status_prop)
+dontaudit gpuservice debugfs_tracing_debug:file read;
+
+# Third round, from the second enforcing boot.
+allow { surfaceflinger kernel } vendor_firmware_file:dir { getattr search };
+allow { surfaceflinger kernel } vendor_firmware_file:file r_file_perms;
+allow { hal_graphics_composer_default mediacodec } perfd_data_file:dir search;
+allow hal_bluetooth_default bluetooth_data_file:dir search;
+get_prop(vendor_init, apexd_prop)
+# The camera daemon also writes to /dev/ion (CAM_startpproc): without it the
+# daemon aborts in stop_session and restarts until it gets lucky.
+allow { camera hal_camera_default mediacodec hal_graphics_composer_default } ion_device:chr_file rw_file_perms;
+
+# Fifth round. The camera daemon (libcamera_delayfree.so) and rild
+# (libcityman_ril_init.so, libcityman_ds_target.so) are started with an
+# LD_PRELOAD: without noatsecure the kernel sets AT_SECURE, the linker drops
+# the preload and the camera daemon aborts on the double free the shim hides.
+allow init { camera rild }:process noatsecure;
+
+# Sixth round (not built yet), from the fifth enforcing boot.
+allow nfc vendor_firmware_file:dir search;
+allow nfc vendor_firmware_file:file r_file_perms;
+# Sony TimeKeep runs as platform_app: RTC offset in a vendor property.
+allow platform_app sysfs_rtc:dir search;
+allow platform_app sysfs_rtc:file r_file_perms;
+set_prop(platform_app, vendor_timekeep_prop)
