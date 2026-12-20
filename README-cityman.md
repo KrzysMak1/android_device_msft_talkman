@@ -307,5 +307,10 @@ This ROM builds on the work of others:
   **krazey** (`krazey/ims`) for its LineageOS 23 fork used for VoLTE; its
   audio submodules come from **amikhasenko** (rnnoise) and **ewan-xu** (AEC3).
 
+- **Samsung** (sdFAT) and **Park Ju Hyung** (arter97, `arter97/exfat-linux`,
+  branch `old`, `29fdcd25f8`, version 2.2.0-3arter97): the exFAT driver in
+  `fs/exfat` of the mmo kernel (`dae2e0b407a`, Android 17), so exFAT microSD
+  cards mount as portable storage.
+
 Work under evaluation for cityman, credited where it is used:
 **hraj9258** (talkman rear camera with a kernel SMIA++ IMX230 driver).
