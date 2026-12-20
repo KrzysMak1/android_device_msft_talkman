@@ -544,7 +544,7 @@ PRODUCT_PROPERTY_OVERRIDES += \
     ro.min_freq_0=384000 \
     ro.min_freq_4=384000 \
     ro.core_ctl_min_cpu=0 \
-    ro.core_ctl_max_cpu=4
+    ro.core_ctl_max_cpu=2
 
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/configs/thermal-engine-talkman.conf:$(TARGET_COPY_OUT_VENDOR)/etc/thermal-engine-talkman.conf

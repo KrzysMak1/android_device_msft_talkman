@@ -91,8 +91,8 @@ BOARD_MKBOOTIMG_ARGS := --ramdisk_offset $(BOARD_RAMDISK_OFFSET) --tags_offset $
 # talkman and cityman DTBs (msm8992-mmo-talkman.dtb is the first one); LK2ND
 # selects the one that matches the board.
 # boot_cpus=0-3 starts only the A53 cluster; init.talkman.power.sh brings
-# cpu4-7 online after the A57 policy is set. The kernel carries the cityman
-# KTM limits (cityman-thermal.dtsi). Eight cores are untested on the phone.
+# cpu4-5 (the two A57s of the MSM8992) online after the A57 policy is set.
+# The talkman DTB keeps the msm8992.dtsi KTM limits.
 TARGET_KERNEL_SOURCE := kernel/mmo/msm8994
 TARGET_KERNEL_CONFIG := mmo_defconfig
 TARGET_KERNEL_CLANG_COMPILE := false

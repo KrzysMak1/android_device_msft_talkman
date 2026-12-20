@@ -52,7 +52,7 @@ constexpr float kMinValid = -50.0f;
 constexpr float kMaxValid = 150.0f;
 
 // Levels follow configs/thermal-engine-talkman.conf and the kernel KTM limits
-// (cityman-thermal.dtsi): thermal-engine and the kernel do the throttling,
+// (msm8992.dtsi on talkman): thermal-engine and the kernel do the throttling,
 // these values only tell the framework how far along they are.
 // Index: NONE, LIGHT, MODERATE, SEVERE, CRITICAL, EMERGENCY, SHUTDOWN.
 //
@@ -63,7 +63,8 @@ const std::vector<SensorConfig> kSensorConfigs = {
         // tsens resets the SoC at 115 C.
         {"cpu0", "tsens_tz_sensor7", TemperatureType::CPU, false,
          {NAN, 85.0f, 90.0f, NAN, NAN, 95.0f, 110.0f}, 3.0f},
-        {"cpu1", "tsens_tz_sensor8", TemperatureType::CPU, false,
+        // MSM8992: cpu0 and cpu1 share tsens 7, and there is no tsens 8.
+        {"cpu1", "tsens_tz_sensor7", TemperatureType::CPU, false,
          {NAN, 85.0f, 90.0f, NAN, NAN, 95.0f, 110.0f}, 3.0f},
         {"cpu2", "tsens_tz_sensor9", TemperatureType::CPU, false,
          {NAN, 85.0f, 90.0f, NAN, NAN, 95.0f, 110.0f}, 3.0f},
@@ -73,10 +74,6 @@ const std::vector<SensorConfig> kSensorConfigs = {
         {"cpu4", "tsens_tz_sensor13", TemperatureType::CPU, false,
          {NAN, 72.0f, 76.0f, 80.0f, 85.0f, 95.0f, 110.0f}, 3.0f},
         {"cpu5", "tsens_tz_sensor14", TemperatureType::CPU, false,
-         {NAN, 72.0f, 76.0f, 80.0f, 85.0f, 95.0f, 110.0f}, 3.0f},
-        {"cpu6", "tsens_tz_sensor15", TemperatureType::CPU, false,
-         {NAN, 72.0f, 76.0f, 80.0f, 85.0f, 95.0f, 110.0f}, 3.0f},
-        {"cpu7", "tsens_tz_sensor6", TemperatureType::CPU, false,
          {NAN, 72.0f, 76.0f, 80.0f, 85.0f, 95.0f, 110.0f}, 3.0f},
         // GPU: thermal-engine steps at 80/85/90 C.
         {"gpu", "tsens_tz_sensor12", TemperatureType::GPU, false,

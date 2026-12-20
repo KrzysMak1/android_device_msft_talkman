@@ -21,11 +21,9 @@ function get-set-forall() {
 ################################################################################
 
 # take the A57s offline when thermal hotplug is disabled
-# (cityman: MSM8994, four A57 cores; boot_cpus=0-3 starts only the A53s)
+# (talkman: MSM8992, two A57 cores; boot_cpus=0-3 starts only the A53s)
 write /sys/devices/system/cpu/cpu4/online 0
 write /sys/devices/system/cpu/cpu5/online 0
-write /sys/devices/system/cpu/cpu6/online 0
-write /sys/devices/system/cpu/cpu7/online 0
 
 # disable thermal bcl hotplug to switch governor
 write /sys/module/msm_thermal/core_control/enabled 0
@@ -55,7 +53,7 @@ write /sys/module/lpm_levels/system/a57/a57-l2-retention/idle_enabled 1
 write /sys/devices/system/cpu/cpu4/cpufreq/scaling_max_freq 960000
 
 # Limit A57 max freq from msm_perf module in case CPU 4 is offline
-write /sys/module/msm_performance/parameters/cpu_max_freq "4:960000 5:960000 6:960000 7:960000"
+write /sys/module/msm_performance/parameters/cpu_max_freq "4:960000 5:960000"
 
 # configure governor settings for little cluster
 write /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor interactive
@@ -90,25 +88,24 @@ write /sys/devices/system/cpu/cpu4/cpufreq/interactive/min_sample_time 40000
 write /sys/devices/system/cpu/cpu4/cpufreq/interactive/max_freq_hysteresis 80000
 write /sys/devices/system/cpu/cpu4/cpufreq/scaling_min_freq 384000
 
-# A57 max: 1.632 GHz. The steps above it heat the cluster quickly and
-# thermal-engine brings it back here at 72 C anyway (seen at 76 C in boot).
-write /sys/devices/system/cpu/cpu4/cpufreq/scaling_max_freq 1632000
+# A57 max: the whole MSM8992 table (1.824 GHz), as bullhead and the
+# Android4Lumia950 talkman tree. The cityman caps its A57s at 1.632 GHz
+# because the MSM8994 heats quickly; measure before capping here.
+copy /sys/devices/system/cpu/cpu4/cpufreq/cpuinfo_max_freq /sys/devices/system/cpu/cpu4/cpufreq/scaling_max_freq
 
-# plugin remaining A57s
+# plugin the other A57
 write /sys/devices/system/cpu/cpu5/online 1
-write /sys/devices/system/cpu/cpu6/online 1
-write /sys/devices/system/cpu/cpu7/online 1
 
 # Restore CPU 4 max freq from msm_performance
-write /sys/module/msm_performance/parameters/cpu_max_freq "4:4294967295 5:4294967295 6:4294967295 7:4294967295"
+write /sys/module/msm_performance/parameters/cpu_max_freq "4:4294967295 5:4294967295"
 
 # core_ctl (values from the OnePlus 2): the A57s go offline while idle and
 # come back on load; the A53s stay online. Set only after all CPUs are up:
 # with its default zero thresholds core_ctl keeps every core busy.
-write /sys/devices/system/cpu/cpu4/core_ctl/max_cpus 4
-# keep two A57s online (OnePlus 2 Android 16 value): boosts and launches
-# find a big core ready instead of waiting for core_ctl to plug one in
-write /sys/devices/system/cpu/cpu4/core_ctl/min_cpus 2
+write /sys/devices/system/cpu/cpu4/core_ctl/max_cpus 2
+# keep one of the two A57s online (the cityman keeps two of four): boosts
+# and launches find a big core ready instead of waiting for core_ctl
+write /sys/devices/system/cpu/cpu4/core_ctl/min_cpus 1
 write /sys/devices/system/cpu/cpu4/core_ctl/busy_up_thres 60
 write /sys/devices/system/cpu/cpu4/core_ctl/busy_down_thres 30
 write /sys/devices/system/cpu/cpu4/core_ctl/offline_delay_ms 100
@@ -127,7 +124,8 @@ chown system:system /sys/devices/system/cpu/cpu4/core_ctl/min_cpus
 chown system:system /sys/devices/system/cpu/cpu4/core_ctl/max_cpus
 
 # input boost configuration
-write /sys/module/cpu_boost/parameters/input_boost_freq "0:1344000"
+# 1.248 GHz: the MSM8992 A53 table has no 1.344 GHz step (the cityman value)
+write /sys/module/cpu_boost/parameters/input_boost_freq "0:1248000"
 write /sys/module/cpu_boost/parameters/input_boost_ms 100
 
 # Setting B.L scheduler parameters

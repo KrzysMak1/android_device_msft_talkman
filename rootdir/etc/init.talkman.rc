@@ -153,16 +153,17 @@ on boot
     chown system system /sys/class/kgsl/kgsl-3d0/min_pwrlevel
     chmod 0664 /sys/class/kgsl/kgsl-3d0/min_pwrlevel
 
-    # cpusets for eight CPUs: background work stays on the A53 cluster
+    # cpusets for six CPUs (A53 cpu0-3, A57 cpu4-5): background work stays
+    # on the A53 cluster
     mkdir /dev/cpuset/camera-daemon
     write /dev/cpuset/camera-daemon/mems 0
     chown system system /dev/cpuset/camera-daemon/tasks
     chmod 0664 /dev/cpuset/camera-daemon/tasks
-    write /dev/cpuset/foreground/cpus 0-2,4-7
+    write /dev/cpuset/foreground/cpus 0-2,4-5
     write /dev/cpuset/background/cpus 0-1
     write /dev/cpuset/system-background/cpus 0-2
     # Android 16 copies foreground_window from the boot cpus (0-3) in on init
-    write /dev/cpuset/foreground_window/cpus 0-2,4-7
+    write /dev/cpuset/foreground_window/cpus 0-2,4-5
 
     # shorter writeback bursts on the eMMC, as the OnePlus 2: with a 600 MB
     # writer in the background an fsync waited 91 ms on average with 15/5 and
@@ -170,8 +171,8 @@ on boot
     write /proc/sys/vm/dirty_ratio 15
     write /proc/sys/vm/dirty_background_ratio 1
     write /dev/cpuset/restricted/cpus 0-1
-    write /dev/cpuset/top-app/cpus 0-7
-    write /dev/cpuset/camera-daemon/cpus 0-7
+    write /dev/cpuset/top-app/cpus 0-5
+    write /dev/cpuset/camera-daemon/cpus 0-5
 
     # Double tap to wake and interactive state (written by the power HAL)
     chown system system /sys/devices/soc.0/f9923000.i2c/i2c-1/1-004b/wake_gesture
