@@ -25,7 +25,10 @@ the kernel (`Image.gz-dtb` has both DTBs) and the blobs. What changes on the Lum
 - Six CPUs: power script, cpusets, irqbalance, core_ctl (A57 range 1-2), input boost at 1.248 GHz, A57 up to
   1.824 GHz.
 - thermal-engine and the AIDL thermal HAL on the MSM8992 tsens ids (cpu0-1 7, cpu2 9, cpu3 10, cpu4 13, cpu5 14).
-- Battery capacity 3000 mAh in the power profile (CPU clusters and speeds there were already the MSM8992 ones).
+- Power profile with the keys Android 17 reads (`cpu.core_speeds/core_power`, `cpu.suspend/idle`,
+  `screen.*.display0`, `audio`, `video`; the old `cpu.speeds/cpu.active` keys counted the CPU as zero): bullhead
+  MSM8992 values, Nexus 6P display values, 3000 mAh. Nothing measured on the phone. When merging
+  `lineage-24-cityman`, keep this file: the cityman one is 4+4 MSM8994.
 - Install safety: the zip stops when `/sys/devices/soc0/soc_id` is not 251 (the Lumia TWRPs run on both phones and
   report the same names); no LK or TWRP in the zip (`bootchain/` holds the Lumia 950 XL ones); no Updater list.
 - Vendor (`lineage-24-talkman` of the vendor tree): ADSP and Venus firmware signed for the MSM8992; no MSM8994 MBA
@@ -67,8 +70,11 @@ This branch builds on the work of others. Lumia 950 sources used here:
   (`73fe86913b4`).
 - **hiru**, **razorloves** and the LineageOS bullhead maintainers (Kevin F. Haggerty for the bullhead vendor
   import `8329d64`): the bullhead LineageOS 18.1 tree the talkman tree started from.
-- **Google/LGE** (bullhead, Nexus 5X, MSM8992): the power script and the A57 frequency policy, the MSM8992 power
-  profile (CPU clusters and speeds) and the cpusets of the talkman tree.
+- **Google/LGE** (bullhead, Nexus 5X, MSM8992): the power script and the A57 frequency policy, the cpusets of the
+  talkman tree, and the power profile values for CPU, audio DSP, video, modem, GPS, Wi-Fi, camera and flash
+  (`device/lge/bullhead`, as kept in the talkman tree).
+- **The Android Open Source Project** (Google, Nexus 6P): the display values of the power profile
+  (`device/huawei/angler`, read from `LineageOS/android_device_huawei_angler` `lineage-17.1`), as on the cityman.
 - **Qualcomm / Code Aurora Forum**: `msm8992.dtsi` (CPU frequency tables, tsens ids, `msm_thermal` sensors, GPU
   levels) and the MSM8992 `soc_id` in socinfo (Stepan Moskovchenko, `60a841a89af`), used for the thermal-engine
   rules, the thermal HAL and the install check.
