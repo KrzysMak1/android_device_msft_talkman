@@ -116,12 +116,12 @@
 /vendor/bin/imsdatadaemon          u:object_r:ims_exec:s0
 /vendor/bin/imsqmidaemon           u:object_r:ims_exec:s0
 /vendor/bin/cnd                    u:object_r:cnd_exec:s0
-/vendor/bin/init\.cityman\.power\.sh           u:object_r:init-power-sh_exec:s0
-/vendor/bin/init\.cityman\.sh                  u:object_r:cityman-sh_exec:s0
-/vendor/bin/init\.cityman\.wlan\.sh             u:object_r:cityman-sh_exec:s0
-/vendor/bin/init\.cityman\.bootlog\.sh          u:object_r:cityman-sh_exec:s0
+/vendor/bin/init\.talkman\.power\.sh           u:object_r:init-power-sh_exec:s0
+/vendor/bin/init\.talkman\.sh                  u:object_r:cityman-sh_exec:s0
+/vendor/bin/init\.talkman\.wlan\.sh             u:object_r:cityman-sh_exec:s0
+/vendor/bin/init\.talkman\.bootlog\.sh          u:object_r:cityman-sh_exec:s0
 /(vendor|system/vendor)/bin/init\.msm8992\.sensor\.sh    u:object_r:cityman-sh_exec:s0
-/vendor/bin/init\.cityman\.qseecomd\.sh        u:object_r:init-cityman-qseecomd-sh_exec:s0
+/vendor/bin/init\.talkman\.qseecomd\.sh        u:object_r:init-cityman-qseecomd-sh_exec:s0
 /vendor/bin/init\.qcom\.devstart\.sh            u:object_r:init-qcom-devstart-sh_exec:s0
 /vendor/bin/init\.qcom\.devwait\.sh             u:object_r:init-qcom-devwait-sh_exec:s0
 /vendor/bin/cnss-daemon            u:object_r:wcnss_service_exec:s0

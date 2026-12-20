@@ -10,7 +10,7 @@
  *
  * VINTF lists android.hardware.sensors@1.0 as passthrough, so
  * SensorService loads android.hardware.sensors@1.0-impl in-process
- * and that impl opens this module as sensors.cityman.
+ * and that impl opens this module as sensors.talkman.
  *
  * Mag/gyro leftover from the first bring-up: chip axes were published
  * raw. Speaker hard-iron is ~300 uT, so AOSP fusion rejects mag

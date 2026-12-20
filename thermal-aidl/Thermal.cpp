@@ -51,7 +51,7 @@ constexpr auto kShutdownConfirm = std::chrono::milliseconds(1500);
 constexpr float kMinValid = -50.0f;
 constexpr float kMaxValid = 150.0f;
 
-// Levels follow configs/thermal-engine-cityman.conf and the kernel KTM limits
+// Levels follow configs/thermal-engine-talkman.conf and the kernel KTM limits
 // (cityman-thermal.dtsi): thermal-engine and the kernel do the throttling,
 // these values only tell the framework how far along they are.
 // Index: NONE, LIGHT, MODERATE, SEVERE, CRITICAL, EMERGENCY, SHUTDOWN.

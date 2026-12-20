@@ -29,7 +29,7 @@ include $(CLEAR_VARS)
 LOCAL_SRC_FILES := lights.c
 LOCAL_MODULE_RELATIVE_PATH := hw
 LOCAL_SHARED_LIBRARIES := liblog
-LOCAL_MODULE := lights.cityman
+LOCAL_MODULE := lights.talkman
 LOCAL_HEADER_LIBRARIES := libhardware_headers libcutils_headers
 LOCAL_MODULE_TAGS := optional
 LOCAL_VENDOR_MODULE := true

@@ -11,7 +11,7 @@
 # read-only by fstab; with no usable DPP, use a random locally administered
 # address kept in /persist so it stays the same across boots.
 #
-# usage: init.cityman.wlan.sh [<persist dir> [<DPP QCOM dir>] noload]
+# usage: init.talkman.wlan.sh [<persist dir> [<DPP QCOM dir>] noload]
 #        (arguments only for tests; init runs it without any)
 
 PERSIST=${1:-/persist}

@@ -15,8 +15,8 @@
 #
 
 PRODUCT_MAKEFILES := \
-    $(LOCAL_DIR)/lineage_cityman.mk
+    $(LOCAL_DIR)/lineage_talkman.mk
 
 COMMON_LUNCH_CHOICES := \
-    lineage_cityman-cp2a-userdebug \
-    lineage_cityman-cp2a-eng
+    lineage_talkman-cp2a-userdebug \
+    lineage_talkman-cp2a-eng

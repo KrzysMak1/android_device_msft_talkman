@@ -48,7 +48,7 @@ const int CPU_SENSORS[] = {8, 8, 9, 10, 13, 14};
 #define CPU_THROTTLING_THRESHOLD        60
 
 #define BATTERY_SHUTDOWN_THRESHOLD      60
-// vendor/msft/cityman/proprietary/thermal-engine/thermal-engine-8992.conf
+// vendor/msft/talkman/proprietary/thermal-engine/thermal-engine-8992.conf
 #define SKIN_THROTTLING_THRESHOLD       37
 
 #define GPU_LABEL                       "GPU"

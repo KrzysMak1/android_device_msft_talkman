@@ -114,7 +114,7 @@ constexpr int kProfileRetries = 20;
 constexpr long kProfileRetryNs = 500000000L;
 
 /*
- * HMP default written by init.cityman.power.sh (downmigrate 85). The kernel
+ * HMP default written by init.talkman.power.sh (downmigrate 85). The kernel
  * rejects a sched_downmigrate above sched_upmigrate, so the migration locks
  * are taken and released one at a time, in an order that is valid from any
  * consistent default pair: when a lock lowers the values, upmigrate is

@@ -14,7 +14,7 @@
 # limitations under the License.
 #
 
-DEVICE_PATH := device/msft/cityman
+DEVICE_PATH := device/msft/talkman
 
 BUILD_BROKEN_DUP_RULES := true
 # Qualcomm blobs read legacy property names (sys.listeners., radio.atfwd., net.r_rmnet, ...)
@@ -23,12 +23,13 @@ BUILD_BROKEN_USES_BUILD_COPY_HEADERS := true
 # Android 12+: the vendor tree copies ELF blobs with PRODUCT_COPY_FILES.
 BUILD_BROKEN_ELF_PREBUILT_PRODUCT_COPY_FILES := true
 
-# talkman: the current Lumia TWRP may still report the 950 codename.
+# cityman: a TWRP built for the Lumia 950 XL.
 # angler: the Android4Lumia950 TWRP 3.7.0_9-0 is built from the Nexus 6P tree.
 # bullhead: the Lumia 950 TWRP is built from the Nexus 5X tree.
 # angler and bullhead are also real Nexus phones: releasetools.py stops the
-# install when the Lumia DPP partition is missing.
-TARGET_OTA_ASSERT_DEVICE := cityman,talkman,angler,bullhead
+# install when the Lumia DPP partition is missing. Since the same TWRPs run on
+# both Lumias, releasetools.py also stops on a SoC other than the MSM8992.
+TARGET_OTA_ASSERT_DEVICE := talkman,cityman,angler,bullhead
 
 # Architecture
 TARGET_ARCH := arm64
@@ -72,7 +73,7 @@ BOARD_KERNEL_BASE        := 0x00000000
 BOARD_KERNEL_PAGESIZE    := 4096
 BOARD_KERNEL_TAGS_OFFSET := 0x01E00000
 BOARD_RAMDISK_OFFSET     := 0x02000000
-BOARD_KERNEL_CMDLINE := console=ttyHSL0,115200,n8 androidboot.hardware=cityman boot_cpus=0-3
+BOARD_KERNEL_CMDLINE := console=ttyHSL0,115200,n8 androidboot.hardware=talkman boot_cpus=0-3
 BOARD_KERNEL_CMDLINE += lpm_levels.sleep_disabled=1 msm_poweroff.download_mode=0
 BOARD_KERNEL_CMDLINE += loop.max_part=7 androidboot.boot_devices=soc.0/f9824900.sdhci
 BOARD_KERNEL_CMDLINE += androidboot.selinux=permissive
@@ -87,8 +88,9 @@ BOARD_MKBOOTIMG_ARGS := --ramdisk_offset $(BOARD_RAMDISK_OFFSET) --tags_offset $
 # lineage-20-cityman-camera (mmo_defconfig), based on lineage-20-cityman.
 # Camera changes are integrated selectively on the Android 13 baseline.
 # Image.gz-dtb carries the
-# talkman and cityman DTBs; LK2ND selects cityman (androidboot.dtb_idx=1).
-# boot_cpus=0-3 starts only the A53 cluster; init.cityman.power.sh brings
+# talkman and cityman DTBs (msm8992-mmo-talkman.dtb is the first one); LK2ND
+# selects the one that matches the board.
+# boot_cpus=0-3 starts only the A53 cluster; init.talkman.power.sh brings
 # cpu4-7 online after the A57 policy is set. The kernel carries the cityman
 # KTM limits (cityman-thermal.dtsi). Eight cores are untested on the phone.
 TARGET_KERNEL_SOURCE := kernel/mmo/msm8994
@@ -123,7 +125,7 @@ USE_XML_AUDIO_POLICY_CONF := 1
 BOARD_HAVE_BLUETOOTH := true
 BOARD_HAVE_BLUETOOTH_QCOM := true
 # The prebuilt wcnss_filter uses the wc_transport.* properties without
-# the vendor. prefix, like init.cityman.rc.
+# the vendor. prefix, like init.talkman.rc.
 QCOM_BT_USE_OLD_WCNSS_FILTER := true
 BOARD_HAS_QCA_BT_ROME := true
 WCNSS_FILTER_USES_SIBS := true
@@ -134,7 +136,7 @@ TARGET_PROCESS_SDK_VERSION_OVERRIDE += \
     /vendor/bin/mm-qcamera-daemon=27
 # Camera module tuning files (DCC) in the vendor tree, read at build time by
 # camera-sensors/*/generate-*.py. The environment can point them elsewhere.
-CITYMAN_CAMERA_DCC_DIR ?= vendor/msft/cityman/camera-dcc
+CITYMAN_CAMERA_DCC_DIR ?= vendor/msft/talkman/camera-dcc
 CITYMAN_CAMERA_LUMIA20_DCC ?= $(CITYMAN_CAMERA_DCC_DIR)/0AEACA05.dcc
 CITYMAN_CAMERA_FRONT_DCC ?= $(CITYMAN_CAMERA_DCC_DIR)/0A214000.dcc
 CITYMAN_CAMERA_IRIS_DCC ?= $(CITYMAN_CAMERA_DCC_DIR)/0C086101.dcc
@@ -198,7 +200,7 @@ BOARD_RECOVERYIMAGE_PARTITION_SIZE := 33554432
 BOARD_SYSTEMIMAGE_PARTITION_SIZE := 3221225472
 BOARD_SYSTEMIMAGE_JOURNAL_SIZE := 0
 BOARD_USERDATAIMAGE_PARTITION_SIZE := 11649679360
-# Android mounts the cache partition as /metadata (fstab.cityman); recovery and
+# Android mounts the cache partition as /metadata (fstab.talkman); recovery and
 # the OTA tools still see it as /cache (recovery.fstab) and size blocks from it.
 BOARD_CACHEIMAGE_PARTITION_SIZE := 100663296
 # Creates the /metadata mount point in the system root: first stage init
@@ -253,7 +255,7 @@ BOARD_SEPOLICY_DIRS += vendor/cityman-iris/hal/sepolicy
 endif
 
 # Android 16 has no LD_SHIM_LIBS: the blobs that need a shim are patched to
-# load it (vendor/msft/cityman/README-cityman-a16.md).
+# load it (vendor/msft/talkman/README-cityman-a16.md).
 
 
 
@@ -284,4 +286,4 @@ BOARD_NFC_CHIPSET := pn547
 BOARD_NFC_HAL_SUFFIX := msm8992
 BOARD_NFC_DEVICE := "/dev/pn547"
 
--include vendor/msft/cityman/BoardConfigVendor.mk
+-include vendor/msft/talkman/BoardConfigVendor.mk

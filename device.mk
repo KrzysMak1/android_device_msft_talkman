@@ -366,7 +366,7 @@ endif
 
 # Cityman RIL helpers, built from kernel/mmo/msm8994/tools/cityman-ril
 # (the build finds that Android.mk; do not include it again here).
-# The init preloads are in rootdir/etc/init.cityman.rc.
+# The init preloads are in rootdir/etc/init.talkman.rc.
 PRODUCT_PACKAGES += \
     cityman-ims-profile \
     cityman-uim-bootstrap \
@@ -375,24 +375,24 @@ PRODUCT_PACKAGES += \
 
 # init
 PRODUCT_PACKAGES += \
-    init.cityman.rc \
-    init.cityman.usb.rc \
-    init.cityman.sensors.rc \
-    fstab.cityman \
-    ueventd.cityman.rc \
-    init.recovery.cityman.rc \
-    init.cityman.ramdump.rc \
-    init.cityman.diag.rc \
-    init.cityman.misc.rc
+    init.talkman.rc \
+    init.talkman.usb.rc \
+    init.talkman.sensors.rc \
+    fstab.talkman \
+    ueventd.talkman.rc \
+    init.recovery.talkman.rc \
+    init.talkman.ramdump.rc \
+    init.talkman.diag.rc \
+    init.talkman.misc.rc
 
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/rootdir/etc/init.qcom.devwait.sh:$(TARGET_COPY_OUT_VENDOR)/bin/init.qcom.devwait.sh \
     $(LOCAL_PATH)/rootdir/etc/init.qcom.devstart.sh:$(TARGET_COPY_OUT_VENDOR)/bin/init.qcom.devstart.sh \
-    $(LOCAL_PATH)/rootdir/etc/init.cityman.bootlog.sh:$(TARGET_COPY_OUT_VENDOR)/bin/init.cityman.bootlog.sh \
-    $(LOCAL_PATH)/rootdir/etc/init.cityman.modem.sh:$(TARGET_COPY_OUT_VENDOR)/bin/init.cityman.modem.sh \
-    $(LOCAL_PATH)/rootdir/etc/init.cityman.simconfig.sh:$(TARGET_COPY_OUT_VENDOR)/bin/init.cityman.simconfig.sh \
-    $(LOCAL_PATH)/rootdir/etc/fstab.cityman:$(TARGET_COPY_OUT_ROOT)/fstab.cityman \
-    $(LOCAL_PATH)/rootdir/etc/fstab.cityman:$(TARGET_COPY_OUT_RAMDISK)/fstab.cityman
+    $(LOCAL_PATH)/rootdir/etc/init.talkman.bootlog.sh:$(TARGET_COPY_OUT_VENDOR)/bin/init.talkman.bootlog.sh \
+    $(LOCAL_PATH)/rootdir/etc/init.talkman.modem.sh:$(TARGET_COPY_OUT_VENDOR)/bin/init.talkman.modem.sh \
+    $(LOCAL_PATH)/rootdir/etc/init.talkman.simconfig.sh:$(TARGET_COPY_OUT_VENDOR)/bin/init.talkman.simconfig.sh \
+    $(LOCAL_PATH)/rootdir/etc/fstab.talkman:$(TARGET_COPY_OUT_ROOT)/fstab.talkman \
+    $(LOCAL_PATH)/rootdir/etc/fstab.talkman:$(TARGET_COPY_OUT_RAMDISK)/fstab.talkman
 #    $(LOCAL_PATH)/rootdir/etc/init.msm8992.sensor.sh:$(TARGET_COPY_OUT_VENDOR)/bin/init.msm8992.sensor.sh
 
 # Keylayout
@@ -408,14 +408,14 @@ PRODUCT_PACKAGES += \
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/keylayout/synaptics_rmi4_i2c.idc:$(TARGET_COPY_OUT_SYSTEM)/usr/idc/synaptics_rmi4_i2c.idc
 # Light HAL: Android 17 has no HIDL light, the LineageOS AIDL service drives
-# /sys/class/leds/lcd-backlight like lights.cityman did.
+# /sys/class/leds/lcd-backlight like lights.talkman did.
 PRODUCT_PACKAGES += \
     android.hardware.light-service.lineage
     
 # MBN
 PRODUCT_COPY_FILES += \
-    $(LOCAL_PATH)/rootdir/etc/init.cityman.sh:$(TARGET_COPY_OUT_VENDOR)/bin/init.cityman.sh \
-    $(LOCAL_PATH)/rootdir/etc/init.cityman.wlan.sh:$(TARGET_COPY_OUT_VENDOR)/bin/init.cityman.wlan.sh
+    $(LOCAL_PATH)/rootdir/etc/init.talkman.sh:$(TARGET_COPY_OUT_VENDOR)/bin/init.talkman.sh \
+    $(LOCAL_PATH)/rootdir/etc/init.talkman.wlan.sh:$(TARGET_COPY_OUT_VENDOR)/bin/init.talkman.wlan.sh
 
 # Media
 PRODUCT_PACKAGES += \
@@ -455,7 +455,7 @@ DEVICE_PACKAGE_OVERLAYS := \
 
 # Privapp Whitelist
 PRODUCT_COPY_FILES += \
-    $(LOCAL_PATH)/configs/privapp-permissions-cityman.xml:system/etc/permissions/privapp-permissions-cityman.xml
+    $(LOCAL_PATH)/configs/privapp-permissions-talkman.xml:system/etc/permissions/privapp-permissions-talkman.xml
 
 # Power HAL
 PRODUCT_PACKAGES += \
@@ -463,7 +463,7 @@ PRODUCT_PACKAGES += \
 
 # Power configuration file
 PRODUCT_COPY_FILES += \
-    $(LOCAL_PATH)/rootdir/etc/init.cityman.power.sh:$(TARGET_COPY_OUT_VENDOR)/bin/init.cityman.power.sh
+    $(LOCAL_PATH)/rootdir/etc/init.talkman.power.sh:$(TARGET_COPY_OUT_VENDOR)/bin/init.talkman.power.sh
 
 # Performance profiles (Settings > Battery, Quick Settings tile) and the
 # camera button actions (Settings > System)
@@ -473,7 +473,7 @@ PRODUCT_PACKAGES += \
 
 # Qseecomd configuration file
 PRODUCT_COPY_FILES += \
-    $(LOCAL_PATH)/rootdir/etc/init.cityman.qseecomd.sh:$(TARGET_COPY_OUT_VENDOR)/bin/init.cityman.qseecomd.sh
+    $(LOCAL_PATH)/rootdir/etc/init.talkman.qseecomd.sh:$(TARGET_COPY_OUT_VENDOR)/bin/init.talkman.qseecomd.sh
 
 # Ril
 PRODUCT_PACKAGES += \
@@ -496,7 +496,7 @@ PRODUCT_PROPERTY_OVERRIDES += \
 
 # Sensors — AP I2C HAL (not sensors.qcom / ADSP)
 PRODUCT_PACKAGES += \
-    sensors.cityman \
+    sensors.talkman \
     android.hardware.sensors@1.0-impl
 
 # Shims: libcutils_shim comes from hardware/lineage/compat.
@@ -506,7 +506,7 @@ PRODUCT_PACKAGES += \
 # Android 16 vendor namespace: only vendor libraries and LLNDK are visible to
 # vendor processes, so the libraries the blobs need from the old system
 # partition are installed as vendor variants (blobs patched in the vendor tree,
-# see vendor/msft/cityman/README-cityman-a16.md).
+# see vendor/msft/talkman/README-cityman-a16.md).
 PRODUCT_PACKAGES += \
     libnetutils.vendor \
     libsqlite.vendor \
@@ -526,7 +526,7 @@ PRODUCT_PACKAGES += \
 
 # Thermal HAL
 PRODUCT_PACKAGES += \
-    thermal.cityman 
+    thermal.talkman 
 
 # AIDL thermal HAL (reporting only; thermal-engine/KTM still throttle)
 PRODUCT_PACKAGES += \
@@ -547,7 +547,7 @@ PRODUCT_PROPERTY_OVERRIDES += \
     ro.core_ctl_max_cpu=4
 
 PRODUCT_COPY_FILES += \
-    $(LOCAL_PATH)/configs/thermal-engine-cityman.conf:$(TARGET_COPY_OUT_VENDOR)/etc/thermal-engine-cityman.conf
+    $(LOCAL_PATH)/configs/thermal-engine-talkman.conf:$(TARGET_COPY_OUT_VENDOR)/etc/thermal-engine-talkman.conf
 
 # VINTF: the 3.10 kernel cannot meet the framework matrix kernel
 # requirements; do not enforce them when building OTA packages.
@@ -607,7 +607,7 @@ PRODUCT_COPY_FILES += \
 
 # only include verity on user builds for LineageOS
 ifeq ($(TARGET_BUILD_VARIANT),user)
-   PRODUCT_COPY_FILES += $(LOCAL_PATH)/fstab-verity.cityman:root/fstab.cityman
+   PRODUCT_COPY_FILES += $(LOCAL_PATH)/fstab-verity.talkman:root/fstab.talkman
 
 # setup dm-verity configs
 PRODUCT_SYSTEM_VERITY_PARTITION := /dev/block/platform/soc.0/f9824900.sdhci/by-name/system

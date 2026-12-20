@@ -18,30 +18,28 @@
 # $(call inherit-product, device/sample/products/backup_overlay.mk)
 
 # Get the long list of APNs
-PRODUCT_COPY_FILES := device/msft/cityman/configs/apns-full-conf.xml:system/etc/apns-conf.xml
+PRODUCT_COPY_FILES := device/msft/talkman/apns-full-conf.xml:system/etc/apns-conf.xml
 
 # Inherit some common PixelExperience stuff.
-$(call inherit-product, vendor/lineage/config/common_full_phone.mk)
+TARGET_BOOT_ANIMATION_RES := 1080
+TARGET_GAPPS_ARCH := arm64
+$(call inherit-product, vendor/aosp/config/common_full_phone.mk)
 
 # Inherit from the common Open Source product configuration
 $(call inherit-product, $(SRC_TARGET_DIR)/product/core_64_bit.mk)
 $(call inherit-product, $(SRC_TARGET_DIR)/product/aosp_base_telephony.mk)
 
-PRODUCT_NAME := lineage_cityman
-PRODUCT_DEVICE := cityman
-PRODUCT_BRAND := Microsoft
-PRODUCT_MODEL := Lumia 950 XL
+PRODUCT_NAME := aosp_talkman
+PRODUCT_DEVICE := talkman
+PRODUCT_BRAND := microsoft
+PRODUCT_MODEL := Lumia 950
 PRODUCT_MANUFACTURER := Microsoft
 PRODUCT_RESTRICT_VENDOR_FILES := false
 
-# Vendor security patch level
-PRODUCT_PROPERTY_OVERRIDES += \
-    ro.lineage.build.vendor_security_patch=2018-11-01
+#PRODUCT_COPY_FILES += device/msft/talkman/fstab.aosp_talkman:root/fstab.talkman
 
-#PRODUCT_COPY_FILES += device/msft/cityman/fstab.aosp_cityman:root/fstab.cityman
-
-$(call inherit-product, device/msft/cityman/device.mk)
-$(call inherit-product, vendor/msft/cityman/cityman-vendor.mk)
+$(call inherit-product, device/msft/talkman/device.mk)
+$(call inherit-product, vendor/msft/talkman/talkman-vendor.mk)
 
 # Device Fingerprint
 PRODUCT_BUILD_PROP_OVERRIDES += \
@@ -51,6 +49,8 @@ PRODUCT_BUILD_PROP_OVERRIDES += \
 PRODUCT_PROPERTY_OVERRIDES += \
     ro.build.fingerprint=google/bullhead/bullhead:8.1.0/OPM3.171019.014/4503998:user/release-keys
 
+PRODUCT_PACKAGES += \
+    Launcher3
 
 
 

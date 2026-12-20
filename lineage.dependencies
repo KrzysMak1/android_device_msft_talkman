@@ -2,19 +2,19 @@
   {
     "repository": "giannoccarol/android_kernel_mmo_msm8994",
     "target_path": "kernel/mmo/msm8994",
-    "branch": "lineage-23-cityman",
+    "branch": "lineage-24-talkman",
     "remote": "github"
   },
   {
-    "repository": "giannoccarol/android_vendor_msft_cityman",
-    "target_path": "vendor/msft/cityman",
-    "branch": "lineage-23-cityman",
+    "repository": "giannoccarol/android_vendor_msft_talkman",
+    "target_path": "vendor/msft/talkman",
+    "branch": "lineage-24-talkman",
     "remote": "github"
   },
   {
     "repository": "LineageOS/android_hardware_sony_timekeep",
     "target_path": "hardware/sony/timekeep",
-    "branch": "lineage-23.2",
+    "branch": "lineage-24.0",
     "remote": "github"
   }
 ]

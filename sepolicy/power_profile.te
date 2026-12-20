@@ -5,7 +5,7 @@
 get_prop(hal_power_default, vendor_power_profile_prop)
 set_prop(hal_power_default, vendor_power_prop)
 
-# init.cityman.rc tells the power HAL that perfd (re)started.
+# init.talkman.rc tells the power HAL that perfd (re)started.
 set_prop(vendor_init, vendor_power_prop)
 
 # CitymanParts (Settings > Battery, Quick Settings tile) runs with the

@@ -20,6 +20,7 @@ import re
 
 def FullOTA_InstallBegin(info):
   OTA_RequireLumia(info)
+  OTA_RequireMsm8992(info)
   OTA_RequireExt4Metadata(info)
   OTA_RequireCleanFromOlderAndroid(info)
   OTA_ProductLink(info)
@@ -54,6 +55,23 @@ def OTA_RequireLumia(info):
       % (DPP_BLOCK,
          "This zip is for the Lumia 950 XL and 950: no Lumia DPP partition "
          "was found on this phone. Nothing was written."))
+  return
+
+# The Lumia 950 XL (cityman, MSM8994, soc_id 207) and the Lumia 950 (talkman,
+# MSM8992, soc_id 251) share TWRP builds, so the device name the recovery
+# reports does not tell them apart. Stop when the recovery kernel reports a SoC
+# other than the MSM8992. A recovery without soc0 is let through.
+SOC_ID_CHECK = ("[ ! -r /sys/devices/soc0/soc_id ] || "
+                "[ \"$(cat /sys/devices/soc0/soc_id)\" = 251 ]")
+
+def OTA_RequireMsm8992(info):
+  info.script.AppendExtra('ui_print("Checking for a Lumia 950 (MSM8992)...");')
+  info.script.AppendExtra(
+      '(run_program("/sbin/sh", "-c", "%s") == 0) || abort("%s");'
+      % (SOC_ID_CHECK.replace('\\', '\\\\').replace('"', '\\"'),
+         "This zip is for the Lumia 950 (talkman). This phone has another "
+         "SoC: it is probably a Lumia 950 XL, which needs the cityman zip. "
+         "Nothing was written."))
   return
 
 def FullOTA_InstallEnd(info):
@@ -156,6 +174,10 @@ RECOVERY_MESSAGES = (
 
 def OTA_UpdateBootchain(info):
   names = info.input_zip.namelist()
+  # talkman: no LK or TWRP of its own yet (device Android.mk adds none).
+  if not any("RADIO/" + f in names for f in BOOTCHAIN_FILES):
+    info.script.Print("Bootloader (LK) and recovery left as they are.")
+    return
   data = {}
   for f in BOOTCHAIN_FILES:
     if "RADIO/" + f not in names:

@@ -14,11 +14,11 @@
 # limitations under the License.
 #
 
-import /vendor/etc/init/hw/init.cityman.usb.rc
-import /vendor/etc/init/hw/init.cityman.diag.rc
-import /vendor/etc/init/hw/init.cityman.ramdump.rc
-import /vendor/etc/init/hw/init.cityman.misc.rc
-import /vendor/etc/init/hw/init.cityman.sensors.rc
+import /vendor/etc/init/hw/init.talkman.usb.rc
+import /vendor/etc/init/hw/init.talkman.diag.rc
+import /vendor/etc/init/hw/init.talkman.ramdump.rc
+import /vendor/etc/init/hw/init.talkman.misc.rc
+import /vendor/etc/init/hw/init.talkman.sensors.rc
 
 on early-init
     mount debugfs debugfs /sys/kernel/debug
@@ -97,10 +97,10 @@ on init
 
 on fs
     # DPP (device provisioning, FAT) is mounted read-only for
-    # init.cityman.wlan.sh, which takes the Wi-Fi and Bluetooth MAC from it
+    # init.talkman.wlan.sh, which takes the Wi-Fi and Bluetooth MAC from it
     mkdir /mnt/vendor 0755 root root
     mkdir /mnt/vendor/dpp 0500 root root
-    mount_all /vendor/etc/fstab.cityman --early
+    mount_all /vendor/etc/fstab.talkman --early
 
     # The cache partition is /metadata here, but the Updater (RecoverySystem
     # and uncrypt) writes the update command files and the block map in
@@ -125,8 +125,8 @@ on late-fs
     start surfaceflinger
     start bootanim
     # Mount RW partitions which need run fsck
-    mount_all /vendor/etc/fstab.cityman --late
-    swapon_all /vendor/etc/fstab.cityman
+    mount_all /vendor/etc/fstab.talkman --late
+    swapon_all /vendor/etc/fstab.talkman
 
 on early-boot
     # set RLIMIT_MEMLOCK to 64MB
@@ -147,7 +147,7 @@ on early-boot
 on boot
     # execute script to set initial CPU settings
     # don't run as a service to avoid race conditions
-    exec - root root system -- /vendor/bin/init.cityman.power.sh
+    exec - root root system -- /vendor/bin/init.talkman.power.sh
 
     # GPU floor of the power HAL during interaction (power/README.md)
     chown system system /sys/class/kgsl/kgsl-3d0/min_pwrlevel
@@ -262,7 +262,7 @@ on post-fs
 
     start qseecomd
     # Busy loop to wait for qseecomd started
-    exec - root root system -- /vendor/bin/init.cityman.qseecomd.sh
+    exec - root root system -- /vendor/bin/init.talkman.qseecomd.sh
     # Start devices by sysfs trigger
     start devstart_sh
 
@@ -273,7 +273,7 @@ on post-fs
 
 on post-fs-data
     # Dual SIM models (RM-1116, RM-1118): persist.radio.multisim.config=dsds
-    # before rild, the radio HALs and telephony start (init.cityman.simconfig.sh).
+    # before rild, the radio HALs and telephony start (init.talkman.simconfig.sh).
     exec_start vendor.cityman-simconfig
 
     # boot time fs tune
@@ -434,7 +434,7 @@ service vendor.ril-daemon /vendor/bin/hw/rild
 
 # Second SIM slot of the dual SIM models: a second rild (qcril instance 2,
 # secondary subscription) with the same preloads, enabled only when
-# init.cityman.simconfig.sh found a dual SIM phone.
+# init.talkman.simconfig.sh found a dual SIM phone.
 service vendor.ril-daemon2 /vendor/bin/hw/rild -c 2
     class main
     user radio
@@ -446,7 +446,7 @@ service vendor.ril-daemon2 /vendor/bin/hw/rild -c 2
 on property:persist.radio.multisim.config=dsds
     enable vendor.ril-daemon2
 
-service vendor.cityman-simconfig /vendor/bin/init.cityman.simconfig.sh
+service vendor.cityman-simconfig /vendor/bin/init.talkman.simconfig.sh
     user root
     group root system
     disabled
@@ -478,8 +478,8 @@ on property:init.svc.per_mgr=running
     start per_proxy
 
 # Retries the modem power-up that pm-proxy's first vote fails to complete on
-# Android 16, then keeps the modem up (init.cityman.modem.sh).
-service vendor.cityman-modem /vendor/bin/init.cityman.modem.sh
+# Android 16, then keeps the modem up (init.talkman.modem.sh).
+service vendor.cityman-modem /vendor/bin/init.talkman.modem.sh
     class late_start
     user root
     group system radio
@@ -506,7 +506,7 @@ on property:ro.boot.hardware.sku=LGH798
 
 # MSM8994 perf daemon (OnePlus 2 blob): serves the perf locks of the QTI
 # power HAL, thermal-engine and the camera stack. Started after boot, when
-# init.cityman.power.sh has set the governors and core_ctl.
+# init.talkman.power.sh has set the governors and core_ctl.
 service perfd /vendor/bin/perfd
     class main
     user root
@@ -520,7 +520,7 @@ service perfd /vendor/bin/perfd
 # disabled"), which stops the kernel's CPU sensor polling. Whenever it is
 # not running, give the polling back to the kernel: on a crash
 # (onrestart) and when it is stopped.
-service thermal-engine /vendor/bin/thermal-engine -c /vendor/etc/thermal-engine-cityman.conf
+service thermal-engine /vendor/bin/thermal-engine -c /vendor/etc/thermal-engine-talkman.conf
     class main
     user root
     socket thermal-send-client stream 0660 system system
@@ -549,7 +549,7 @@ service cnss-daemon /vendor/bin/cnss-daemon -n -l
 # once here (the write blocks while the driver initializes, so not from init).
 # The script first creates /persist/wlan_mac.bin and bdaddr.txt when the
 # phone was never provisioned: without the MAC file the driver does not start.
-service vendor.cityman-wlan-load /vendor/bin/init.cityman.wlan.sh
+service vendor.cityman-wlan-load /vendor/bin/init.talkman.wlan.sh
     user root
     group system wifi
     disabled
@@ -615,7 +615,7 @@ service cnd /vendor/bin/cnd
     group root wakelock
     disabled
 
-service cityman-sh /vendor/bin/init.cityman.sh
+service cityman-sh /vendor/bin/init.talkman.sh
     class late_start
     user radio
     group system
@@ -655,10 +655,10 @@ on early-init
     write /sys/module/firmware_class/parameters/path /vendor/firmware
 
 # Boot diagnostics: kernel log, processes and properties kept on /data
-# (init.cityman.bootlog.sh). Off by default: it syncs every 5 s for 30 min.
+# (init.talkman.bootlog.sh). Off by default: it syncs every 5 s for 30 min.
 # Turn it on for one boot with
 #   setprop persist.vendor.cityman.bootlog 1
-service vendor.cityman_bootlog /vendor/bin/init.cityman.bootlog.sh
+service vendor.cityman_bootlog /vendor/bin/init.talkman.bootlog.sh
     user root
     group root
     disabled
