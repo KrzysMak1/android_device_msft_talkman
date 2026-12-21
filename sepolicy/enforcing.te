@@ -224,3 +224,15 @@ allow nfc vendor_firmware_file:file r_file_perms;
 allow platform_app sysfs_rtc:dir search;
 allow platform_app sysfs_rtc:file r_file_perms;
 set_prop(platform_app, vendor_timekeep_prop)
+
+# Seventh round, from the manual tests in permissive (video, flashlight, double
+# tap, performance profiles, iris, Firefox and music, updates, Arco).
+allow { cameraserver mediaswcodec } ion_device:chr_file rw_file_perms;
+allow camera fwk_sensor_service:service_manager find;
+allow system_server camera:binder call;
+hal_client_domain(hal_audio_default, hal_power)
+hal_client_domain(hal_camera_default, hal_graphics_allocator)
+allow perfd mediacodec:process signull;
+allow cityman_qmi sysfs_msm_subsys:dir r_dir_perms;
+get_prop(system_app, vendor_default_prop)
+dontaudit gpuservice debugfs_tracing_debug:file open;
