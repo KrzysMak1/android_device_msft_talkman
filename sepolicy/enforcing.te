@@ -16,6 +16,7 @@ allow cityman-sh sysfs_wlan_fwpath:file { open write };  # init.cityman.wl fwpat
 allow hal_audio_default system_file:file { getattr open read };  # audio.service sound_trigger_mixer_paths.xml
 get_prop(hal_audio_default, audio_prop)
 get_prop(hal_audio_default, default_prop)
+get_prop(hal_audio_default, radio_control_prop)  # persist.radio.multisim.config
 
 # hal_bluetooth_default
 allow hal_bluetooth_default bluetooth_data_file:file { append getattr open read write };  # HwBinder:939_2 bt_fw_version.txt
@@ -98,8 +99,7 @@ get_prop(mediacodec, default_prop)
 allow netd kernel:system { module_request };  # netd
 
 # netmgrd
-# Not here: the iptables run by netmgrd reads the xt_bpf program in
-# fs_bpf_netd_shared, a platform-private type; to check with mobile data.
+# iptables runs through netutils-wrapper-1.0, rules in netmgrd.te.
 allow netmgrd netd_service:service_manager { find };  # netd
 allow netmgrd self:netlink_generic_socket { bind create read write };  # netmgrd
 allow netmgrd sysfs:file { open read };  # netmgrd name

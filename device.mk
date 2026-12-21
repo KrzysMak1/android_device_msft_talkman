@@ -377,6 +377,8 @@ PRODUCT_PACKAGES += \
 PRODUCT_PACKAGES += \
     init.cityman.rc \
     init.cityman.services.rc \
+    cityman_netmgr_iptables \
+    cityman_netmgr_ip6tables \
     init.cityman.usb.rc \
     init.cityman.sensors.rc \
     fstab.cityman \
