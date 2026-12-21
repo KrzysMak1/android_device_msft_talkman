@@ -376,6 +376,7 @@ PRODUCT_PACKAGES += \
 # init
 PRODUCT_PACKAGES += \
     init.cityman.rc \
+    init.cityman.services.rc \
     init.cityman.usb.rc \
     init.cityman.sensors.rc \
     fstab.cityman \
