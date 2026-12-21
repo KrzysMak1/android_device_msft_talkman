@@ -312,5 +312,12 @@ This ROM builds on the work of others:
   `fs/exfat` of the mmo kernel (`dae2e0b407a`, Android 17), so exFAT microSD
   cards mount as portable storage.
 
+- **The Android Open Source Project** (Google): the power profile in
+  `overlay/.../xml/power_profile.xml` takes the CPU, DSP, video, modem, GPS
+  and display values of the Nexus 6P (`device/huawei/angler`, read from
+  `LineageOS/android_device_huawei_angler` `lineage-17.1`), same MSM8994 with
+  the same frequency tables, and the Wi-Fi, camera and flash values of the
+  Nexus 5X (`device/lge/bullhead`). None of it was measured on the 950 XL.
+
 Work under evaluation for cityman, credited where it is used:
 **hraj9258** (talkman rear camera with a kernel SMIA++ IMX230 driver).

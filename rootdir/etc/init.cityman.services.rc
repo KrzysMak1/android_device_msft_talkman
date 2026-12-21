@@ -1,0 +1,26 @@
+# Actions on the state of vendor services. Vendor init files cannot trigger
+# on init.svc.* once SELinux is enforcing: init drops the whole action. This
+# file is on /system_ext, where those triggers are allowed.
+
+# pm-proxy votes the modem power-up through pm-service.
+on property:init.svc.per_mgr=running
+    start per_proxy
+
+# Retries the modem power-up that pm-proxy's first vote fails to complete.
+on property:init.svc.per_proxy=running
+    start vendor.cityman-modem
+
+# Without thermal-engine, give the polling back to the kernel.
+on property:init.svc.thermal-engine=stopped
+    write /sys/module/msm_thermal/parameters/enabled 1
+
+# Loads the built-in qcacld driver once cnss-daemon runs.
+on property:init.svc.cnss-daemon=running
+    start vendor.cityman-wlan-load
+
+# The camera daemon keeps stale handles when its clients restart.
+on property:init.svc.media=restarting
+    restart qcamerasvr
+
+on property:init.svc.servicemanager=restarting
+    restart qcamerasvr

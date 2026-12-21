@@ -27,4 +27,23 @@ allow cityman-sh persist_file:file create_file_perms;
 allow cityman-sh persist_wifi_file:file create_file_perms;
 allow cityman-sh persist_file:file relabelfrom;
 allow cityman-sh persist_wifi_file:file relabelto;
-allow cityman-sh sysfs:file w_file_perms;
+allow cityman-sh sysfs:file rw_file_perms;
+
+# init.cityman.modem.sh: hold /dev/subsys_modem until the modem is online,
+# log to kmsg, restart the radio daemons after a failed first vote.
+allow cityman-sh subsys_modem_device:chr_file r_file_perms;
+allow cityman-sh sysfs:dir r_dir_perms;
+allow cityman-sh sysfs:lnk_file read;
+allow cityman-sh sysfs_msm_subsys:dir r_dir_perms;
+allow cityman-sh sysfs_msm_subsys:file r_file_perms;
+allow cityman-sh kmsg_device:chr_file w_file_perms;
+allow cityman-sh self:process signal;
+set_prop(cityman-sh, ctl_default_prop)
+set_prop(cityman-sh, ctl_restart_prop)
+
+# init.cityman.simconfig.sh: read the model from the DPP partition (no own
+# block label yet) and set the multisim mode.
+allow cityman-sh block_device:dir search;
+allow cityman-sh block_device:blk_file r_file_perms;
+allow cityman-sh vendor_toolbox_exec:file rx_file_perms;
+set_prop(cityman-sh, radio_control_prop)

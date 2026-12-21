@@ -195,3 +195,34 @@
 # Android 17: AIDL light and memtrack services
 /vendor/bin/hw/android\.hardware\.light-service\.lineage    u:object_r:hal_light_default_exec:s0
 /vendor/bin/hw/vendor\.qti\.hardware\.memtrack-service      u:object_r:hal_memtrack_default_exec:s0
+
+# SELinux enforcing, first round. /dev/ion was left as the generic device type.
+/dev/ion                                                       u:object_r:ion_device:s0
+# Vendor libraries that system processes and apps load in-process: the Adreno
+# GLES stack and gralloc (SurfaceFlinger, apps), and the passthrough sensors and
+# NFC HALs (system_server, com.android.nfc) with their vendor dependencies.
+/vendor/lib(64)?/libadreno_utils\.so                           u:object_r:same_process_hal_file:s0
+/vendor/lib(64)?/libgsl\.so                                    u:object_r:same_process_hal_file:s0
+/vendor/lib(64)?/libllvm-glnext\.so                            u:object_r:same_process_hal_file:s0
+/vendor/lib(64)?/libmemalloc\.so                               u:object_r:same_process_hal_file:s0
+/vendor/lib(64)?/libqdMetaData\.so                             u:object_r:same_process_hal_file:s0
+/vendor/lib(64)?/libqdutils\.so                                u:object_r:same_process_hal_file:s0
+/vendor/lib(64)?/libqservice\.so                               u:object_r:same_process_hal_file:s0
+/vendor/lib(64)?/libbinder\.so                                 u:object_r:same_process_hal_file:s0
+/vendor/lib(64)?/libui\.so                                     u:object_r:same_process_hal_file:s0
+/vendor/lib(64)?/libaconfig_storage_read_api_cc\.so            u:object_r:same_process_hal_file:s0
+/vendor/lib(64)?/android\.hardware\.graphics\.allocator@[234]\.0\.so u:object_r:same_process_hal_file:s0
+/vendor/lib(64)?/android\.hardware\.nfc@1\.0\.so               u:object_r:same_process_hal_file:s0
+/vendor/lib(64)?/android\.hardware\.sensors@1\.0\.so           u:object_r:same_process_hal_file:s0
+/vendor/lib(64)?/hw/gralloc\.msm8994\.so                       u:object_r:same_process_hal_file:s0
+/vendor/lib(64)?/hw/android\.hardware\.nfc@1\.0-impl\.so       u:object_r:same_process_hal_file:s0
+/vendor/lib(64)?/hw/android\.hardware\.sensors@1\.0-impl\.so   u:object_r:same_process_hal_file:s0
+/vendor/lib(64)?/hw/nfc_nci\.msm8992\.so                       u:object_r:same_process_hal_file:s0
+/vendor/lib(64)?/hw/sensors\.talkman\.so                       u:object_r:same_process_hal_file:s0
+# Firmware loaded by the kernel on behalf of the process that opens the device
+# (the Adreno microcode when SurfaceFlinger opens kgsl).
+/vendor/firmware(/.*)?                                         u:object_r:vendor_firmware_file:s0
+/vendor/bin/cityman-uim-bootstrap                              u:object_r:cityman_qmi_exec:s0
+/vendor/bin/cityman-ims-profile                                u:object_r:cityman_qmi_exec:s0
+/vendor/bin/init\.talkman\.modem\.sh                           u:object_r:cityman-sh_exec:s0
+/vendor/bin/init\.talkman\.simconfig\.sh                       u:object_r:cityman-sh_exec:s0

@@ -1,0 +1,17 @@
+# cityman-uim-bootstrap and cityman-ims-profile (tools/cityman-ril in the
+# kernel tree): QMI helpers that only talk to qmuxd. They run with an
+# LD_PRELOAD, which needs noatsecure on the transition from init.
+type cityman_qmi, domain;
+type cityman_qmi_exec, exec_type, vendor_file_type, file_type;
+init_daemon_domain(cityman_qmi)
+allow init cityman_qmi:process noatsecure;
+qmux_socket(cityman_qmi)
+allow cityman_qmi self:socket { create ioctl read write getattr setopt bind connect };
+allow cityman_qmi sysfs:file r_file_perms;
+wakelock_use(cityman_qmi)
+get_prop(cityman_qmi, default_prop)
+get_prop(cityman_qmi, radio_prop)
+get_prop(cityman_qmi, vendor_default_prop)
+allow cityman_qmi sysfs_msm_subsys:dir search;
+allow cityman_qmi sysfs_msm_subsys:file r_file_perms;
+get_prop(cityman_qmi, radio_control_prop)

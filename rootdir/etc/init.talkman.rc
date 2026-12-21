@@ -353,7 +353,6 @@ on post-fs-data
     rm /data/system/perfd/default_values
     chmod 2770 /data/system/perfd
 
-
     # Create directory used by sensor subsystem
     mkdir /persist/sensors 0775 system root
     chmod 0664 /persist/sensors/sensors_settings
@@ -458,6 +457,9 @@ service per_mgr /vendor/bin/pm-service
     user system
     group system net_raw
 
+# per_proxy, vendor.cityman-modem, vendor.cityman-wlan-load and the msm_thermal
+# fallback are started from init.cityman.services.rc on /system_ext: vendor
+# init files cannot trigger on init.svc.* once SELinux is enforcing.
 service per_proxy /vendor/bin/pm-proxy
     class core
     user system
@@ -475,9 +477,6 @@ service vendor.configstore-hal /vendor/bin/hw/android.hardware.configstore@1.1-s
     group system
     disabled
 
-on property:init.svc.per_mgr=running
-    start per_proxy
-
 # Retries the modem power-up that pm-proxy's first vote fails to complete on
 # Android 16, then keeps the modem up (init.talkman.modem.sh).
 service vendor.cityman-modem /vendor/bin/init.talkman.modem.sh
@@ -486,9 +485,6 @@ service vendor.cityman-modem /vendor/bin/init.talkman.modem.sh
     group system radio
     disabled
     oneshot
-
-on property:init.svc.per_proxy=running
-    start vendor.cityman-modem
 
 on property:sys.shutdown.requested=*
     stop per_proxy
@@ -530,9 +526,6 @@ service thermal-engine /vendor/bin/thermal-engine -c /vendor/etc/thermal-engine-
     group root radio system
     onrestart write /sys/module/msm_thermal/parameters/enabled 1
 
-on property:init.svc.thermal-engine=stopped
-    write /sys/module/msm_thermal/parameters/enabled 1
-
 service loc_launcher /vendor/bin/loc_launcher
     user root
     #loc_launcher will start as root and set its uid to gps
@@ -555,9 +548,6 @@ service vendor.cityman-wlan-load /vendor/bin/init.talkman.wlan.sh
     group system wifi
     disabled
     oneshot
-
-on property:init.svc.cnss-daemon=running
-    start vendor.cityman-wlan-load
 
 service qseecomd /vendor/bin/qseecomd
     class core
@@ -640,12 +630,6 @@ service devstart_sh /vendor/bin/init.qcom.devstart.sh
 on property:apexd.status=ready
     mount none /system/etc/swcodec/ld.config.txt /apex/com.android.media.swcodec/etc/ld.config.txt bind
 
-on property:init.svc.media=restarting
-    restart qcamerasvr
-
-on property:init.svc.servicemanager=restarting
-    restart qcamerasvr
-    
 on property:vold.decrypt=trigger_restart_framework
     restart vendor.camera-provider-2-4
 

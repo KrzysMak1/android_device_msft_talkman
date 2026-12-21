@@ -376,6 +376,7 @@ PRODUCT_PACKAGES += \
 # init
 PRODUCT_PACKAGES += \
     init.talkman.rc \
+    init.cityman.services.rc \
     init.talkman.usb.rc \
     init.talkman.sensors.rc \
     fstab.talkman \
