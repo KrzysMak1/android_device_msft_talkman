@@ -84,3 +84,12 @@ allow netmgrd bpfloader:bpf prog_run;
 allow netmgrd fs_bpf:dir search;
 # Android 16 makes fs_bpf_netd_shared a private platform type: vendor policy
 # cannot name it. Check for netmgrd denials on the first A16 boot.
+
+# iptables and ip6tables run as netutils_wrapper (see the netmgrd PATH in
+# init.cityman.rc). The wrapper writes to the popen pipe; the other
+# descriptors netmgrd leaks are closed on exec.
+allow netutils_wrapper netmgrd:fd use;
+allow netutils_wrapper netmgrd:fifo_file { getattr read write };
+dontaudit netutils_wrapper netmgrd:{ tcp_socket udp_socket unix_stream_socket netlink_route_socket netlink_generic_socket netlink_xfrm_socket } { read write };
+dontaudit netutils_wrapper diag_device:chr_file { read write };
+dontaudit netutils_wrapper debugfs_tracing:file write;

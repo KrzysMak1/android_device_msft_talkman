@@ -414,10 +414,14 @@ service sensors /vendor/bin/sensors.qcom
     group root
     disabled
 
+# netmgrd runs iptables and ip6tables through popen. The links in
+# /vendor/bin/netmgr-wrappers point them to netutils-wrapper-1.0, which may
+# load the netd xt_bpf programs that a vendor domain cannot read in enforcing.
 service netmgrd /vendor/bin/netmgrd
     user root
     class main
     group radio system wakelock
+    setenv PATH /vendor/bin/netmgr-wrappers:/product/bin:/apex/com.android.runtime/bin:/apex/com.android.art/bin:/apex/com.android.virt/bin:/system_ext/bin:/system/bin:/system/xbin:/odm/bin:/vendor/bin:/vendor/xbin
 
 # Same service as hardware/ril rild.rc plus the Cityman preloads. Android 13
 # builds rild with PRODUCT_COMPATIBLE_PROPERTY, so /vendor/etc/init/rild.rc

@@ -1,0 +1,13 @@
+install_symlink {
+    name: "cityman_netmgr_iptables",
+    installed_location: "bin/netmgr-wrappers/iptables",
+    symlink_target: "/system/bin/netutils-wrapper-1.0",
+    vendor: true,
+}
+
+install_symlink {
+    name: "cityman_netmgr_ip6tables",
+    installed_location: "bin/netmgr-wrappers/ip6tables",
+    symlink_target: "/system/bin/netutils-wrapper-1.0",
+    vendor: true,
+}

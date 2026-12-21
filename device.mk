@@ -377,6 +377,8 @@ PRODUCT_PACKAGES += \
 PRODUCT_PACKAGES += \
     init.talkman.rc \
     init.cityman.services.rc \
+    cityman_netmgr_iptables \
+    cityman_netmgr_ip6tables \
     init.talkman.usb.rc \
     init.talkman.sensors.rc \
     fstab.talkman \
