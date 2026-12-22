@@ -6,4 +6,5 @@ r_dir_file({ domain -isolated_app }, sysfs_socinfo);
 r_dir_file({ domain -isolated_app }, sysfs_thermal);
 r_dir_file({ domain -isolated_app }, sysfs_power_management);
 r_dir_file(domain, sysfs_devices_system_cpu);
+allow domain sysfs_cpu_scaling_min_freq:file r_file_perms;
 allow domain debugfs_kgsl:dir search;

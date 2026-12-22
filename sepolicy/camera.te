@@ -98,7 +98,13 @@ allow camera vendor_file:lnk_file r_file_perms;
 allow camera vendor_configs_file:dir r_dir_perms;
 r_dir_file(camera, camera_config_file)
 
+# N5b: read /proc/meminfo for fail-closed MemAvailable memory guard.
+# Thermal gating reads msm_therm via /sys/class/thermal (sysfs_thermal, already
+# allowed by domain.te) so broad sysfs_hwmon access is not needed here.
+allow camera proc_meminfo:file r_file_perms;
+
 get_prop(camera, vendor_talkman_camera_prop)
 get_prop(camera, vendor_talkman_perf_prop)
 set_prop(camera, vendor_talkman_camera_pdaf_prop)
 set_prop(camera, vendor_talkman_camera_stream_prop)
+set_prop(camera, vendor_talkman_camera_boost_prop)

@@ -30,3 +30,11 @@ allow vendor_init talkman_dpp_file:file r_file_perms;
 # Camera defaults are also supplied by vendor.prop.
 set_prop(vendor_init, vendor_talkman_camera_prop)
 set_prop(vendor_init, vendor_talkman_camera_stream_prop)
+set_prop(vendor_init, vendor_talkman_camera_boost_prop)
+
+# N5/N5b (pkt 24): narrowed write access only to cpu0/cpu4 scaling_min_freq and
+# kgsl-3d0 min_pwrlevel for transient ARC boost (never broad cpu/kgsl sysfs).
+allow vendor_init sysfs_cpu_scaling_min_freq:file w_file_perms;
+allow vendor_init sysfs_kgsl:dir search;
+allow vendor_init sysfs_kgsl:lnk_file read;
+allow vendor_init sysfs_kgsl_min_pwrlevel:file w_file_perms;

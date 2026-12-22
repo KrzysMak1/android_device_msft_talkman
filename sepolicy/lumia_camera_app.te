@@ -1,0 +1,49 @@
+# Keep the normal app sandbox, limit the ARC exception to the signed client.
+# The ARC server alone crosses app MLS categories (private/mls connectto).
+type talkman_arc, domain, mlstrustedsubject;
+type talkman_arc_exec, exec_type, vendor_file_type, file_type;
+init_daemon_domain(talkman_arc)
+
+type lumia_camera_app, domain;
+app_domain(lumia_camera_app)
+untrusted_app_domain(lumia_camera_app)
+net_domain(lumia_camera_app)
+bluetooth_domain(lumia_camera_app)
+allow lumia_camera_app talkman_arc:unix_stream_socket connectto;
+allow talkman_arc lumia_camera_app:fd use;
+get_prop(lumia_camera_app, vendor_talkman_camera_prop)
+
+# ARC helpers inherit the service domain. Keep the existing camera UID.
+allow talkman_arc vendor_file:dir r_dir_perms;
+allow talkman_arc vendor_file:lnk_file r_file_perms;
+allow talkman_arc vendor_file:file { r_file_perms execute execute_no_trans };
+r_dir_file(talkman_arc, camera_config_file)
+allow talkman_arc vendor_configs_file:dir r_dir_perms;
+allow talkman_arc vendor_camera_data_file:dir create_dir_perms;
+allow talkman_arc vendor_camera_data_file:file create_file_perms;
+allow talkman_arc vendor_camera_data_file:sock_file create_file_perms;
+allow talkman_arc appdomain_tmpfs:file { getattr read write map setattr };
+# W12: RAW and output memfds from the in-process camera HAL.
+allow talkman_arc cameraserver_tmpfs:file { read write map getattr };
+allow talkman_arc { cameraserver hal_camera_default }:fd use;
+allow { cameraserver hal_camera_default } talkman_arc:unix_dgram_socket sendto;
+allow { cameraserver hal_camera_default } talkman_arc:unix_stream_socket connectto;
+allow talkman_arc { gpu_device camera_device ion_device }:chr_file rw_file_perms;
+allow talkman_arc { proc_meminfo proc_cpuinfo }:file r_file_perms;
+r_dir_file(talkman_arc, sysfs_camera)
+get_prop(talkman_arc, vendor_talkman_camera_prop)
+set_prop(talkman_arc, vendor_talkman_camera_boost_prop)
+
+# W11: callService() connects to windows-arc.sock via SOCK_SEQPACKET
+# (unix_stream_socket). Restrict write to this named socket.
+type talkman_arc_socket, file_type, data_file_type;
+type_transition talkman_arc vendor_camera_data_file:sock_file talkman_arc_socket "windows-arc.sock";
+allow talkman_arc talkman_arc_socket:sock_file create_file_perms;
+allow { cameraserver hal_camera_default } talkman_arc_socket:sock_file write;
+
+# Private memfds (arc-live-win-lsc) and the worker's PE loader switching
+# anonymous pages from RW to RX. protect_extra() explicitly rejects W+X.
+type talkman_arc_tmpfs, file_type;
+tmpfs_domain(talkman_arc)
+allow talkman_arc talkman_arc_tmpfs:file { open setattr };
+allow talkman_arc self:process execmem;

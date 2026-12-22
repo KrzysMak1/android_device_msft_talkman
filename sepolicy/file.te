@@ -134,3 +134,7 @@ type talkman_dpp_file, fs_type, contextmount_type;
 
 # Read-only RPMB geometry reported by the eMMC driver.
 type sysfs_talkman_rpmb_size, fs_type, sysfs_type;
+
+# N5b: narrowed sysfs nodes for transient ARC boost writes by vendor_init.
+type sysfs_cpu_scaling_min_freq, fs_type, sysfs_type;
+type sysfs_kgsl_min_pwrlevel, fs_type, sysfs_type;

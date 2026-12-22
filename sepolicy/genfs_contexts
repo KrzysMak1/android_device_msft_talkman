@@ -44,7 +44,11 @@ genfscon sysfs /module/msm_cpp                                            u:obje
 genfscon sysfs /module/msm_jpeg                                           u:object_r:sysfs_camera:s0
 genfscon sysfs /class/rfkill/rfkill0                                     u:object_r:sysfs_rfkill0:s0
 genfscon sysfs /class/kgsl                                               u:object_r:sysfs_kgsl:s0
+genfscon sysfs /class/kgsl/kgsl-3d0/min_pwrlevel                         u:object_r:sysfs_kgsl_min_pwrlevel:s0
 genfscon sysfs /devices/soc.0/fdb00000.qcom,kgsl-3d0/kgsl/kgsl-3d0       u:object_r:sysfs_kgsl:s0
+genfscon sysfs /devices/soc.0/fdb00000.qcom,kgsl-3d0/kgsl/kgsl-3d0/min_pwrlevel u:object_r:sysfs_kgsl_min_pwrlevel:s0
+genfscon sysfs /devices/system/cpu/cpu0/cpufreq/scaling_min_freq         u:object_r:sysfs_cpu_scaling_min_freq:s0
+genfscon sysfs /devices/system/cpu/cpu4/cpufreq/scaling_min_freq         u:object_r:sysfs_cpu_scaling_min_freq:s0
 #genfscon sysfs /devices/soc.0/fdb00000.qcom,kgsl-3d0/kgsl/kgsl-3d0      u:object_r:sysfs_msm_subsys:s0
 genfscon sysfs /class/hwmon/hwmon2/device                                u:object_r:sysfs_hwmon:s0
 genfscon sysfs /class/thermal                                            u:object_r:sysfs_thermal:s0
@@ -136,3 +140,4 @@ genfscon sysfs /devices/soc.0/f9824900.sdhci/mmc_host/mmc0/mmc0:0001/raw_rpmb_si
 
 # MSM BCL exports /sys/class/power_supply/fg_adc through this sysfs node.
 genfscon sysfs /devices/soc.0/msm-bcl-15/power_supply                                       u:object_r:sysfs_batteryinfo:s0
+genfscon sysfs /module/msm_sensor/parameters/talkman_cci_ack_last u:object_r:sysfs_camera:s0

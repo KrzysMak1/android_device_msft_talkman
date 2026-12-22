@@ -10,6 +10,10 @@
 #include <sys/system_properties.h>
 
 #include "talkman_cpp_re16_data.h"
+#ifndef TALKMAN_CPP_FRONT
+#define TALKMAN_CPP_FRONT 0
+#endif
+#include "talkman_cpp_n1_data.h"
 
 extern unsigned char talkman_cpp_chromatix_data[0x884c];
 static pthread_once_t init = PTHREAD_ONCE_INIT;
@@ -32,6 +36,9 @@ enum {
     WNR_CB_PROFILE = 0x40,
     WNR_CR_PROFILE = 0x60,
     WNR_Y_BLEND = 0xb0,
+    TNR_CONTROL = 0x7e7c,
+    TNR_ROWS = 0x7e80,
+    TNR_STRIDE = 0xe0,
     CURVE_ROWS = 6,
     LUT_SIZE = 64,
 };
@@ -269,10 +276,10 @@ static bool re16_cpp_profile(void)
  * role (qccamrearsensor:0x47aa8, op 0x72); stream exceptions are handled elsewhere
  * (qccamcore:0x508fbc), so the table contents are portable, but the trigger rows of
  * these donors encode Clark's own operating points (video_ihdr row0 = 1.8..3.0). */
-static bool re16_cppext_profile(void)
+static bool re16_cpproles_profile(void)
 {
     const char *profiles[] = {
-        "video_ihdr", "video_ihdr_4k", "hfr_120", "snapshot_night",
+        "video_ihdr_4k", "hfr_120", "snapshot_night",
         "liveshot_video_ihdr", "liveshot_video_ihdr_4k",
     };
     for (size_t i = 0; i < sizeof(profiles) / sizeof(profiles[0]); ++i)
@@ -284,13 +291,19 @@ static bool re16_cppext_profile(void)
 #define RE16_TRIGGER_BYTES 8u
 
 /* keep_trigger: keep the donor's (start,end) gain pair at the head of each row. */
-static void configure_re16_asf(unsigned char *data, bool keep_trigger)
+static void configure_re16_asf(unsigned char *data, bool keep_trigger, bool copy_tail)
 {
+    /* F5: the two floats after the P1 payload are +0.0 in all six Windows
+     * rows (block +0x1d9c/+0x1da0, stride 0x9b0). Both packers consume them
+     * as Q4: WinCore +0xe/+0xf, Clark +0x28d/+0x28e. */
+    _Static_assert(sizeof(re16_asf_rows[0]) + 8 == ASF_STRIDE, "ASF tail layout");
     for (size_t i = 0; i < CURVE_ROWS; ++i) {
         unsigned char *row = data + ASF_ROWS + i * ASF_STRIDE;
         size_t skip = keep_trigger ? RE16_TRIGGER_BYTES : 0;
         memcpy(row + skip, (const unsigned char *)re16_asf_rows[i] + skip,
                sizeof(re16_asf_rows[i]) - skip);
+        if (copy_tail)
+            memset(row + sizeof(re16_asf_rows[i]), 0, 8);
     }
 }
 
@@ -304,13 +317,61 @@ static void configure_re16_wnr(unsigned char *data, bool keep_trigger)
     }
 }
 
-#ifndef TALKMAN_CPP_FRONT
-#define TALKMAN_CPP_FRONT 0
-#endif
+static void configure_n1_cppdyn(unsigned char *data, bool *asf_out, bool *wnr_out)
+{
+    _Static_assert(sizeof(n1_dyn_asf_rows[0]) == ASF_STRIDE, "N1 ASF row size");
+    _Static_assert(sizeof(n1_dyn_wnr_rows[0]) == WNR_STRIDE, "N1 WNR row size");
+    bool do_asf = data[ASF_CONTROL] == 1;
+    bool do_wnr = data[WNR_CONTROL] == 1;
+    if (do_asf)
+        memcpy(data + ASF_ROWS, n1_dyn_asf_rows, sizeof(n1_dyn_asf_rows));
+    if (do_wnr)
+        memcpy(data + WNR_ROWS, n1_dyn_wnr_rows, sizeof(n1_dyn_wnr_rows));
+    *asf_out = do_asf;
+    *wnr_out = do_wnr;
+}
+
+static void configure_n1_tnrwin(unsigned char *data)
+{
+    _Static_assert(sizeof(n1_dyn_tnr_rows[0]) == TNR_STRIDE, "N1 TNR row size");
+    /* W3: rear photo-mode preview loads libchromatix_mot_imx230_cpp_snapshot.so
+     * on slot [4] (CPPPreview). Stock Clark cpp_snapshot has cB=0.0 (weight 16/16
+     * = frozen chroma) and yB=0.2 (weight 13/16). Applying Windows TNR_s6 rows
+     * here fixes rear photo preview while leaving still snapshot streams
+     * untouched (still pp_mask=0x68e does not set CAM_QCOM_FEATURE_CPP_TNR). */
+    const bool rear_vf_snapshot = !TALKMAN_CPP_FRONT &&
+        strcmp(TALKMAN_CPP_NAME, "snapshot") == 0;
+    if (!TALKMAN_CPP_VIDEO && !rear_vf_snapshot)
+        return;
+    if (property_mode("persist.vendor.camera.talkman.re16.tnrwin") != 1)
+        return;
+    data[TNR_CONTROL] = 1;
+    memcpy(data + TNR_ROWS, n1_dyn_tnr_rows, sizeof(n1_dyn_tnr_rows));
+    __android_log_print(ANDROID_LOG_INFO, "TalkmanCPP",
+        "RE16_TNRWIN sensor=%s role=%s tnr=1 rows=6 knots=1,2,4,8,16,32",
+        TALKMAN_CPP_FRONT ? "0A214001" : "0AEACA05", TALKMAN_CPP_NAME);
+}
 
 static void configure_cpp(void)
 {
     unsigned char *data = talkman_cpp_chromatix_data;
+    /* N1 Task 8: Windows TNR_s6 (0x46fd48) + DCC 0006/19 for VF/video streams
+     * on both sensors (0AEACA05 rear, 0A214001 front), independent of ASF/WNR. */
+    configure_n1_tnrwin(data);
+    /* N1 Task 7: dynamic AutoTuner ASF_s6 (0x46d9bc) + WNR_s6 (0x475664) for
+     * both sensors (0AEACA05 rear, 0A214001 front) behind separate prop
+     * persist.vendor.camera.talkman.re16.cppdyn=1 (preserves F5 cpproles=1
+     * and F5 test contract that cpproles=2 is a no-op). */
+    if (property_mode("persist.vendor.camera.talkman.re16.cppdyn") == 1) {
+        bool dyn_asf = false, dyn_wnr = false;
+        configure_n1_cppdyn(data, &dyn_asf, &dyn_wnr);
+        if (dyn_asf || dyn_wnr)
+            __android_log_print(ANDROID_LOG_INFO, "TalkmanCPP",
+                "RE16_CPPDYN sensor=%s role=%s asf=%d wnr=%d knots=1,2,4,8,16,32",
+                TALKMAN_CPP_FRONT ? "0A214001" : "0AEACA05",
+                TALKMAN_CPP_NAME, dyn_asf, dyn_wnr);
+        return;
+    }
     if (TALKMAN_CPP_FRONT) {
         /* LUKA 23: qccamfrontsensor:0x47aa8 is byte-identical to the rear block, so the
          * Windows ASF rows (incl. triggers) also apply to ov5693. frontasf is separate
@@ -320,7 +381,7 @@ static void configure_cpp(void)
         bool front_asf = data[ASF_CONTROL] == 1 &&
             property_mode("persist.vendor.camera.talkman.re16.frontasf") == 1;
         if (front_asf)
-            configure_re16_asf(data, false);
+            configure_re16_asf(data, false, false);
         if (front_wnr)
             configure_re16_wnr(data, false);
         if (front_asf || front_wnr)
@@ -331,20 +392,25 @@ static void configure_cpp(void)
     }
     int asf = data[ASF_CONTROL] == 1 ? property_mode("persist.camera.talkman.winasf") : 0;
     int wnr = data[WNR_CONTROL] == 1 ? property_mode("persist.camera.talkman.winwnr") : 0;
-    bool re16 = re16_cpp_profile() &&
-        property_mode("persist.vendor.camera.talkman.re16.cpp") == 1;
+    /* F5: use the same Windows rows and gain triggers as the ordinary path.
+     * Leave video_ihdr under cppext alone. With cpproles off, preserve P4. */
+    const bool special = re16_cpproles_profile();
+    const bool roles = special &&
+        property_mode("persist.vendor.camera.talkman.re16.cpproles") == 1;
+    bool re16 = roles || (re16_cpp_profile() &&
+        property_mode("persist.vendor.camera.talkman.re16.cpp") == 1);
     bool re16_asf = re16 && data[ASF_CONTROL] == 1;
     bool re16_wnr = re16 && data[WNR_CONTROL] == 1;
     const bool fullres_vf = strcmp(TALKMAN_CPP_NAME, "fullres_vf") == 0;
     /* LUKA 22: 1 = Windows tables, Clark triggers; 2 = Windows tables + Windows triggers. */
-    int ext = re16_cppext_profile()
+    int ext = !re16 && (special || strcmp(TALKMAN_CPP_NAME, "video_ihdr") == 0)
         ? property_mode("persist.vendor.camera.talkman.re16.cppext") : 0;
-    bool ext_asf = !re16 && ext && data[ASF_CONTROL] == 1;
-    bool ext_wnr = !re16 && ext && data[WNR_CONTROL] == 1;
+    bool ext_asf = ext && data[ASF_CONTROL] == 1;
+    bool ext_wnr = ext && data[WNR_CONTROL] == 1;
     if (re16_asf) {
-        configure_re16_asf(data, false);
+        configure_re16_asf(data, false, roles);
     } else if (ext_asf) {
-        configure_re16_asf(data, ext == 1);
+        configure_re16_asf(data, ext == 1, false);
     } else if (asf == 1)
         configure_asf(data + ASF_ROWS, TALKMAN_CPP_VIDEO);
     else if (asf == 2) {
@@ -361,7 +427,11 @@ static void configure_cpp(void)
         const struct wnr_fit *fit = TALKMAN_CPP_VIDEO && !fullres_vf ? vf_wnr_fit : still_wnr_fit;
         configure_wnr_fit(data + WNR_ROWS, fit);
     }
-    if (ext_asf || ext_wnr)
+    if (roles && (re16_asf || re16_wnr))
+        __android_log_print(ANDROID_LOG_INFO, "TalkmanCPP",
+            "TALKMAN_CPP_PROFILE %s re16Asf=%d re16Wnr=%d cpproles=1 trigger=windows",
+            TALKMAN_CPP_NAME, re16_asf, re16_wnr);
+    else if (ext_asf || ext_wnr)
         __android_log_print(ANDROID_LOG_INFO, "TalkmanCPP",
             "TALKMAN_CPP_PROFILE %s re16Asf=%d re16Wnr=%d cppext=%d trigger=%s",
             TALKMAN_CPP_NAME, ext_asf, ext_wnr, ext, ext == 1 ? "clark" : "windows");

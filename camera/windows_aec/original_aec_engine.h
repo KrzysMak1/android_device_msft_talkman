@@ -8,6 +8,7 @@
 #include "physical_timing.h"
 #include "original_tone_shadow.h"
 #include "micopt_share.h"
+#include "micopt_frame.h"
 /* Run the unchanged ordinary BG/BHIST Windows frame dispatcher. Each client
  * owns its actual original objects; no camera/device entry point is called. */
 struct original_aec_engine {
@@ -171,10 +172,11 @@ static int original_re16_la40_enabled(void){
  *   4953ec(stats,results,stage); si=494590(stats); ci=48d6c0(settings); ri=48ed8c(results,ci);
  *   49aca0(micopt, si, ci, ri, config+0x34);  results+0xb40 = u16(micopt+0x30).
  * Its output is the 256-byte ContrastLUTY at *(results+0x1a74) (count results+0x1a6c=256, bits +0x1a70=8), the
- * input of 0x48f1b8 and of the LA40 live path (0x524ccc via interface slot 0x2e8). The CNips3A bookkeeping after
+ * input of 0x48f1b8. Slot 0x2e8 reads a separate CCameraSettings buffer. The CNips3A bookkeeping after
  * the call (config+0x9c/+0x80, 0x4960f0) is NOT replayed: this engine's AE schedule stays bit-identical.
  * Run before the AE block like Run3A does. Unicorn: tests/micopt-oracle.py (rear LUT = identity, front shaped). */
-static void original_micopt_frame(struct original_aec_engine *e,const struct talkman_aec_request *q){
+static void original_micopt_frame(struct original_aec_engine *e,const struct talkman_aec_request *q,
+ struct talkman_micopt_lut *frame_lut){
  uintptr_t d=e->config,r=e->results,s=e->wb.settings,st=e->wb.statistics;
  if(e->micopt_failed||!*(uint8_t *)(d+0xa9)||ae_u32(d,0x4c)==5)return;
  if(!e->micopt){
@@ -188,6 +190,15 @@ static void original_micopt_frame(struct original_aec_engine *e,const struct tal
  {uint16_t v=ae_u16(e->micopt,0x30);memcpy((void *)(r+0xb40),&v,2);}
  uintptr_t lut=ae_u32(r,0x1a74);
  if(!lut||ae_u32(r,0x1a6c)!=256||ae_u32(r,0x1a70)!=8)return;
+ char mode[PROP_VALUE_MAX]={0};
+ if(__system_property_get(TALKMAN_LA40_FRAME_PROP,mode)==1&&mode[0]=='1'){
+  if(frame_lut&&!q->tail_reserved&&!q->locked){
+   memcpy(frame_lut->bytes,(const void *)lut,sizeof(frame_lut->bytes));
+   frame_lut->present=1;
+  }
+  return; /* including the separate still solver */
+ }
+ if(frame_lut)return; /* property changed in flight */
  struct timespec ts;if(clock_gettime(CLOCK_MONOTONIC,&ts))return;
  uint64_t now=(uint64_t)ts.tv_sec*1000000u+(uint64_t)ts.tv_nsec/1000u;
  uint8_t bytes[256];memcpy(bytes,(void *)lut,256);
@@ -199,7 +210,8 @@ static void original_micopt_frame(struct original_aec_engine *e,const struct tal
    q->statistics.frame,talkman_micopt_is_identity(bytes),rc,bytes[16],bytes[32],bytes[64],bytes[96],bytes[128],
    bytes[160],bytes[192],bytes[224],ae_u16(e->micopt,0x30));
 }
-static int original_aec_frame(struct original_aec_engine *e,const struct talkman_aec_request *q,struct talkman_aec_reply *reply,uint8_t *gamma_descriptor){
+static int original_aec_frame(struct original_aec_engine *e,const struct talkman_aec_request *q,struct talkman_aec_reply *reply,uint8_t *gamma_descriptor,
+ struct talkman_micopt_lut *frame_lut){
  if(gamma_descriptor)*gamma_descriptor=0;
  const unsigned face_active=q->version==TALKMAN_AEC_FACE_VERSION;
  const uint32_t still_limit=q->tail_reserved;
@@ -266,7 +278,7 @@ static int original_aec_frame(struct original_aec_engine *e,const struct talkman
  /* Run3A never clears d+0xb4 here: it is the previous AE pass's aec+0x16c, written after AE below. */
  if(!skip){ae_w32(d,0x74,ae_u32(d,0x74)+1);ae_w32(d,0x90,0);if(!e->run3a)ae_w8(d,0xb4,0);}
  FN(f3,0x4960f0)(d,r+8,0);
- if(original_re16_la40_enabled())original_micopt_frame(e,q);
+ if(original_re16_la40_enabled())original_micopt_frame(e,q,frame_lut);
  if(*(uint8_t *)(d+0xa4)&&ae_u32(d,0x4c)!=5&&!q->locked){
   FN(f3,0x48cc5c)(s,ae_u32(d,0x3c),0);
   ae_w8(st,0x163,0);ae_w8(st,0x164,0);ae_w8(st,0x2e6,1);ae_w8(st,0x2e5,1);

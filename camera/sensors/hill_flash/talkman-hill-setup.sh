@@ -50,6 +50,14 @@ put "$(get flashmode 0)" $M/hill_win_mode
 # the only HAL-writable knob: it just selects a table row
 chmod 0666 $M/hill_win_target 2>/dev/null
 
+# L1: ueventd owns coldplug. Reapply after every setup as well. Never
+# change brightness here and never grant group write if chown failed.
+B=/sys/class/leds/flash-torch/brightness
+if [ -e "$B" ]; then
+    chown system:camera "$B" && chmod 0660 "$B" || L "cannot set torch ownership/mode"
+    restorecon "$B" || L "cannot restore torch label"
+fi
+
 # 5. stage LAST: 1 = torch (tile) only; 2 = flash too (procedure step)
 put "$(get hillstage 1)" $M/hill_stage
 L "applied: stage=$(cat $M/hill_stage) mode=$(cat $M/hill_win_mode) $(cat $M/hill_win_status 2>/dev/null)"

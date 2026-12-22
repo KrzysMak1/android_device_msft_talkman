@@ -12,6 +12,7 @@ allow hal_power_default sysfs:dir r_dir_perms;
 # interactive / cpufreq / cpu_boost (genfs sysfs_devices_system_cpu)
 allow hal_power_default sysfs_devices_system_cpu:dir r_dir_perms;
 allow hal_power_default sysfs_devices_system_cpu:file rw_file_perms;
+allow hal_power_default sysfs_cpu_scaling_min_freq:file rw_file_perms;
 
 # msm_performance cpu_max_freq
 allow hal_power_default sysfs_performance:dir r_dir_perms;
@@ -20,6 +21,7 @@ allow hal_power_default sysfs_performance:file rw_file_perms;
 # KGSL pwrlevel (class path). default_pwrlevel on the device node is sysfs_thermal.
 allow hal_power_default sysfs_kgsl:dir r_dir_perms;
 allow hal_power_default sysfs_kgsl:file rw_file_perms;
+allow hal_power_default sysfs_kgsl_min_pwrlevel:file rw_file_perms;
 allow hal_power_default sysfs_thermal:dir search;
 allow hal_power_default sysfs_thermal:file rw_file_perms;
 

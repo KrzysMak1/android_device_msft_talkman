@@ -23,7 +23,7 @@ A Linux PC (or Windows with WSL). About 10 GB of free disk space.
 | **Source B: Moto X Style files ("clark")** | camera libraries, thermal manager | GitHub `TheMuppets/proprietary_vendor_motorola` |
 | **Source C: your own Lumia 950** | modem, audio, camera and touch firmware, Windows fonts and sounds, NFC firmware | your phone, RM-1104 |
 | Source D (small): community talkman vendor repo | 14 extra files | GitHub `Android4Lumia950/android_vendor_msft_talkman` |
-| Python package `unicorn` | computes two camera colour tables | `python3 -m pip install --target extract/.pylib unicorn` (once, step 1.5) |
+| Python package `unicorn` | computes two camera colour tables and three camera headers | `python3 -m pip install --target extract/.pylib unicorn` (once, step 1.5) |
 
 You can start with any one source. The script tells you what is still missing.
 
@@ -129,7 +129,9 @@ git clone --branch lineage-18.1-julian https://github.com/Android4Lumia950/andro
   (`linux-firmware`, `ath10k/QCA6174/hw3.0/firmware-6.bin`) is already in this repository
   (`wifi/firmware-reference/`) and the script uses it by itself.
 * **Python package `unicorn`:** the two camera colour tables (`windows-*-color.lcm`) are computed
-  on your PC from your phone's files. This needs `unicorn` (a CPU emulator). Install it once:
+  on your PC from your phone's files, and so are three headers of the camera code (`talkman_cpp_n1_data.h`,
+  `talkman_isp_demosaic_data.h`, `talkman_yboost_curve.h`), without which the ROM does not build. This needs
+  `unicorn` (a CPU emulator). Install it once:
 
 ```
 python3 -m pip install --target extract/.pylib unicorn
@@ -257,7 +259,7 @@ files are not interchangeable. Camera `.dcc`, OIS and the `*-mapped.bin` files a
 
 **`lcm: the Python package "unicorn" is missing`**
 Run `python3 -m pip install --target extract/.pylib unicorn` (step 1.5) and start the script again.
-Only the two colour tables need it.
+The two colour tables and the three generated camera headers (required for the build) need it.
 
 **`MISSING ... windows-icaros-mapped.bin` or `windows-crt-mapped.bin`**
 The script did not find `Icaros.dll` or `msvcr120.dll`. They are in `Windows\System32`. Add that folder with `--lumia`.

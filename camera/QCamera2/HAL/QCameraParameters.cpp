@@ -830,6 +830,8 @@ QCameraParameters::QCameraParameters()
       mFlashValue(CAM_FLASH_MODE_OFF),
       mFlashDaemonValue(CAM_FLASH_MODE_OFF),
       m_bLedTorchOnly(false),
+      m_bRedeyeReduction(false),
+      m_bFlashRedeye(false),
       mHfrMode(CAM_HFR_MODE_OFF),
       m_bHDRModeSensor(true),
       mOfflineRAW(false),
@@ -934,6 +936,8 @@ QCameraParameters::QCameraParameters(const String8 &params)
     mFlashValue(CAM_FLASH_MODE_OFF),
     mFlashDaemonValue(CAM_FLASH_MODE_OFF),
     m_bLedTorchOnly(false),
+    m_bRedeyeReduction(false),
+    m_bFlashRedeye(false),
     mHfrMode(CAM_HFR_MODE_OFF),
     m_bHDRModeSensor(true),
     mOfflineRAW(false),
@@ -5023,6 +5027,10 @@ int32_t QCameraParameters::initDefaultParameters()
         flashValues.append(FLASH_MODE_ON);
         flashValues.append(",");
         flashValues.append(FLASH_MODE_TORCH);
+        if (property_get_bool("persist.vendor.camera.talkman.re16.redeye", 0)) {
+            flashValues.append(",");
+            flashValues.append(FLASH_MODE_RED_EYE);
+        }
         set(KEY_SUPPORTED_FLASH_MODES, flashValues);
         setFlash(FLASH_MODE_OFF);
         ALOGI("%s: backend has no flash, using led:flash_torch (%s)",
@@ -6476,11 +6484,21 @@ int32_t QCameraParameters::setLongshotEnable(bool enable)
 int32_t QCameraParameters::setFlash(const char *flashStr)
 {
     if (flashStr != NULL) {
+        if (m_bLedTorchOnly &&
+                property_get_bool("persist.vendor.camera.talkman.re16.redeye", 0) &&
+                strcmp(flashStr, FLASH_MODE_RED_EYE) == 0) {
+            CDBG_HIGH("%s: Setting Flash value %s (re16.redeye)", __func__, flashStr);
+            updateParamEntry(KEY_FLASH_MODE, flashStr);
+            mFlashValue = CAM_FLASH_MODE_AUTO;
+            m_bFlashRedeye = true;
+            return NO_ERROR;
+        }
         int32_t value = lookupAttr(FLASH_MODES_MAP, PARAM_MAP_SIZE(FLASH_MODES_MAP), flashStr);
         if (value != NAME_NOT_FOUND) {
             CDBG_HIGH("%s: Setting Flash value %s", __func__, flashStr);
             updateParamEntry(KEY_FLASH_MODE, flashStr);
             mFlashValue = value;
+            m_bFlashRedeye = false;
             return NO_ERROR;
         }
     }
@@ -8565,6 +8583,7 @@ int32_t QCameraParameters::setRedeyeReduction(const char *redeyeStr)
                 PARAM_MAP_SIZE(ENABLE_DISABLE_MODES_MAP), redeyeStr);
         if (value != NAME_NOT_FOUND) {
             CDBG("%s: Setting RedEye Reduce value %s", __func__, redeyeStr);
+            m_bRedeyeReduction = (value != 0);
             updateParamEntry(KEY_QC_REDEYE_REDUCTION, redeyeStr);
             if (ADD_SET_PARAM_ENTRY_TO_BATCH(m_pParamBuf,
                     CAM_INTF_PARM_REDEYE_REDUCTION, value)) {

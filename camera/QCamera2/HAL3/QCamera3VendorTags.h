@@ -125,6 +125,11 @@ enum qcamera3_ext_tags {
     QCAMERA3_LUMIA_WINDOWS_DNG_PROFILE,
     // BYTE[1] result marker for RAW16 using the Windows metadata path.
     QCAMERA3_LUMIA_DNG_WIN,
+    // INT64[1] optional shutter press timestamp (CLOCK_MONOTONIC ns) for N5 ZSL
+    // frame selection (analogous to Windows KSPROPERTY_CAMERACONTROL_EXTENDED_PHOTOTRIGGERTIME).
+    QCAMERA3_LUMIA_ZSL_TRIGGER_TIME,
+    // Result INT32[3] = driver frame, lag ms (-1 when memory vetoes), full field.
+    QCAMERA3_LUMIA_ZSL_APP_STATE,
     QCAMERA3_LUMIA_CAMERA_END
 };
 

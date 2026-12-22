@@ -8,6 +8,7 @@
 #include <time.h>
 #include "original_awb_engine.h"
 #include "completed_awb.h"
+#include "flash_awb.h"
 #include "original_kelvin_engine.h"
 #include "../windows_gamma/original_gamma_engine.h"
 #include "../windows_gamma/gamma_protocol.h"
@@ -17,6 +18,7 @@
 #include "../windows_aec/rear_start.h"
 struct math_client {int fd,protocol;struct talkman_completed_awb completed_wb;struct original_awb_engine wb;struct original_aec_engine ae;
  struct original_gamma_engine gamma;struct original_gamma_input gamma_input;
+ struct flash_reference *ambient;
  uint64_t wb_start_us;
  uint32_t gamma_frame,gamma_sequence;uint8_t gamma_descriptor;int gamma_ready;struct talkman_gamma_reply gamma_reply;};
 static uint64_t wb_monotonic_us(void){
@@ -24,7 +26,9 @@ static uint64_t wb_monotonic_us(void){
  if(clock_gettime(CLOCK_MONOTONIC,&ts))return 0;
  return (uint64_t)ts.tv_sec*1000000u+ts.tv_nsec/1000u;
 }
-static void close_math_client(struct math_client *c){talkman_completed_awb_reset(&c->completed_wb);if(c->fd>=0)close(c->fd);c->fd=-1;c->protocol=0;original_aec_release(&c->ae);original_gamma_destroy(&c->gamma);c->gamma_frame=c->gamma_sequence=0;c->gamma_ready=0;}
+static void close_math_client(struct math_client *c){
+ free(c->ambient);c->ambient=NULL;
+ talkman_completed_awb_reset(&c->completed_wb);if(c->fd>=0)close(c->fd);c->fd=-1;c->protocol=0;original_aec_release(&c->ae);original_gamma_destroy(&c->gamma);c->gamma_frame=c->gamma_sequence=0;c->gamma_ready=0;}
 int main(int argc,char **argv){
  if(argc!=3||strlen(argv[1])>=100)return 64;front_mode=atoi(argv[2]);if(front_mode<0||front_mode>1)return 64;
  if(strcmp(argv[1],front_mode?"/data/vendor/camera/windows-awb-front.sock":"/data/vendor/camera/windows-awb-rear.sock")&&strncmp(argv[1],"/data/vendor/camera/talkman-awb-test-",37))return 64;
@@ -91,6 +95,21 @@ int main(int argc,char **argv){
     const int use_re16=re16;
     const uint64_t now=wb_monotonic_us();
     const int reset=!c->protocol||c->wb.re16_controls!=use_re16;
+    const int flash=q->wb.version==TALKMAN_AWB_FLASH_VERSION;
+    int enabled=!front_mode&&__system_property_get(FLASH_AWB_PROP,value)==1&&value[0]=='1';
+    if(reset||!enabled){free(c->ambient);c->ambient=NULL;}
+    if(flash){
+     if(!complete_reply||!c->ambient||!flash_valid(&q->wb,c->ambient->frame,front_mode)||
+        memcmp(c->ambient->geometry,&q->wb.grid,sizeof(c->ambient->geometry))||
+        now<c->ambient->time||now-c->ambient->time>FLASH_REF_US){
+      close_math_client(c);continue;
+     }
+     c->ambient->mix=q->wb.kelvin;
+     c->wb.flash=c->ambient;
+     /* Only validated standalone AUTO reaches the normal v2 validator.
+      * AEC, Kelvin, gamma and face packets cannot select this route. */
+     q->wb.version=TALKMAN_AWB_VERSION;q->wb.kelvin=q->wb.reserved=0;
+    }
     if(reset){
      int status=c->wb.tuning?original_awb_reset(&c->wb):original_awb_construct(&c->wb);
      if(status){close_math_client(c);continue;}
@@ -105,6 +124,24 @@ int main(int argc,char **argv){
     c->wb.startup_no_iir=fast;
     talkman_completed_awb_reset(&c->completed_wb);
     struct talkman_awb_reply r={.magic=q->wb.magic,.sequence=q->wb.sequence,.frame=q->wb.frame};r.status=original_awb_frame(&c->wb,&q->wb,&r);
+    c->wb.flash=NULL;
+    if(flash){
+     const uint32_t *out=(const uint32_t *)(c->wb.adapter+8);
+     __android_log_print(ANDROID_LOG_INFO,"TalkmanWindowsAWB",
+        "RE16_FLASH_AWB_SOLVE frame=%u ref=%u mix=%u/%u impact=%d echo=%u/%u skip=%u status=%u",
+        q->wb.frame,c->ambient->frame,c->ambient->mix&255,c->ambient->mix>>8,
+        (int)out[20],out[21],out[22],*(uint8_t *)(c->wb.adapter+0x78),r.status);
+    }else if(enabled){
+     if(!c->ambient)c->ambient=calloc(1,sizeof(*c->ambient));
+     if(c->ambient){
+      c->ambient->frame=0;
+      if(!r.status&&!q->wb.windows_mode){
+       memcpy(c->ambient->geometry,&q->wb.grid,sizeof(c->ambient->geometry));
+       flash_save(c->ambient,(const void *)(c->wb.statistics+0x6a8));
+       c->ambient->frame=q->wb.frame;c->ambient->time=now;
+      }
+     }
+    }
     if(!r.status)talkman_completed_awb_record(&c->completed_wb,front_mode,&q->wb,&r,(const uint8_t *)(c->wb.adapter+8));
     c->gamma_frame=c->gamma_sequence=0;c->gamma_ready=0;
     if(!r.status){
@@ -117,9 +154,14 @@ int main(int argc,char **argv){
      talkman_completed_awb_get(&c->completed_wb,&query,&full);
      if(send(c->fd,&full,sizeof(full),MSG_NOSIGNAL)!=sizeof(full))close_math_client(c);
     }else if(send(c->fd,&r,sizeof(r),MSG_NOSIGNAL)!=sizeof(r))close_math_client(c);
-   }else if(size==sizeof(q->ae)&&q->ae.magic==TALKMAN_AEC_MAGIC){
+    /* A flash adapter must never seed the next preview or Kelvin result. */
+    if(flash&&c->fd>=0)close_math_client(c);
+   }else if(size==sizeof(q->ae)&&(q->ae.magic==TALKMAN_AEC_MAGIC||q->ae.magic==TALKMAN_AEC_FRAME_MAGIC)){
+    const int framed=q->ae.magic==TALKMAN_AEC_FRAME_MAGIC;
+    q->ae.magic=TALKMAN_AEC_MAGIC;
+    struct talkman_micopt_packet packet={0};
     if(c->protocol&&c->protocol!=2){close_math_client(c);continue;}c->protocol=2;
-    struct talkman_aec_reply r={.magic=q->ae.magic,.sequence=q->ae.sequence,.frame=q->ae.statistics.frame,.profile=q->ae.profile,.generation=q->ae.generation,.epoch=q->ae.epoch};r.status=original_aec_frame(&c->ae,&q->ae,&r,&c->gamma_descriptor);
+    struct talkman_aec_reply r={.magic=q->ae.magic,.sequence=q->ae.sequence,.frame=q->ae.statistics.frame,.profile=q->ae.profile,.generation=q->ae.generation,.epoch=q->ae.epoch};r.status=original_aec_frame(&c->ae,&q->ae,&r,&c->gamma_descriptor,framed?&packet.lut:NULL);
     c->gamma_frame=c->gamma_sequence=0;c->gamma_ready=0;
     if(!r.status&&!q->ae.locked&&!q->ae.tail_reserved&&c->gamma_descriptor==1&&talkman_gamma_live_ev_enabled()){
      float ev;
@@ -132,7 +174,9 @@ int main(int argc,char **argv){
     const int tone_live=tone_re16_live_enabled();
     if(tone_live&&!q->ae.tail_reserved)
      original_tone_shadow_frame(&c->ae.tone_shadow,&q->ae,&r);
-    if(send(c->fd,&r,sizeof(r),MSG_NOSIGNAL)!=sizeof(r))close_math_client(c);
+    packet.ae=r;
+    size_t bytes=framed?sizeof(packet):sizeof(packet.ae);
+    if(send(c->fd,&packet,bytes,MSG_NOSIGNAL)!=(ssize_t)bytes)close_math_client(c);
     else if(!tone_live&&!q->ae.tail_reserved)
      original_tone_shadow_frame(&c->ae.tone_shadow,&q->ae,&r);
    }else close_math_client(c);

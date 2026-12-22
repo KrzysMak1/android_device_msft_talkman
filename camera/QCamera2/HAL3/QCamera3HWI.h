@@ -125,6 +125,8 @@ public:
     QCamera3HardwareInterface(uint32_t cameraId,
             const camera_module_callbacks_t *callbacks);
     virtual ~QCamera3HardwareInterface();
+    uint64_t yboostGain() const { return __atomic_load_n(&mYBoostGain, __ATOMIC_RELAXED); }
+    uint32_t cameraId() const { return mCameraId; }
     static void camEvtHandle(uint32_t camera_handle, mm_camera_event_t *evt,
                                           void *user_data);
     int openCamera(struct hw_device_t **hw_device);
@@ -184,9 +186,10 @@ public:
     bool needReprocess(uint32_t postprocess_mask);
     bool needJpegRotation();
     bool talkmanHalArcEnabled() const;
+    uint32_t talkmanCameraId() const { return mCameraId; }
     /* R02: true when the still crop (sensor output coords) maps to the whole
      * active array, i.e. no digital zoom. */
-    bool talkmanFullFieldOfView(metadata_buffer_t *metadata);
+    bool talkmanFullFieldOfView(metadata_buffer_t *metadata, float *rearZoom = nullptr);
     cam_denoise_process_type_t getWaveletDenoiseProcessPlate();
 
     void captureResultCb(mm_camera_super_buf_t *metadata,
@@ -248,6 +251,7 @@ private:
 
     camera3_device_t   mCameraDevice;
     uint32_t           mCameraId;
+    uint64_t mYBoostGain = 0; // high word = driver frame, low word = total Q8
     mm_camera_vtbl_t  *mCameraHandle;
     bool               mCameraOpened;
     int                mOwnerNoiseProfile;
@@ -271,6 +275,9 @@ private:
     bool mStillOverride;
     bool mArcLscOverride;
     uint32_t mArcLscRequestedMode = CAM_LENS_SHADING_MAP_MODE_OFF;
+    bool mTalkmanTnrActive;
+    int32_t mTalkmanTnrDiagLastParmCds;
+    int32_t mTalkmanTnrDiagLastMetaCds;
     uint64_t mStillStreamFloorUs;
     bool mFirstConfiguration;
     bool mFlush;

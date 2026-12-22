@@ -36,7 +36,7 @@ tests verify identical first results and stable original allocation counts.
 
 Native AWB mode/lock controls are actual Q3A/AWB operations2/4. Header+12
 is0 for Camera1 live updates and1 for cached/Camera2 controls; both are accepted. A lock retains
-the last really applied original gains and CCT. Unmapped manual modes, flash/LED,
+the last really applied original gains and CCT. Unmapped manual modes, flash/LED by default,
 unsupported sensors/grids, stale/invalid inputs and unavailable workers retain
 the native path. Existing original color, lens shading, rear AF and sensor
 register settings remain unchanged. The front library only adds a read-only
@@ -178,3 +178,13 @@ checkpoint bridge. The retained corrected fixture instead uses the actual
 unbound warm-fluorescent CONTROL mode4 from cam_types.h; production code was
 not weakened to satisfy the obsolete fixture. All public Camera1/2, WB/gamma/
 Kelvin regressions pass after the install. Evidence: full-plan/full-awb/full-applied.
+
+F6 (opt-in): persist.vendor.camera.talkman.re16.flashawb=1 with hillflash=1
+uses a single fresh E7 main pulse (stage 2, mode 2) during rear AUTO LED
+estimation. The bridge reads status/mix/status on its math thread. Protocol
+v5 carries Q8 RG/BG and the previous ambient frame ID. The worker pairs
+normalized statistics from that connection, bypasses spectrum reconstruction
+and feeds the original NIPS flash-impact solver. Only a positive impact,
+matching echo and non-skipped result qualify. After flash the adapter resets.
+The row is nominal, before current limiting. Timing is approximate and no
+physical image or ARC correspondence is claimed. Other cases stay native.

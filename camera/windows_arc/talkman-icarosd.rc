@@ -2,7 +2,7 @@ service talkman-icarosd /vendor/bin/talkman-icarosd
     class late_start
     user camera
     group camera
-    seclabel u:r:camera:s0
+    seclabel u:r:talkman_arc:s0
     disabled
     restart_period 5
 

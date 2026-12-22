@@ -442,7 +442,10 @@ def stage_lumia(ctx, paths, fwrepo):
             if all(files):
                 try:
                     data = wintables.GENERATORS[k[2]](*[open(f, 'rb').read() for f in files])
-                except (ValueError, struct.error, IndexError) as e:
+                except ImportError:
+                    ctx.note('%s: the Python package "unicorn" is missing. Install it with: '
+                             'python3 -m pip install --target extract/.pylib unicorn   (then run again)' % r.path)
+                except (ValueError, RuntimeError, struct.error, IndexError) as e:
                     ctx.note('%s: %s' % (r.path, e))
         elif k[1] == 'cdata':
             # win:cdata:<file> - a Windows file written as the C source the ROM is built from

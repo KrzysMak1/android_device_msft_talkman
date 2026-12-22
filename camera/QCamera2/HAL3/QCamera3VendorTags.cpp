@@ -97,7 +97,9 @@ vendor_tag_info_t qcamera3_lumia_camera[QCAMERA3_LUMIA_CAMERA_END - QCAMERA3_LUM
     { "kelvin", TYPE_INT32 },
     { "kelvinRange", TYPE_INT32 },
     { "windowsDngProfile", TYPE_BYTE },
-    { "dngWin", TYPE_BYTE }
+    { "dngWin", TYPE_BYTE },
+    { "zslTriggerTime", TYPE_INT64 },
+    { "zslAppState", TYPE_INT32 }
 };
 
 vendor_tag_info_t *qcamera3_tag_info[QCAMERA3_SECTIONS_END -
@@ -129,7 +131,9 @@ uint32_t qcamera3_all_tags[] = {
     (uint32_t)QCAMERA3_LUMIA_KELVIN,
     (uint32_t)QCAMERA3_LUMIA_KELVIN_RANGE,
     (uint32_t)QCAMERA3_LUMIA_WINDOWS_DNG_PROFILE,
-    (uint32_t)QCAMERA3_LUMIA_DNG_WIN
+    (uint32_t)QCAMERA3_LUMIA_DNG_WIN,
+    (uint32_t)QCAMERA3_LUMIA_ZSL_TRIGGER_TIME,
+    (uint32_t)QCAMERA3_LUMIA_ZSL_APP_STATE
 };
 
 const vendor_tag_ops_t* QCamera3VendorTags::Ops = NULL;

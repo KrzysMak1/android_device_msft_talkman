@@ -9,6 +9,8 @@ exact text of the header the ROM is built with (checked against sha256-manifest.
   ltm_luts_h            camera/windows_gamma/windows_ltm_luts.h     <- qccamcore8992.sys
   cpp_re16_data_h       vendor/msft/talkman/talkman_cpp_re16_data.h <- qccamrearsensor_primarySMIApp8992.sys
   pdaf_dcc_regs_h       camera/sensors/imx230_long_exposure/pdaf_dcc_regs.h <- 0AEACA05.dcc (rear camera tuning)
+  (wingen.py, run through GENERATORS) talkman_cpp_n1_data.h, talkman_isp_demosaic_data.h
+  and talkman_yboost_curve.h
 
 Nothing from Windows is stored in the repository.
 """
@@ -257,7 +259,17 @@ def pdaf_dcc_regs_h(rear_dcc):
     return ('\n'.join(out) + '\n').encode('ascii')
 
 
+def _wingen(name):
+    def run(*files):
+        import wingen                  # needs the Python package "unicorn" for cpp/demosaic
+        return getattr(wingen, name)(*files)
+    return run
+
+
 GENERATORS = {
+    'cppn1': _wingen('cpp_n1_data_h'),
+    'demosaic': _wingen('isp_demosaic_data_h'),
+    'yboost': _wingen('yboost_curve_h'),
     'ducati': ducati_dcc_tables_h,
     'gamma': base_gamma_data_h,
     'tone': tone_axis_h,

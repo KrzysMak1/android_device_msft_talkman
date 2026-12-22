@@ -94,24 +94,65 @@ static int pick_with_windows_policy(void *context, unsigned *index)
     unsigned dcc = win_candidate(role, width, height, fps100);
     unsigned native = *index;
     if (native_modes_installed) {
-        /* Preserve the original HFR and HDR decisions (Clark slots 4–6). */
-        unsigned chosen = native < 4 ? win_native_dcc(mask, width, height, fps100, hfr) : 0;
-        const struct talkman_native_mode *mode = talkman_native_mode(chosen);
-        const int binned = mode && mode->binning == 2;
-        /* Binned preview off (property, unknown variant or a tripped guard):
-         * keep Clark's own choice for the request. */
-        if (binned && !__atomic_load_n(&native_preview_active, __ATOMIC_ACQUIRE))
-            mode = 0;
-        *index = mode ? mode->slot : native >= 7 ? 0 : native;
-        if (mode && binned)
-            native_preview_arm();
-        __android_log_print(ANDROID_LOG_INFO, TAG,
-            "NATIVEMODES_PICK req=%ux%u mask=0x%x fps100=%u hfr=%u native=%u slot=%u dcc=%u"
-            " preview=%s",
-            width, height, mask, fps100, hfr, native, *index,
-            mode ? mode->dcc : *index == 2 ? 2 : 0,
-            binned && mode ? native_preview_name(native_preview_variant) :
-            binned ? "inactive" : "-");
+        const int ext_level = __atomic_load_n(&re16_native_level, __ATOMIC_ACQUIRE);
+        if (ext_level > 0) {
+            /* Preserve Clark RAW10 iHDR (slot 5) when Clark requested iHDR (5/6),
+             * because Windows 0xFF11 RAW14 iHDR is unsupported by VFE44 and skipped
+             * by Windows itself. */
+            if (native == 5 || native == 6) {
+                *index = 5;
+                __android_log_print(ANDROID_LOG_INFO, TAG,
+                    "RE16_NATIVEMODES_PICK level=%d req=%ux%u mask=0x%x fps100=%u hfr=%u "
+                    "native=%u slot=5 dcc=0 ihdr_fallback=1",
+                    ext_level, width, height, mask, fps100, hfr, native);
+            } else {
+                const unsigned chosen = win_native_dcc_ext(mask, width, height, fps100, hfr, ext_level);
+                const struct talkman_native_mode *mode = talkman_native_any_mode(chosen);
+                const int dpcm_cap = talkman_native_is_dpcm_mode(mode);
+                const int preview_ok = __atomic_load_n(&native_preview_active, __ATOMIC_ACQUIRE);
+                if (dpcm_cap && !preview_ok) {
+                    if (chosen == 14) {
+                        *index = 4; /* preserved Clark HFR RAW10 */
+                        mode = 0;
+                    } else {
+                        mode = 0;
+                    }
+                }
+                if (mode) {
+                    *index = mode->slot;
+                    if (dpcm_cap)
+                        native_preview_arm();
+                } else if (chosen != 14) {
+                    *index = native == 0 ? 0 : native == 4 ? 4 : 2;
+                }
+                __android_log_print(ANDROID_LOG_INFO, TAG,
+                    "RE16_NATIVEMODES_PICK level=%d req=%ux%u mask=0x%x fps100=%u hfr=%u "
+                    "native=%u slot=%u dcc=%u variant=%s",
+                    ext_level, width, height, mask, fps100, hfr, native, *index,
+                    mode ? mode->dcc : (*index == 2 ? 2 : *index == 0 ? 1 : 0),
+                    dpcm_cap && mode ? native_preview_name(native_preview_variant) :
+                    dpcm_cap ? "inactive" : "-");
+            }
+        } else {
+            /* Legacy persist.camera.talkman.nativemodes=1 path unchanged. */
+            unsigned chosen = native < 4 ? win_native_dcc(mask, width, height, fps100, hfr) : 0;
+            const struct talkman_native_mode *mode = talkman_native_mode(chosen);
+            const int binned = mode && mode->binning == 2;
+            /* Binned preview off (property, unknown variant or a tripped guard):
+             * keep Clark's own choice for the request. */
+            if (binned && !__atomic_load_n(&native_preview_active, __ATOMIC_ACQUIRE))
+                mode = 0;
+            *index = mode ? mode->slot : native >= 7 ? 0 : native;
+            if (mode && binned)
+                native_preview_arm();
+            __android_log_print(ANDROID_LOG_INFO, TAG,
+                "NATIVEMODES_PICK req=%ux%u mask=0x%x fps100=%u hfr=%u native=%u slot=%u dcc=%u"
+                " preview=%s",
+                width, height, mask, fps100, hfr, native, *index,
+                mode ? mode->dcc : *index == 2 ? 2 : 0,
+                binned && mode ? native_preview_name(native_preview_variant) :
+                binned ? "inactive" : "-");
+        }
     } else {
         int still = win_exact_still(mask, width, height, dcc, hfr, fps100);
         if (still >= 0 && (native == 0 || native == 2) &&
@@ -157,12 +198,27 @@ static void register_roi_tables(const struct ducati_sensor_lib *lib)
         };
         register_tables(&tables);
     }
+    if (__atomic_load_n(&re16_native_level, __ATOMIC_ACQUIRE) > 0) {
+        talkman_roi_register_ext_fn register_ext = (talkman_roi_register_ext_fn)
+                dlsym(observer, "talkman_sensor_roi_tables_ext_v1");
+        if (register_ext) {
+            const struct talkman_roi_tables_ext ext = {
+                .crop16 = lib->resolutions.setting[talkman_native_ext_mode(16)->slot].regs,
+                .crop17 = lib->resolutions.setting[talkman_native_ext_mode(17)->slot].regs,
+                .crop15 = lib->resolutions.setting[talkman_native_ext_mode(15)->slot].regs,
+            };
+            register_ext(&ext);
+        }
+    }
     dlclose(observer);
 }
 
 void talkman_winmodes_install(struct ducati_sensor_lib *lib, uintptr_t base)
 {
-    const int native = property_get_bool(TALKMAN_NATIVE_MODES_PROP, 0);
+    char re16_val[PROPERTY_VALUE_MAX];
+    property_get(TALKMAN_RE16_NATIVE_MODES_PROP, re16_val, "0");
+    const int ext_level = talkman_re16_nativemodes_parse(re16_val);
+    const int native = ext_level > 0 || property_get_bool(TALKMAN_NATIVE_MODES_PROP, 0);
     if (!native && !property_get_bool("persist.camera.talkman.winmodes", 0))
         return;
 
@@ -191,9 +247,10 @@ void talkman_winmodes_install(struct ducati_sensor_lib *lib, uintptr_t base)
     char binned[PROPERTY_VALUE_MAX];
     property_get("persist.camera.talkman.winmodes_binned", binned, "0");
     if (native) {
-        __atomic_store_n(&native_modes_installed, !install_native_modes(lib), __ATOMIC_RELEASE);
+        __atomic_store_n(&native_modes_installed, !install_native_modes(lib, ext_level), __ATOMIC_RELEASE);
         __android_log_print(native_modes_installed ? ANDROID_LOG_INFO : ANDROID_LOG_WARN,
-            TAG, "NATIVEMODES_INIT installed=%d inck=24000000", native_modes_installed);
+            TAG, "NATIVEMODES_INIT installed=%d re16_level=%d inck=24000000",
+            native_modes_installed, ext_level);
         if (native_modes_installed)
             register_roi_tables(lib);
         if (!native_modes_installed && !property_get_bool("persist.camera.talkman.winmodes", 0))

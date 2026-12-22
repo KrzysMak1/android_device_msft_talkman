@@ -62,6 +62,14 @@ static void af_measure_pd_diagnostic(const uint8_t *raw, uint32_t identity,
  }
 }
 
+static inline int af_native_modes_requested(void)
+{
+ if (af_pd_property(TALKMAN_NATIVE_MODES_PROP))
+  return 1;
+ char value[PROP_VALUE_MAX] = {0};
+ __system_property_get(TALKMAN_RE16_NATIVE_MODES_PROP, value);
+ return talkman_re16_nativemodes_parse(value) > 0;
+}
 static void af_measure_pd_event(struct af_measure_port *m,const void *event,uint32_t identity)
 {
  const void *divert=(const void *)(uintptr_t)get32(event,20);
@@ -78,12 +86,15 @@ static void af_measure_pd_event(struct af_measure_port *m,const void *event,uint
  }
  /* On Clark +4 may also be the inline plane array. USERPTR is the
   * shared fd for this queue. Check the completed, CPU-readable branch. */
- const int native_rdi=af_pd_property(TALKMAN_NATIVE_MODES_PROP)&&
+ const int native_rdi=af_native_modes_requested()&&
      af_pd_property(TALKMAN_NATIVE_PDAF_PROP);
  int native_capacity=0;
- if(native_rdi)
+ if(native_rdi){
   for(unsigned i=0;i<TALKMAN_NATIVE_MODE_COUNT;++i)
    native_capacity|=capacity==4*talkman_native_modes[i].width;
+  for(unsigned i=0;i<TALKMAN_NATIVE_EXT_MODE_COUNT;++i)
+   native_capacity|=capacity==4*talkman_native_ext_modes[i].width;
+ }
  int mapped=frame&&raw&&(uintptr_t)raw%4096==0&&
      buffer.type==V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE&&
      buffer.memory==V4L2_MEMORY_USERPTR&&buffer.length==1&&buffer.m.planes&&
@@ -257,7 +268,7 @@ static int af_measure_attach_hist(struct af_live *s,struct af_request *q){
  }
  if(f){q->flags|=32u;memcpy(&q->histogram,&f->histogram,sizeof(q->histogram));attached=1;}
  if(rgb&&s->rgb_wire){
-  if(s->rgb_reports<8&&af_pd_property(TALKMAN_NATIVE_MODES_PROP)){
+  if(s->rgb_reports<8&&af_native_modes_requested()){
    uint64_t count=0,sum=0;
    for(unsigned i=0;i<rgb->grid.h*rgb->grid.v;++i){
     count+=rgb->grid.count[0][i];

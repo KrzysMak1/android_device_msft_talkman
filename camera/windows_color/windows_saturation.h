@@ -49,7 +49,7 @@ static inline float windows_vibrance_interp_u16(const uint16_t *xs, const uint16
     return (float)ys[n - 1] / 100.0f;
 }
 
-static inline void windows_vibrance_dcc_params(unsigned sensor, uint32_t ag_q8,
+static inline void windows_vibrance_dcc_select(int win, unsigned sensor, uint32_t ag_q8,
                                                uint32_t dg_q8, uint32_t *out_total_q8,
                                                float *out_vib_strength,
                                                float *out_skin_strength,
@@ -67,12 +67,27 @@ static inline void windows_vibrance_dcc_params(unsigned sensor, uint32_t ag_q8,
     uint32_t total_q8 = windows_vibrance_total_gain_q8(ag_q8, dg_q8);
     if (out_total_q8)
         *out_total_q8 = total_q8;
-    if (out_vib_strength)
-        *out_vib_strength = windows_vibrance_interp_u16(gain_steps, vib_strength, 8u, total_q8);
-    if (out_skin_strength)
-        *out_skin_strength = windows_vibrance_interp_u16(gain_steps, skin_strength, 8u, total_q8);
+    if (win) {
+        /* Icaros 0x100cf2c4 -> 0x100ce082..a8: first unsigned knot
+         * >= the truncated gain product, or the last entry on overflow. */
+        unsigned i = 0;
+        while (i < 7 && total_q8 > gain_steps[i]) ++i;
+        if (out_vib_strength) *out_vib_strength = vib_strength[i] / 100.f;
+        if (out_skin_strength) *out_skin_strength = skin_strength[i] / 100.f;
+    } else {
+        if (out_vib_strength)
+            *out_vib_strength = windows_vibrance_interp_u16(gain_steps, vib_strength, 8u, total_q8);
+        if (out_skin_strength)
+            *out_skin_strength = windows_vibrance_interp_u16(gain_steps, skin_strength, 8u, total_q8);
+    }
     if (out_yboost_sat)
         *out_yboost_sat = windows_sat_gain(sensor, total_q8);
+}
+
+static inline void windows_vibrance_dcc_params(unsigned sensor, uint32_t ag_q8,
+        uint32_t dg_q8, uint32_t *total, float *vib, float *skin, float *sat)
+{
+    windows_vibrance_dcc_select(0, sensor, ag_q8, dg_q8, total, vib, skin, sat);
 }
 
 /* Legacy winsat=1 helper (kept strictly for re16.vibrance=0 backwards compatibility).

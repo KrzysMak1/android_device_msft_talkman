@@ -9,9 +9,19 @@
 #include "../sensors/imx230_long_exposure/native_ready.h"
 #include "../sensors/imx230_long_exposure/winmodes_policy.h"
 
+static inline int talkmanRe16NativeModesLevel(unsigned cameraId)
+{
+ if (cameraId != 0)
+  return 0;
+ char value[PROPERTY_VALUE_MAX] = {0};
+ property_get(TALKMAN_RE16_NATIVE_MODES_PROP, value, "0");
+ return talkman_re16_nativemodes_parse(value);
+}
+
 static inline bool talkmanNativeModes(unsigned cameraId)
 {
- return cameraId == 0 && property_get_bool(TALKMAN_NATIVE_MODES_PROP, false);
+ return cameraId == 0 && (talkmanRe16NativeModesLevel(cameraId) > 0 ||
+     property_get_bool(TALKMAN_NATIVE_MODES_PROP, false));
 }
 
 /* The property alone is a request. The sensor library (another process)
@@ -24,10 +34,18 @@ static inline bool talkmanNativeModesReady(unsigned cameraId)
 }
 
 /* Same predicate as the sensor-side picker for a still: the HAL treats a
- * JPEG as native exactly when the wrapper would choose DCC 2 or 3. */
+ * JPEG as native exactly when the wrapper would choose DCC 2 or 3 (or DCC 1 /
+ * 2x center-crop DCC 16/17 when re16.nativemodes is active). */
 static inline bool talkmanNativeStillSize(unsigned width, unsigned height)
 {
  return win_native_dcc(WIN_STREAM_SNAPSHOT, width, height, 0, 0) != 0;
+}
+
+static inline bool talkmanNativeStillSizeForLevel(unsigned width, unsigned height, int re16Level)
+{
+ if (re16Level <= 0)
+  return talkmanNativeStillSize(width, height);
+ return win_native_dcc_ext(WIN_STREAM_SNAPSHOT, width, height, 0, 0, re16Level) != 0;
 }
 /* Windows CPropertiesEA ctor 42e596..42e5a6: exposure compensation range
  * -18/6..+18/6 (+-3 EV) in 1/6 steps (GetExposureCompensationRange, vtable

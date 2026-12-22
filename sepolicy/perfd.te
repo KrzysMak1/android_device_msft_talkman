@@ -20,6 +20,7 @@ allow perfd proc_kernel_sched:file rw_file_perms;
 
 # allow writing to /sys/devices/system/cpu/*
 allow perfd sysfs_devices_system_cpu:file rw_file_perms;
+allow perfd sysfs_cpu_scaling_min_freq:file rw_file_perms;
 
 # access to /sys/module/lpm_levels/parameters/sleep_disabled
 allow perfd sysfs_power_management:file w_file_perms;

@@ -48,6 +48,10 @@
 #include "talkman_raw10.h"
 #include "talkman_dpcm.h"
 #include "talkman_frame_diag.h"
+#include "talkman_clarity.h"
+#include "talkman_yboost.h"
+#include <new>
+#include <time.h>
 #include <pthread.h>
 
 using namespace android;
@@ -579,6 +583,89 @@ QCamera3RegularChannel::QCamera3RegularChannel(uint32_t cam_handle,
  *==========================================================================*/
 QCamera3RegularChannel::~QCamera3RegularChannel()
 {
+    delete mClarity;
+    delete mYBoost;
+}
+
+void QCamera3RegularChannel::applyYBoost(QCamera3Stream *stream, uint8_t index, uint32_t frame)
+{
+    char prop[PROPERTY_VALUE_MAX];
+    if (!mUserData || !frame || property_get(TALKMAN_YBOOST_PROP, prop, "0") != 1 ||
+            prop[0] != '1') return;
+    auto *hw = static_cast<QCamera3HardwareInterface *>(mUserData);
+    const uint64_t sample = hw->yboostGain();
+    const uint32_t source = sample >> 32, gain = uint32_t(sample);
+    const bool log = mYBoostFrames++ < 4 || !(mYBoostFrames % 120);
+    // Metadata and output callbacks run independently. Never wait on the HAL lock.
+    if (!source || frame-source > 3u) {
+        if (log) ALOGW("RE16_YBOOST skip=gain frame=%u source=%u",frame,source);
+        return;
+    }
+    cam_format_t fmt;
+    cam_frame_len_offset_t layout = {};
+    const ssize_t size = mMemory.getSize(index);
+    uint8_t *base = static_cast<uint8_t *>(mMemory.getPtr(index));
+    const auto &y = layout.mp[0];
+    const auto &uv = layout.mp[1];
+    if (!base || size <= 0 || stream->getFormat(fmt) || fmt != CAM_FORMAT_YUV_420_NV12 ||
+        stream->getFrameOffset(layout) || layout.num_planes != 2 || y.offset || uv.offset ||
+        y.width != (int)mWidth || y.height != (int)mHeight || y.stride < (int)mWidth ||
+        y.stride != uv.stride || uint64_t(y.stride)*mHeight > y.len ||
+        uint64_t(y.len)+uv.len > uint64_t(size)) {
+        if (log) ALOGW("RE16_YBOOST skip=layout frame=%u",frame);
+        return;
+    }
+    if (!mYBoost) mYBoost = new (std::nothrow) TalkmanYBoost;
+    if (!mYBoost) return;
+    int inv = mMemory.invalidateCache(index);
+    const bool cpuLine = property_get("persist.vendor.camera.talkman.re16.vibcpu",
+                                      prop, "0") == 1 && prop[0] == '1';
+    bool applied = !inv && mYBoost->apply(base+y.len,uv.len,mWidth,mHeight,uv.stride,
+                                         hw->cameraId(),gain,cpuLine);
+    int clean = applied ? mMemory.cleanInvalidateCache(index) : 0;
+    if (log) ALOGI("RE16_YBOOST camera=%u frame=%u source=%u totalQ8=%u video=%d "
+                   "applied=%d inv=%d clean=%d cpuLine=%d",hw->cameraId(),frame,source,gain,
+                   mStreamType == CAM_STREAM_TYPE_VIDEO,applied,inv,clean,cpuLine);
+}
+
+void QCamera3RegularChannel::applyPreviewClarity(QCamera3Stream *stream,
+                                                 uint8_t index, int32_t frame)
+{
+    char prop[PROPERTY_VALUE_MAX];
+    if (property_get("persist.vendor.camera.talkman.re16.clarity", prop, "0") != 1 ||
+        prop[0] != '1' || !mUserData)
+        return;
+
+    const uint32_t camera = static_cast<QCamera3HardwareInterface *>(mUserData)->cameraId();
+    cam_format_t fmt;
+    cam_frame_len_offset_t layout = {};
+    const ssize_t size = mMemory.getSize(index);
+    uint8_t *base = static_cast<uint8_t *>(mMemory.getPtr(index));
+    const auto &y = layout.mp[0];
+    const auto &uv = layout.mp[1];
+    // Only the two linear planes from mm_stream_calc_offset_preview (VENUS).
+    if (!base || size <= 0 || stream->getFormat(fmt) || fmt != PREVIEW_FORMAT ||
+        stream->getFrameOffset(layout) || layout.num_planes != 2 ||
+        y.offset || uv.offset || y.stride != uv.stride ||
+        y.width != (int)mWidth || y.height != (int)mHeight ||
+        uint64_t(y.len) + uv.len > (uint64_t)size ||
+        uint64_t(uv.stride) * (mHeight/2) > uv.len) {
+        if (!mClarityFrames++) ALOGW("RE16_CLARITY skip=layout camera=%u",camera);
+        return;
+    }
+    struct timespec begin, end;
+    clock_gettime(CLOCK_MONOTONIC, &begin);
+    if (!mClarity) mClarity = new (std::nothrow) TalkmanClarity;
+    int inv = mMemory.invalidateCache(index);
+    bool applied = !inv && mClarity &&
+        mClarity->apply(base,size,mWidth,mHeight,y.stride,y.len,camera);
+    int clean = applied ? mMemory.cleanInvalidateCache(index) : 0;
+    clock_gettime(CLOCK_MONOTONIC, &end);
+    if (mClarityFrames++ < 4 || !(mClarityFrames % 120))
+        ALOGI("RE16_CLARITY camera=%u frame=%d size=%ux%u stride=%d applied=%d "
+              "grid=72x54 amount=76 inv=%d clean=%d us=%lld",
+              camera,frame,mWidth,mHeight,y.stride,applied,inv,clean,
+              (end.tv_sec-begin.tv_sec)*1000000LL+(end.tv_nsec-begin.tv_nsec)/1000);
 }
 
 /*===========================================================================
@@ -840,6 +927,15 @@ void QCamera3RegularChannel::streamCbRoutine(
     resultBuffer = (buffer_handle_t *)mMemory.getBufferHandle(frameIndex);
     resultFrameNumber = mMemory.getFrameNumber(frameIndex);
     stream->logWineisBuffer(resultFrameNumber, *super_frame->bufs[0]);
+    if (resultFrameNumber >= 0 && resultBuffer && mStreamType == CAM_STREAM_TYPE_PREVIEW &&
+            mCamera3Stream->stream_type == CAMERA3_STREAM_OUTPUT &&
+            mCamera3Stream->format == HAL_PIXEL_FORMAT_IMPLEMENTATION_DEFINED)
+        applyPreviewClarity(stream, frameIndex, resultFrameNumber);
+    if (resultFrameNumber >= 0 && resultBuffer &&
+            (mStreamType == CAM_STREAM_TYPE_PREVIEW || mStreamType == CAM_STREAM_TYPE_VIDEO) &&
+            mCamera3Stream->stream_type == CAMERA3_STREAM_OUTPUT &&
+            mCamera3Stream->format == HAL_PIXEL_FORMAT_IMPLEMENTATION_DEFINED)
+        applyYBoost(stream, frameIndex, super_frame->bufs[0]->frame_idx);
 
     if (mCamera3Stream->format == HAL_PIXEL_FORMAT_RAW16 ||
             mCamera3Stream->format == HAL_PIXEL_FORMAT_RAW_OPAQUE) {
@@ -1028,6 +1124,13 @@ void QCamera3RawChannel::streamCbRoutine(
                         QCamera3Stream * stream)
 {
     ATRACE_CALL();
+    char shot[PROPERTY_VALUE_MAX];
+    if (property_get("persist.vendor.camera.talkman.re16.shottime", shot, "0") == 1 && shot[0]=='1') {
+        struct timespec t;
+        clock_gettime(CLOCK_MONOTONIC, &t);
+        ALOGI("RE16_SHOT_TIME stage=raw_hal us=%lld frame=%u",
+              (long long)t.tv_sec*1000000+t.tv_nsec/1000, super_frame->bufs[0]->frame_idx);
+    }
     /* Move this back down once verified */
     if (mRawDump)
         dumpRawSnapshot(super_frame->bufs[0]);
@@ -1330,6 +1433,13 @@ void QCamera3RawDumpChannel::streamCbRoutine(mm_camera_super_buf_t *super_frame,
     if (mRawDump)
         dumpRawSnapshot(super_frame->bufs[0]);
 
+    char shot[PROPERTY_VALUE_MAX];
+    if (property_get("persist.vendor.camera.talkman.re16.shottime", shot, "0") == 1 && shot[0]=='1') {
+        struct timespec t;
+        clock_gettime(CLOCK_MONOTONIC, &t);
+        ALOGI("RE16_SHOT_TIME stage=raw_hal us=%lld frame=%u",
+              (long long)t.tv_sec*1000000+t.tv_nsec/1000, super_frame->bufs[0]->frame_idx);
+    }
     QCamera3Stream *rawStream = getStreamByIndex(0);
     if (talkmanArcEnabled() && rawStream != NULL && mMemory != NULL) {
         mm_camera_buf_def_t *frame = super_frame->bufs[0];
@@ -1344,9 +1454,15 @@ void QCamera3RawDumpChannel::streamCbRoutine(mm_camera_super_buf_t *super_frame,
         const ssize_t allocation = mMemory->getSize(frame->buf_idx);
         if (allocation > 0 && (size_t)allocation < capacity) capacity = (size_t)allocation;
         const int64_t rawTs = (int64_t)frame->ts.tv_sec * 1000000000LL + frame->ts.tv_nsec;
-        talkmanArcStoreRaw(0, frame->frame_idx, rawTs, (const uint8_t *)frame->buffer, capacity,
-                (uint32_t)dim.width, (uint32_t)dim.height,
-                (uint32_t)offset.mp[0].stride_in_bytes);
+        if (talkmanZslProp() > 0) {
+            talkmanZslStoreRaw(0, frame->frame_idx, rawTs, (const uint8_t *)frame->buffer, capacity,
+                    (uint32_t)dim.width, (uint32_t)dim.height,
+                    (uint32_t)offset.mp[0].stride_in_bytes);
+        } else {
+            talkmanArcStoreRaw(0, frame->frame_idx, rawTs, (const uint8_t *)frame->buffer, capacity,
+                    (uint32_t)dim.width, (uint32_t)dim.height,
+                    (uint32_t)offset.mp[0].stride_in_bytes);
+        }
     }
 
     bufDone(super_frame);

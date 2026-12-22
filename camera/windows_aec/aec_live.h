@@ -16,4 +16,6 @@ int talkman_windows_aec_tone_sample_v1(unsigned profile,uint32_t session,uint32_
 struct talkman_re16_la40_lut;
 /* E5 LUKA 19: ContrastLUTY of the original MICOPT step, published by the AEC worker (persist.vendor.camera.talkman.re16.la40=1). */
 int talkman_windows_aec_contrast_lut_v1(struct talkman_re16_la40_lut *out);
+/* F7: exact native SOF selected by the currently active AEC session. */
+int talkman_windows_aec_contrast_lut_v2(uint32_t sof,uint64_t pix_us,struct talkman_re16_la40_lut *out);
 #endif

@@ -3628,6 +3628,30 @@ int32_t QCamera2HardwareInterface::ledStrobeStart()
         }
     }
 
+    /* F9 (pkt 22): Windows red-eye pre-pulse train (qccamcore 0x41e2dc +
+     * Chromatix+0xe400..0xe414: 4 pulses x 100 ms ON / 15 ms OFF + 300 ms).
+     * Opt-in behind persist.vendor.camera.talkman.re16.redeye=1 (default 0).
+     * Driven via QCameraTorch::setTorch so kernel hill_stage/max_level caps apply. */
+    if (property_get_bool("persist.vendor.camera.talkman.re16.redeye", 0) &&
+            mParameters.isRedeyeReductionEnabled()) {
+        const talkman_flash::redeye_tuning t = talkman_flash::win_redeye_tuning();
+        ALOGI("RE16_REDEYE_START pulses=%d on_ms=%d off_ms=%d post_ms=%d",
+                talkman_flash::redeye_pulse_count(t), t.on_ms, t.off_ms, t.post_ms);
+        int pulses = 0;
+        int reRc = talkman_flash::redeye_run(
+                t, true, true, true,
+                [](bool on) -> int { return QCameraTorch::setTorch(on); },
+                [](int ms) { if (ms > 0) usleep((useconds_t)ms * 1000u); },
+                &pulses);
+        ALOGI("RE16_REDEYE_DONE pulses=%d rc=%d", pulses, reRc);
+        if (reRc != 0) {
+            // Do not request another ON after a failed pulse or OFF.
+            (void)QCameraTorch::setTorch(false);
+            pthread_mutex_unlock(&m_ledStrobeLock);
+            return UNKNOWN_ERROR;
+        }
+    }
+
     int32_t rc = QCameraTorch::setTorch(true);
     if (rc != 0) {
         ALOGE("%s: led strobe: cannot light led:flash_torch (%d)", __func__, rc);

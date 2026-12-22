@@ -46,6 +46,42 @@ on property:vendor.camera.talkman.streaming=0
 on property:persist.vendor.camera.talkman.re16.camcpu=1 && property:vendor.camera.talkman.streaming=1
     write /dev/cpuset/talkman-camera/cpus 0-2,4-5
 
+# N5/N5b (pkt 24): transient CPU/GPU clock floor during ARC still processing only.
+# Zero-impact guarantee when re16.arcworker=0: none of these triggers fire unless
+# arcworker=1 or arcboost=1 (never written when arcworker=0), so powerhint HAL's
+# min_pwrlevel / scaling_min_freq are untouched on the default prop=0 path.
+# Coordinates with re16.camcpu: never alters talkman-camera cpuset and never
+# raises scaling_max_freq or kgsl max_pwrlevel (thermal-engine caps stay intact).
+on property:persist.vendor.camera.talkman.re16.arcworker=1 && property:vendor.camera.talkman.arcboost=1
+    write /sys/devices/system/cpu/cpu0/cpufreq/scaling_min_freq 1248000
+    write /sys/devices/system/cpu/cpu4/cpufreq/scaling_min_freq 1248000
+    write /sys/class/kgsl/kgsl-3d0/min_pwrlevel 2
+
+on property:persist.vendor.camera.talkman.re16.arcworker=1 && property:vendor.camera.talkman.arcboost=0
+    write /sys/devices/system/cpu/cpu0/cpufreq/scaling_min_freq 384000
+    write /sys/devices/system/cpu/cpu4/cpufreq/scaling_min_freq 384000
+    write /sys/class/kgsl/kgsl-3d0/min_pwrlevel 5
+
+# One-shot reset if arcworker transitions 1->0 while a boost was active.
+on property:persist.vendor.camera.talkman.re16.arcworker=0 && property:vendor.camera.talkman.arcboost=1
+    write /sys/devices/system/cpu/cpu0/cpufreq/scaling_min_freq 384000
+    write /sys/devices/system/cpu/cpu4/cpufreq/scaling_min_freq 384000
+    write /sys/class/kgsl/kgsl-3d0/min_pwrlevel 5
+    setprop vendor.camera.talkman.arcboost 0
+
+# Crash/stop recovery only when boost was actually active (arcboost=1).
+on property:vendor.camera.talkman.arcboost=1 && property:init.svc.talkman-icarosd=restarting
+    write /sys/devices/system/cpu/cpu0/cpufreq/scaling_min_freq 384000
+    write /sys/devices/system/cpu/cpu4/cpufreq/scaling_min_freq 384000
+    write /sys/class/kgsl/kgsl-3d0/min_pwrlevel 5
+    setprop vendor.camera.talkman.arcboost 0
+
+on property:vendor.camera.talkman.arcboost=1 && property:init.svc.talkman-icarosd=stopped
+    write /sys/devices/system/cpu/cpu0/cpufreq/scaling_min_freq 384000
+    write /sys/devices/system/cpu/cpu4/cpufreq/scaling_min_freq 384000
+    write /sys/class/kgsl/kgsl-3d0/min_pwrlevel 5
+    setprop vendor.camera.talkman.arcboost 0
+
 on property:init.svc.media=restarting
     restart qcamerasvr
 

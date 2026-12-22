@@ -21,12 +21,7 @@ PRODUCT_COPY_FILES += \
     vendor/msft/talkman/proprietary/vendor/lib/libadsprpc.so:$(TARGET_COPY_OUT_VENDOR)/lib/libadsprpc.so \
     vendor/msft/talkman/proprietary/vendor/lib/libchromatix_mot_imx230_common.so:$(TARGET_COPY_OUT_VENDOR)/lib/libchromatix_mot_imx230_common.so \
     vendor/msft/talkman/proprietary/vendor/lib/libchromatix_mot_imx230_common_ihdr.so:$(TARGET_COPY_OUT_VENDOR)/lib/libchromatix_mot_imx230_common_ihdr.so \
-    vendor/msft/talkman/proprietary/vendor/lib/libchromatix_mot_imx230_hfr_120.so:$(TARGET_COPY_OUT_VENDOR)/lib/libchromatix_mot_imx230_hfr_120.so \
     vendor/msft/talkman/proprietary/vendor/lib/libchromatix_mot_imx230_postproc.so:$(TARGET_COPY_OUT_VENDOR)/lib/libchromatix_mot_imx230_postproc.so \
-    vendor/msft/talkman/proprietary/vendor/lib/libchromatix_mot_imx230_snapshot_night.so:$(TARGET_COPY_OUT_VENDOR)/lib/libchromatix_mot_imx230_snapshot_night.so \
-    vendor/msft/talkman/proprietary/vendor/lib/libchromatix_mot_imx230_video_4k.so:$(TARGET_COPY_OUT_VENDOR)/lib/libchromatix_mot_imx230_video_4k.so \
-    vendor/msft/talkman/proprietary/vendor/lib/libchromatix_mot_imx230_video_ihdr.so:$(TARGET_COPY_OUT_VENDOR)/lib/libchromatix_mot_imx230_video_ihdr.so \
-    vendor/msft/talkman/proprietary/vendor/lib/libchromatix_mot_imx230_video_ihdr_4k.so:$(TARGET_COPY_OUT_VENDOR)/lib/libchromatix_mot_imx230_video_ihdr_4k.so \
     vendor/msft/talkman/proprietary/vendor/lib/libfastcvadsp_stub.so:$(TARGET_COPY_OUT_VENDOR)/lib/libfastcvadsp_stub.so \
     vendor/msft/talkman/proprietary/vendor/lib/libfastcvopt.so:$(TARGET_COPY_OUT_VENDOR)/lib/libfastcvopt.so \
     vendor/msft/talkman/proprietary/vendor/lib/libflash_sky81296.so:$(TARGET_COPY_OUT_VENDOR)/lib/libflash_sky81296.so \
@@ -141,9 +136,7 @@ PRODUCT_COPY_FILES += \
 # blobs remain provisional and do not represent converted Nokia IQ tuning.
 PRODUCT_COPY_FILES += \
     vendor/msft/talkman/proprietary/vendor/lib/libchromatix_ov5693_common.so:$(TARGET_COPY_OUT_VENDOR)/lib/libchromatix_ov5693_common.so \
-    vendor/msft/talkman/proprietary/vendor/lib/libchromatix_ov5693_postproc.so:$(TARGET_COPY_OUT_VENDOR)/lib/libchromatix_ov5693_postproc.so \
-    vendor/msft/talkman/proprietary/vendor/lib/libchromatix_ov5693_snapshot.so:$(TARGET_COPY_OUT_VENDOR)/lib/libchromatix_ov5693_snapshot.so \
-    vendor/msft/talkman/proprietary/vendor/lib/libchromatix_ov5693_video.so:$(TARGET_COPY_OUT_VENDOR)/lib/libchromatix_ov5693_video.so
+    vendor/msft/talkman/proprietary/vendor/lib/libchromatix_ov5693_postproc.so:$(TARGET_COPY_OUT_VENDOR)/lib/libchromatix_ov5693_postproc.so
 
 # Original stock mathematical calibration runtime; the per-phone NVM stays in /data.
 PRODUCT_COPY_FILES += \
@@ -161,7 +154,16 @@ PRODUCT_COPY_FILES += \
     vendor/msft/talkman/proprietary/etc/camera/windows-factory-front.bin:$(TARGET_COPY_OUT_VENDOR)/etc/camera/windows-factory-front.bin \
     vendor/msft/talkman/proprietary/etc/camera/windows-factory-rear.bin:$(TARGET_COPY_OUT_VENDOR)/etc/camera/windows-factory-rear.bin
 
-PRODUCT_PACKAGES += libchromatix_mot_imx230_snapshot libchromatix_mot_imx230_default_video
+PRODUCT_PACKAGES += \
+    libchromatix_mot_imx230_snapshot \
+    libchromatix_mot_imx230_default_video \
+    libchromatix_mot_imx230_video_4k \
+    libchromatix_mot_imx230_hfr_120 \
+    libchromatix_mot_imx230_snapshot_night \
+    libchromatix_mot_imx230_video_ihdr \
+    libchromatix_mot_imx230_video_ihdr_4k \
+    libchromatix_ov5693_video \
+    libchromatix_ov5693_snapshot
 
 # CPP provider modules use the original vendor payload when both properties are off.
 PRODUCT_PACKAGES += \

@@ -7,6 +7,7 @@ allow init-power-sh proc_kernel_sched:file w_file_perms;
 allow init-power-sh self:capability net_admin;
 allow init-power-sh vendor_shell_exec:file rx_file_perms;
 allow init-power-sh sysfs_devices_system_cpu:file w_file_perms;
+allow init-power-sh sysfs_cpu_scaling_min_freq:file { w_file_perms relabelto };
 allow init-power-sh sysfs_performance:dir search;
 allow init-power-sh sysfs_performance:file w_file_perms;
 allow init-power-sh sysfs_thermal:dir search;
@@ -30,5 +31,6 @@ allow init-power-sh vendor_toolbox_exec:file rx_file_perms;
 
 allow init-power-sh sysfs:dir { read search open };
 allow init-power-sh sysfs_kgsl:dir search;
+allow init-power-sh sysfs_kgsl_min_pwrlevel:file w_file_perms;
 
 allow init-power-sh vendor_file:dir r_dir_perms;

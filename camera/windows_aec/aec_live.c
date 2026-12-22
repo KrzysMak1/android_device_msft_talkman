@@ -23,7 +23,10 @@
 #include "rear_start.h"
 #include "rear_still.h"
 #include "aec_live.h"
+#include "../windows_af/af_ae_dark.h"
+#include "../windows_awb/wb_cap.h"
 #include "micopt_share.h"
+#include "micopt_frame.h"
 #include "../windows_gamma/windows_la40_pack.h"
 #include "physical_timing.h"
 #include "gain_stats.h"
@@ -41,11 +44,16 @@ struct ae_state {
  void *owner;struct talkman_aec_limits limits;
  uint64_t start,epoch,received,front_first_sof;uint32_t session,generation,sequence,last_frame;
  int front_start,rear_start;
+ uint64_t af_applied_us,af_preview_sof,af_status_us;
+ uint32_t af_frame,af_status;
+ uint32_t af_et,af_gain;
  struct talkman_rear_ae_start rear_ae;
  unsigned rear_start_reports;
  int active,manual,locked,ev,pending,have,applied;
  struct talkman_aec_request queued;
  struct talkman_aec_reply result,held;
+ struct talkman_micopt_lut result_lut;
+ struct talkman_micopt_ring micopt;
  struct talkman_gamma_reply gamma,applied_gamma;
  uint64_t applied_gamma_time;
  unsigned reports,applications,native_reports,failures,fallback,front_limit_reports,front_wait_reports;
@@ -99,7 +107,42 @@ EXPORT int talkman_windows_aec_gamma_latest_v1(unsigned profile,uint64_t start,u
  return status;
 }
 static void tone_cache_clear(struct ae_state *s){memset(s->tone_ring,0,sizeof(s->tone_ring));s->tone_ring_head=0;s->tone_count=0;s->tone_last_sequence=0;}
-static void invalidate(struct ae_state *s){++s->generation;s->pending=s->have=s->applied=0;s->gain_stats=(struct talkman_gain_stats_history){0};s->gain_stats_last_dg=0;s->gain_stats_pending=0;tone_cache_clear(s);s->tone_reports=0;}
+/* Called while the AF bridge owns its own mutex. Never wait for AEC.
+ * The latest requested program is not proof of exposure at sensor SOF. */
+int talkman_af_applied_distance(uint32_t identity,uint64_t start,uint64_t sample,
+ uint32_t et,uint32_t gain,unsigned settled,int16_t *distance){
+ if(!identity||!start||!distance||talkman_windows_aec_mode_v1()!=2||
+    pthread_mutex_trylock(&guard))return 0;
+ const struct ae_state *s=&state[0];
+ int match=s->owner&&s->active&&!s->manual&&!s->locked&&!s->fallback&&s->applied&&
+    (identity>>16)==(s->session>>16)&&s->held.epoch==s->epoch&&
+    s->held.generation==s->generation&&s->af_applied_us>=start&&
+    sample>=s->af_applied_us&&sample-s->af_applied_us<=200000u&&
+    et==s->af_et&&gain==s->af_gain&&settled==s->held.original_AE[0x3a];
+ if(match)*distance=af_dark_distance(s->held.original_AE[0x40]);
+ pthread_mutex_unlock(&guard);
+ return match;
+}
+/* VF 4962ea..496316 suppresses the next AEC step only for CAF 2/3.
+ * The two workers are asynchronous. Never block AF, extend the validity
+ * of a stale result, or hold the sensor when native metering owns it. */
+void talkman_af_preview_status(uint32_t identity,uint32_t frame,unsigned status){
+ if(!(identity>>16)||pthread_mutex_trylock(&guard))return;
+ struct ae_state *s=&state[0];
+ if(s->active&&s->owner&&(identity>>16)==(s->session>>16)){
+  s->af_frame=frame;s->af_status=status;s->af_status_us=status?now_us():0;
+ }
+ pthread_mutex_unlock(&guard);
+}
+static int skip_af_step(const struct ae_state *s,uint32_t frame,uint64_t now){
+ return s->af_status_us&&(s->af_status==2||s->af_status==3)&&
+   s->af_frame&&frame>s->af_frame&&frame-s->af_frame<=4&&
+   now>=s->af_status_us&&now-s->af_status_us<=150000u&&
+   s->af_preview_sof&&now>=s->af_preview_sof&&now-s->af_preview_sof<=150000u&&
+   s->active&&!s->manual&&!s->locked&&!s->ev&&!s->fallback&&s->applied&&
+   s->have&&now>=s->received&&now-s->received<=120000u;
+}
+static void invalidate(struct ae_state *s){s->af_preview_sof=s->af_status_us=0;++s->generation;s->pending=s->have=s->applied=0;s->gain_stats=(struct talkman_gain_stats_history){0};s->gain_stats_last_dg=0;s->gain_stats_pending=0;tone_cache_clear(s);s->tone_reports=0;}
 static int face_enabled(unsigned profile){
  char value[PROP_VALUE_MAX]={0};
  __system_property_get(profile?"persist.camera.talkman.winfrontface":
@@ -199,6 +242,10 @@ static int gain_stats_split_domain_enabled(void){
  char value[PROP_VALUE_MAX]={0};
  return __system_property_get("persist.vendor.camera.talkman.re16.gainstatsdg",value)==1&&value[0]=='1';
 }
+static int af_trace_enabled(void){
+ char value[PROP_VALUE_MAX]={0};
+ return __system_property_get("persist.camera.talkman.afdiag",value)==1&&value[0]=='1';
+}
 static int gain_stats_watchdog_enabled(void){
  char value[PROP_VALUE_MAX]={0};
  __system_property_get("persist.camera.talkman.wingainstatswd",value);
@@ -233,9 +280,10 @@ static void gain_stats_trace(uint32_t session,uint32_t frame,uint64_t now,uint32
      session,frame,(unsigned long long)now,(unsigned long long)gain->monotonic_us,exposure,
      gain->requested_q8,gain->analog_q8,gain->digital_q8,cols,rows,
      (unsigned long long)sum,(unsigned long long)count,bin,peak);
- char native[PROP_VALUE_MAX]={0};
+ char native[PROP_VALUE_MAX]={0},re16_native[PROP_VALUE_MAX]={0};
  __system_property_get(TALKMAN_NATIVE_MODES_PROP,native);
- if(native[0]=='1'&&!native[1]){
+ __system_property_get(TALKMAN_RE16_NATIVE_MODES_PROP,re16_native);
+ if((native[0]=='1'&&!native[1])||talkman_re16_nativemodes_parse(re16_native)>0){
   const uint32_t last=(rows-1)*cols;
   uint64_t first_sum=0,last_sum=0,first_count=0,last_count=0;
   for(uint32_t i=0;i<cols;++i){
@@ -274,7 +322,7 @@ EXPORT void talkman_windows_aec_submit_v1(unsigned profile,uint64_t start,uint32
   if(gain_stats_watchdog_enabled())
    digital_q8=talkman_gain_stats_watchdog_domain(&s->gain_stats_pending,digital_q8,&program->gain,missing?NULL:&isp,split_domain);
   else s->gain_stats_pending=0;
-  if((diag[0]=='1'&&!diag[1])||digital_q8!=s->gain_stats_last_dg||frame%30==0)
+  if((diag[0]=='1'&&!diag[1])||digital_q8!=s->gain_stats_last_dg||frame%30==0||af_trace_enabled())
    LOG("WIN_GAIN_STATS session=%08x frame=%u requestedQ8=%u analogQ8=%u sensorDgQ8=%u ispBits=%08x ispGen=%u ispSeq=%u submitUs=%llu digitalQ8=%u status=%s physical_frame_bound=false",
        s->session,frame,program->gain.requested_q8,program->gain.analog_q8,program->gain.digital_q8,
        isp.effective_bits,isp.generation,isp.sequence,(unsigned long long)isp.last_submit_us,digital_q8,
@@ -291,13 +339,20 @@ EXPORT void talkman_windows_aec_submit_v1(unsigned profile,uint64_t start,uint32
   s->gain_stats=(struct talkman_gain_stats_history){0};
   s->gain_stats_last_dg=0;
  }
+ if(!profile&&skip_af_step(s,frame,now)&&talkman_windows_aec_mode_v1()==2){
+  if(af_trace_enabled())LOG("RE16_AF_AE_HOLD frame=%u bf=%u status=%u ageUs=%llu source=windows",
+      frame,s->af_frame,s->af_status,(unsigned long long)(now-s->received));
+  s->last_frame=frame;
+  pthread_mutex_unlock(&guard);
+  return;
+ }
  struct talkman_aec_request *q=&s->queued;memset(q,0,sizeof(*q));
  q->magic=TALKMAN_AEC_MAGIC;q->version=1;q->sequence=++s->sequence;q->profile=profile;q->session=s->session;q->generation=s->generation;
  q->epoch=s->epoch;q->start_us=start;q->queued_us=now;q->limits=s->limits;q->ev_sixths=s->ev;q->locked=s->locked;q->program=*program;
  q->statistics=(struct talkman_awb_request){.magic=TALKMAN_AWB_MAGIC,.version=2,.sequence=q->sequence,.frame=frame,
   .exposure_us=exposure,.analog_q8=program->gain.analog_q8,.digital_q8=digital_q8,
-  /* Legacy IPC value. The worker selects both Run3A controls together. */
-  .preview_control=1,.gain_cap_q8=256,.windows_mode=wb_mode>=0?(uint32_t)wb_mode:0};
+  /* The worker selects both Run3A controls together. */
+  .preview_control=1,.gain_cap_q8=talkman_wb_cap(1),.windows_mode=wb_mode>=0?(uint32_t)wb_mode:0};
  memcpy(&q->statistics.grid,bg,sizeof(q->statistics.grid));for(unsigned c=0;c<4;++c)memcpy(q->statistics.histogram[c],(const uint8_t *)hist+c*0x4000,1024);
  uint16_t edges[4]={0};
  if(use_face&&!s->locked&&talkman_front_face_edges(&s->face,&s->face_geometry,&q->statistics.grid,now,edges)){
@@ -335,7 +390,13 @@ static void capture(const struct talkman_aec_request *q,const struct talkman_aec
  for(unsigned i=0;i<2&&ok;++i){const uint8_t *p=blocks[i];size_t n=sizes[i];while(n){ssize_t v=write(fd,p,n);if(v<0&&errno==EINTR)continue;if(v<=0){ok=0;break;}p+=v;n-=v;}}
  close(fd);LOG("ORIGINAL_AEC_CAPTURE profile=%u complete=%d file=%s",q->profile,ok,path);
 }
-static int calculate(struct connection *c,const struct talkman_aec_request *q,struct talkman_aec_reply *r){
+static int frame_lut_enabled(void){
+ char mode[PROP_VALUE_MAX]={0};
+ return __system_property_get(TALKMAN_LA40_FRAME_PROP,mode)==1&&mode[0]=='1'&&
+        __system_property_get(TALKMAN_RE16_LA40_PROP,mode)==1&&mode[0]=='1';
+}
+static int calculate(struct connection *c,struct talkman_aec_request *q,struct talkman_aec_reply *r,
+ struct talkman_micopt_lut *lut){
  if(c->fd>=0&&(c->epoch!=q->epoch||memcmp(&c->limits,&q->limits,sizeof(c->limits)))){close(c->fd);c->fd=-1;}
  if(c->fd<0){
   c->fd=socket(AF_UNIX,SOCK_SEQPACKET|SOCK_CLOEXEC,0);if(c->fd<0)return 1;
@@ -343,7 +404,18 @@ static int calculate(struct connection *c,const struct talkman_aec_request *q,st
   struct sockaddr_un a={.sun_family=AF_UNIX};strcpy(a.sun_path,q->profile?"/data/vendor/camera/windows-awb-front.sock":"/data/vendor/camera/windows-awb-rear.sock");struct ucred peer;socklen_t len=sizeof(peer);
   if(connect(c->fd,(void *)&a,sizeof(a))||getsockopt(c->fd,SOL_SOCKET,SO_PEERCRED,&peer,&len)||peer.uid!=1006){close(c->fd);c->fd=-1;return 2;}c->epoch=q->epoch;c->limits=q->limits;
  }
- if(send(c->fd,q,sizeof(*q),MSG_NOSIGNAL)!=sizeof(*q)||recv(c->fd,r,sizeof(*r),MSG_TRUNC)!=sizeof(*r)){close(c->fd);c->fd=-1;return 3;}
+ /* q is the math thread's private copy. Restore it for validation, captures and still AE. */
+ if(lut)q->magic=TALKMAN_AEC_FRAME_MAGIC;
+ ssize_t sent=send(c->fd,q,sizeof(*q),MSG_NOSIGNAL);
+ q->magic=TALKMAN_AEC_MAGIC;
+ struct talkman_micopt_packet packet={0};
+ size_t bytes=lut?sizeof(packet):sizeof(packet.ae);
+ if(sent!=sizeof(*q)||recv(c->fd,&packet,bytes,MSG_TRUNC)!=(ssize_t)bytes||
+    packet.reserved||packet.lut.present>1){
+  close(c->fd);c->fd=-1;return 3;
+ }
+ *r=packet.ae;
+ if(lut)*lut=packet.lut;
  return 0;
 }
 static int calculate_live_gamma(struct connection *c,const struct talkman_aec_request *q,
@@ -375,7 +447,7 @@ static struct talkman_front_still calculate_still(struct connection *c,
  const uint32_t vf_cap=q->limits.max_exposure_us;
  q->limits.max_exposure_us=limit;q->tail_reserved=limit;
  struct talkman_aec_reply r={0};
- const int valid=!calculate(c,q,&r)&&reply_valid(q,&r);
+ const int valid=!calculate(c,q,&r,NULL)&&reply_valid(q,&r);
  q->limits.max_exposure_us=vf_cap;q->tail_reserved=0;
  if(!valid||get32(r.original_AE,0)<=(q->profile?66000u:0u))return (struct talkman_front_still){0};
  uint32_t margin=((uint64_t)(q->profile?9u:20u)*q->limits.line_length*1000000u+q->limits.vt_clock-1u)/q->limits.vt_clock;
@@ -403,7 +475,8 @@ static void *math_loop(void *unused){
  for(;;){pthread_mutex_lock(&guard);unsigned chosen=2;
   while(chosen==2){for(unsigned n=0;n<2;++n){unsigned i=(cursor+n)%2;if(state[i].pending){chosen=i;break;}}if(chosen==2)pthread_cond_wait(&ready,&guard);}
   struct ae_state *s=state+chosen;*q=s->queued;s->pending=0;cursor=1-chosen;pthread_mutex_unlock(&guard);
-  struct talkman_aec_reply r={0};int error=calculate(c+chosen,q,&r);
+  struct talkman_aec_reply r={0};struct talkman_micopt_lut lut={0};
+  int error=calculate(c+chosen,q,&r,frame_lut_enabled()?&lut:NULL);
   const int valid=!error&&reply_valid(q,&r);
   const uint64_t completed=now_us();
   struct talkman_gamma_reply gamma={0};
@@ -412,7 +485,7 @@ static void *math_loop(void *unused){
   if(!error)capture(q,&r);
   pthread_mutex_lock(&guard);s=state+chosen;
   if(s->epoch==q->epoch&&s->generation==q->generation&&s->active&&!s->manual&&completed>=q->queued_us&&completed-q->queued_us<=250000u){
-   if(valid){s->result=r;s->received=q->queued_us;s->have=1;
+   if(valid){s->result=r;s->result_lut=lut;s->received=q->queued_us;s->have=1;
     s->gamma=gamma_valid?gamma:(struct talkman_gamma_reply){0};
     if(gamma_valid&&s->reports<24)
      LOG("RE16_GAMMA_EV profile=%u statsFrame=%u generation=%u EVsixths=%d EV=%.3f descriptor=%u normalized=%u",
@@ -527,7 +600,8 @@ void talkman_windows_aec_native(void *ctx,unsigned type,const void *parameter,vo
  if((type==2||type==35)&&talkman_windows_aec_mode_v1())LOG("ORIGINAL_AEC_CONTROL profile=%u nativeType=%u nativeReturn=%d locked=%d EVsixths=%d",profile,type,status,locked,ev);
  int selected=talkman_windows_aec_mode_v1();
  if(type!=57||!out||get32(out,0xca0)!=1||!selected){pthread_mutex_unlock(&guard);return;}
- if(s->native_reports++<(s->rear_start?100u:8u))LOG("NATIVE_AEC_SOF profile=%u frame=%u lines=%u gain=%f time=%f ISO=%u settled=%u flash=%u/%u/%u lock=%d EVsixths=%d",profile,get32(out,0x8c),get32(out,8),get_float(out,4),get_float(out,0x7c),get32(out,0x30),get32(out,0),get32(out,0x60),get32(out,0x68),get32(out,0x90),locked,ev);
+ const int af_trace=!profile&&af_trace_enabled();
+ if(s->native_reports++<(s->rear_start?100u:8u)||af_trace)LOG("NATIVE_AEC_SOF profile=%u frame=%u lines=%u gain=%f time=%f ISO=%u settled=%u flash=%u/%u/%u lock=%d EVsixths=%d",profile,get32(out,0x8c),get32(out,8),get_float(out,4),get_float(out,0x7c),get32(out,0x30),get32(out,0),get32(out,0x60),get32(out,0x68),get32(out,0x90),locked,ev);
  uint64_t now=now_us();uint64_t max_age=(uint64_t)256000000u/min+250000u;
  int flash=get32(out,0x60)||get32(out,0x68)||get32(out,0x90)||ais_led_busy(ctx); /* native AE owns every LED sequence */
  const struct talkman_aec_reply *r=s->have&&now>=s->received&&now-s->received<=max_age?&s->result:NULL;
@@ -550,6 +624,7 @@ void talkman_windows_aec_native(void *ctx,unsigned type,const void *parameter,vo
   gain=(float)((double)ag*dg/65536.);
  }
  unsigned fallback=selected!=2?1:!s->active?2:s->manual?3:native_metering?6:flash?4:!r?5:0;
+ if(!profile)s->af_preview_sof=!fallback&&!locked&&!ev&&!led_mode&&!get32(ctx,0x8d3c)?now:0;
  /* Front start (AUTO, EV 0, not locked): the native exposure stays in control
   * until it has settled and the Windows request agrees with it. */
  const int front_auto=s->front_start&&s->front_first_sof&&!locked&&!s->ev&&(!fallback||fallback==5);
@@ -580,6 +655,9 @@ void talkman_windows_aec_native(void *ctx,unsigned type,const void *parameter,vo
   LOG("WIN_TONE_SOF profile=%u session=%08x epoch=%llu generation=%u aecSof=%u statsFrame=%u statsUs=%llu sofObserveUs=%llu route=%u lock=%d",
       profile,s->session,(unsigned long long)s->epoch,s->generation,get32(out,0x8c),r?r->frame:0,
       (unsigned long long)(r==&s->result?s->received:0),(unsigned long long)now,fallback,locked);
+ if(af_trace)LOG("RE16_AF_AE_SOF frame=%u session=%08x route=%u src=%u targetUs=%u gain=%.5f settled=%u distance=%d valid=%d nominalFll=%u",
+     native_frame,s->session,fallback,r?r->frame:0,us,gain,r?r->original_AE[0x3a]:0,
+     r?af_dark_distance(r->original_AE[0x40]):0,!!r,fl);
  const uint32_t requested_lines=fallback?get32(out,8):lines;
  const float requested_gain=fallback?get_float(out,4):gain;
  int limited=0;
@@ -643,6 +721,11 @@ void talkman_windows_aec_native(void *ctx,unsigned type,const void *parameter,vo
  }else s->applied_gamma_time=0;
  int32_t tone_idx=0;
  const uint32_t aec_sof=get32(out,0x8c);
+ if(!limited&&!locked&&r==&s->result&&s->result_lut.present&&frame_lut_enabled()&&
+    micopt_select(&s->micopt,r,&s->result_lut,s->session,aec_sof,s->received)&&
+    (s->applications<24||s->applications%100==0))
+  LOG("RE16_LA40_BIND profile=%u session=%08x stats=%u sof=%u seq=%u generation=%u",
+      profile,s->session,r->frame,aec_sof,r->sequence,r->generation);
  const uint32_t tone_gain_q8=(uint32_t)((uint64_t)ag*dg>>8);
  if(tone_re16_live_enabled()&&profile==0&&r==&s->result&&!s->ev&&!locked&&s->received&&
     aec_sof&&(int32_t)(aec_sof-r->frame)>=0&&tone_gain_q8>=256u&&tone_gain_q8<=65536u&&
@@ -661,11 +744,16 @@ void talkman_windows_aec_native(void *ctx,unsigned type,const void *parameter,vo
        profile,s->session,(unsigned long long)r->epoch,aec_sof,r->frame,tone_idx,tone_gain_q8,s->tone_count,settled);
  }
  s->held=*r;s->applied=1;
+ if(!profile){
+  s->af_applied_us=limited?0:now;
+  s->af_et=(uint32_t)((double)seconds*1000000.0+.5);
+  s->af_gain=(uint32_t)(gain*256.f+.5f);
+ }
  if(limited){
   memcpy(s->held.original_AE,&us,sizeof(us));
   s->held.original_AE[0x3a]=0;
  }
- if(s->applications++<24||s->applications%100==0)LOG("ORIGINAL_AEC_APPLIED profile=%u sourceFrame=%u nativeFrame=%u targetUs=%u lines=%u gain=%f nativeISO=%u factoryISO=%u converged=%u lock=%d source=%s",profile,r->frame,get32(out,0x8c),us,lines,gain,iso,get32(r->original_AE,0x44),settled,locked,limited?"startup-limited":"original-116-byte-result");
+ if(s->applications++<24||s->applications%100==0||af_trace)LOG("ORIGINAL_AEC_APPLIED profile=%u sourceFrame=%u nativeFrame=%u targetUs=%u lines=%u gain=%f nativeISO=%u factoryISO=%u converged=%u lock=%d source=%s",profile,r->frame,get32(out,0x8c),us,lines,gain,iso,get32(r->original_AE,0x44),settled,locked,limited?"startup-limited":"original-116-byte-result");
  pthread_mutex_unlock(&guard);
 }
 EXPORT int talkman_windows_aec_tone_sample_v1(unsigned profile,uint32_t session,uint32_t aec_frame,
@@ -691,8 +779,24 @@ EXPORT int talkman_windows_aec_tone_sample_v1(unsigned profile,uint32_t session,
 /* E5 LUKA 19: the LA40 consumer (isp_re16_ioctl.h, priority 1) asks for the original MICOPT ContrastLUTY. The AEC worker
  * (original_aec_engine.h, re16.la40=1) writes one seqlock file per camera; the freshest valid one is returned.
  * mono_us is the worker's CLOCK_MONOTONIC (same clock domain); the consumer applies its own age limit. */
+EXPORT int talkman_windows_aec_contrast_lut_v2(uint32_t sof,uint64_t pix_us,
+ struct talkman_re16_la40_lut *out){
+ if(!out||!frame_lut_enabled()||talkman_windows_aec_mode_v1()!=2)return 1;
+ int status=1;
+ pthread_mutex_lock(&guard);
+ /* The VFE event does not carry a camera/session ID. Reject ambiguity. */
+ if(!!state[0].active!=!!state[1].active){
+  unsigned profile=!!state[1].active;
+  const struct ae_state *s=state+profile;
+  if(s->owner&&!s->manual&&!s->locked&&!s->fallback&&s->applied&&s->start&&s->start<=pix_us&&
+     micopt_match(&s->micopt,profile,s->session,s->epoch,s->generation,sof,pix_us,now_us(),out))
+   status=0;
+ }
+ pthread_mutex_unlock(&guard);
+ return status;
+}
 EXPORT int talkman_windows_aec_contrast_lut_v1(struct talkman_re16_la40_lut *out){
- if(!out)return 1;
+ if(!out||frame_lut_enabled())return 1;
  struct talkman_micopt_file f[2];
  const int ok[2]={talkman_micopt_read(TALKMAN_MICOPT_PATH_REAR,0,&f[0]),talkman_micopt_read(TALKMAN_MICOPT_PATH_FRONT,1,&f[1])};
  int pick=-1;

@@ -1279,7 +1279,76 @@ int32_t QCamera3PostProcessor::encodeData(qcamera_hal3_jpeg_data_t *jpeg_job_dat
         IF_META_AVAILABLE(int64_t, t, CAM_INTF_META_SENSOR_TIMESTAMP, metadata) { timestampNs = *t; }
         if ((fmt == CAM_FORMAT_YUV_420_NV21 || fmt == CAM_FORMAT_YUV_420_NV12) &&
                 off.num_planes == 2 && main_frame->buffer != NULL) {
-            TalkmanArcTarget target;
+            TalkmanArcTarget target = {};
+            target.requestFrame = -1;
+            if (talkmanZslEnabled(hal_obj->talkmanCameraId())) {
+                // PicChannel marks the destination on request(), then reports this
+                // same number to Camera2 on completion. Never infer it from SOF.
+                if (jpeg_settings && mJpegMem) {
+                    const int32_t number = static_cast<QCamera3GrallocMemory *>(mJpegMem)
+                            ->getFrameNumber(jpeg_settings->out_buf_index);
+                    IF_META_AVAILABLE(int32_t, valid, CAM_INTF_META_FRAME_NUMBER_VALID, metadata) {
+                        IF_META_AVAILABLE(uint32_t, id, CAM_INTF_META_FRAME_NUMBER, metadata) {
+                            if (*valid && number >= 0 && (uint32_t)number == *id)
+                                target.requestFrame = *id;
+                        }
+                    }
+                }
+                mm_camera_super_buf_t *src = jpeg_job_data->src_metadata;
+                if (src && src->num_bufs && src->bufs[0])
+                    target.metadataFrame = src->bufs[0]->frame_idx;
+                IF_META_AVAILABLE(int32_t, state, CAM_INTF_META_FLASH_STATE, metadata) {
+                    target.flashFired = *state == ANDROID_FLASH_STATE_FIRED ||
+                                        *state == ANDROID_FLASH_STATE_PARTIAL;
+                }
+            }
+            bool zslApplied = false;
+            int64_t zslExpNs = 0;
+            int32_t zslIso = 0;
+            uint32_t zslFlashMode = CAM_FLASH_MODE_OFF;
+            int32_t zslFlashState = CAM_FLASH_STATE_READY;
+            bool zslHasFlashExif = false;
+            if (talkmanArcWin1to1Enabled()) {
+                if (!target.metadataFrame) {
+                    mm_camera_super_buf_t *src = jpeg_job_data->src_metadata;
+                    if (src && src->num_bufs && src->bufs[0])
+                        target.metadataFrame = src->bufs[0]->frame_idx;
+                }
+                target.exifFlashMode = 0x10u;
+                IF_META_AVAILABLE(int32_t, state, CAM_INTF_META_FLASH_STATE, metadata) {
+                    target.flashFired = *state == ANDROID_FLASH_STATE_FIRED ||
+                                        *state == ANDROID_FLASH_STATE_PARTIAL;
+                }
+                IF_META_AVAILABLE(uint32_t, mode, CAM_INTF_META_FLASH_MODE, metadata) {
+                    if (*mode == CAM_FLASH_MODE_AUTO) target.exifFlashMode = 0x18u;
+                    else if (*mode == CAM_FLASH_MODE_ON || *mode == CAM_FLASH_MODE_SINGLE)
+                        target.exifFlashMode = 0x08u;
+                    target.flashFired |= *mode == CAM_FLASH_MODE_SINGLE ||
+                                         *mode == CAM_FLASH_MODE_TORCH ||
+                                         *mode == CAM_FLASH_MODE_ON;
+                }
+                IF_META_AVAILABLE(int32_t, evComp, CAM_INTF_PARM_EXPOSURE_COMPENSATION, metadata) {
+                    int32_t clamped = *evComp < -36 ? -36 : (*evComp > 36 ? 36 : *evComp);
+                    target.evSixths = (int8_t)clamped;
+                    target.hasEvAwb |= 1u;
+                }
+                IF_META_AVAILABLE(int32_t, wb, CAM_INTF_PARM_WHITE_BALANCE, metadata) {
+                    switch (*wb) {
+                    case CAM_WB_MODE_AUTO:            target.awbMode = 0; target.hasEvAwb |= 2u; break;
+                    case CAM_WB_MODE_DAYLIGHT:        target.awbMode = 1; target.hasEvAwb |= 2u; break;
+                    case CAM_WB_MODE_CLOUDY_DAYLIGHT: target.awbMode = 2; target.hasEvAwb |= 2u; break;
+                    case CAM_WB_MODE_INCANDESCENT:    target.awbMode = 3; target.hasEvAwb |= 2u; break;
+                    case CAM_WB_MODE_FLUORESCENT:     target.awbMode = 4; target.hasEvAwb |= 2u; break;
+                    default: break;
+                    }
+                }
+                target.outUsedZsl = &zslApplied;
+                target.outZslExposureNs = &zslExpNs;
+                target.outZslIso = &zslIso;
+                target.outZslFlashMode = &zslFlashMode;
+                target.outZslFlashState = &zslFlashState;
+                target.outZslHasFlashExif = &zslHasFlashExif;
+            }
             target.base = (uint8_t *)main_frame->buffer;
             target.width = (uint32_t)src_dim.width;
             target.height = (uint32_t)src_dim.height;
@@ -1293,9 +1362,20 @@ int32_t QCamera3PostProcessor::encodeData(qcamera_hal3_jpeg_data_t *jpeg_job_dat
             const int64_t snapTs = (int64_t)main_frame->ts.tv_sec * 1000000000LL + main_frame->ts.tv_nsec;
             ALOGI("%s: ARC snapshot frame=%u bufTs=%lld metaTs=%lld", __func__, main_frame->frame_idx,
                     (long long)snapTs, (long long)timestampNs);
-            if (talkmanArcApply(0, main_frame->frame_idx, exposureNs, iso, snapTs,
-                    hal_obj->talkmanFullFieldOfView(metadata), target) == 0)
+            const bool fullFov = hal_obj->talkmanFullFieldOfView(metadata, &target.rearZoom);
+            if (talkmanArcApply(hal_obj->talkmanCameraId(), main_frame->frame_idx, exposureNs, iso, snapTs,
+                    fullFov, target) == 0) {
                 memObj->cleanInvalidateCache(main_frame->buf_idx);
+                if (zslApplied && zslExpNs > 0 && zslIso > 0) {
+                    ADD_SET_PARAM_ENTRY_TO_BATCH(metadata, CAM_INTF_META_SENSOR_EXPOSURE_TIME, zslExpNs);
+                    ADD_SET_PARAM_ENTRY_TO_BATCH(metadata, CAM_INTF_META_SENSOR_SENSITIVITY, zslIso);
+                    int32_t zslExifState = zslHasFlashExif ? zslFlashState : (int32_t)CAM_FLASH_STATE_READY;
+                    ADD_SET_PARAM_ENTRY_TO_BATCH(metadata, CAM_INTF_META_FLASH_STATE, zslExifState);
+                    // Never retain the current request's flash mode on a historical RAW.
+                    if (!zslHasFlashExif) zslFlashMode = CAM_FLASH_MODE_OFF;
+                    ADD_SET_PARAM_ENTRY_TO_BATCH(metadata, CAM_INTF_META_FLASH_MODE, zslFlashMode);
+                }
+            }
         } else {
             ALOGW("%s: ARC_FALLBACK unsupported snapshot format %d planes %u", __func__,
                     (int)fmt, off.num_planes);

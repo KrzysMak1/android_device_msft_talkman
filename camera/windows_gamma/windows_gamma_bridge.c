@@ -22,10 +22,47 @@ typedef void (*gamma_done_fn)(void *,void *);
 struct gamma_state {
  void *context,*private_state;uint32_t fingerprint,session,last_frame;
  struct tone_aec aec;uint64_t aec_time;
+ int bpc_windows;
  int last_index,overridden,needs_restore,queued;unsigned reports,diag_reports;
 };
 static struct gamma_state gamma_slots[8];
 static pthread_mutex_t gamma_guard=PTHREAD_MUTEX_INITIALIZER;
+
+/* No session tag in a VFE list. Only accept one unambiguous active session,
+ * including split VFE contexts which agree on the same active profile & mode.
+ * bpc_windows: 0=off, 1=F4 rear static SMIApp, 2=N1 rear+front dynamic AutoTuner. */
+static uint32_t talkman_bpc44_query(int *mode_out)
+{
+ uint32_t session=0;
+ int mode=0;
+ pthread_mutex_lock(&gamma_guard);
+ for(unsigned i=0;i<8;i++){
+  const struct gamma_state *s=gamma_slots+i;
+  if(!s->context)continue;
+  if(!s->bpc_windows||!s->session||(session&&s->session!=session)||(mode&&s->bpc_windows!=mode)){
+   session=0;
+   mode=0;
+   break;
+  }
+  session=s->session;
+  mode=s->bpc_windows;
+ }
+ pthread_mutex_unlock(&gamma_guard);
+ if(mode_out)*mode_out=mode;
+ return session;
+}
+
+uint32_t talkman_bpc44_session(void)
+{
+ return talkman_bpc44_query(NULL);
+}
+
+int talkman_bpc44_mode(void)
+{
+ int mode=0;
+ (void)talkman_bpc44_query(&mode);
+ return mode;
+}
 static pthread_mutex_t la40_guard=PTHREAD_MUTEX_INITIALIZER;
 static struct talkman_re16_la40_lut la40_latest;
 
@@ -155,13 +192,34 @@ static void gamma_queued_metadata(void *context,void *event){
 }
 __attribute__((visibility("default")))
 int talkman_gamma_chromatix(void *module,void *context,void *event,gamma_three_fn original){
+ pthread_mutex_lock(&gamma_guard);
+ struct gamma_state *prev=gamma_find(context);
+ if(prev)prev->bpc_windows=0;
+ pthread_mutex_unlock(&gamma_guard);
  int result=original(module,context,event);if(!result||!context||!event)return result;
  const void *chromatix=*(const void **)((uint8_t *)context+0x1c);void *private=*(void **)((uint8_t *)context+0x312c);
  if(!chromatix||!private)return result;
  uint32_t fp=gamma_fnv((const uint8_t *)chromatix+0x4080,0x104),session=gamma_word(event,4)&0xffff0000u;
+ /* re16.bpc44=1 (F4): qccamrearsensor +0x502f8 +0x3c98, 56 bytes, rear only.
+  * re16.bpc44=2 (N1): dynamic AutoTuner BPC_s6/BCC_s6 +0x3c98/+0x3cd8, rear+front. */
+ int bpc=0;
+ {
+  char bv[PROP_VALUE_MAX]={0};
+  int blen=__system_property_get("persist.vendor.camera.talkman.re16.bpc44",bv);
+  if(blen==1&&bv[0]=='1'){
+   if(gamma_profile(fp)==0&&gamma_fnv((const uint8_t *)chromatix+0x3c98,56)==0xe6b4f93au)
+    bpc=1;
+  }else if(blen==1&&bv[0]=='2'){
+   uint32_t fb=gamma_fnv((const uint8_t *)chromatix+0x3c98,56);
+   uint32_t fc=gamma_fnv((const uint8_t *)chromatix+0x3cd8,56);
+   if(gamma_profile(fp)>=0&&
+      ((fb==0x70f217f6u&&fc==0xe87644f6u)||(fb==0x6b80b9cfu&&fc==0x286ea6cfu)))
+    bpc=2;
+  }
+ }
  pthread_mutex_lock(&gamma_guard);struct gamma_state *s=gamma_find(context);
  if(!s)for(unsigned i=0;i<8;i++)if(!gamma_slots[i].context){s=gamma_slots+i;break;}
- if(s)*s=(struct gamma_state){.context=context,.private_state=private,.fingerprint=fp,.session=session};pthread_mutex_unlock(&gamma_guard);
+ if(s)*s=(struct gamma_state){.context=context,.private_state=private,.fingerprint=fp,.session=session,.bpc_windows=bpc};pthread_mutex_unlock(&gamma_guard);
  if(gamma_property("persist.camera.talkman.gammadiag"))LOG("GAMMA_CONTEXT profile=%d fingerprint=%08x session=%08x tone=%u contrast=%u",gamma_profile(fp),fp,session,gamma_word(context,0x3114),gamma_word(private,0x3e94));
  return result;
 }

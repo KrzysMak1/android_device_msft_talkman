@@ -36,6 +36,12 @@ static inline const struct talkman_native_mode *talkman_roi_mode(
         if (mode->slot == profile->slot && mode->binning == 2)
             return mode;
     }
+    for (unsigned i = 0; i < TALKMAN_NATIVE_EXT_MODE_COUNT; ++i) {
+        const struct talkman_native_mode *mode = &talkman_native_ext_modes[i];
+        if (mode->slot == profile->slot &&
+            (mode->dcc == 15 || mode->dcc == 16 || mode->dcc == 17))
+            return mode;
+    }
     return NULL;
 }
 
@@ -63,5 +69,13 @@ struct talkman_roi_tables {
     const void *stop;
 };
 typedef void (*talkman_roi_register_fn)(const struct talkman_roi_tables *);
+
+/* Optional N2 extension for 2x/1.5x center-crop slots (1, 3, 6). */
+struct talkman_roi_tables_ext {
+    const void *crop16;
+    const void *crop17;
+    const void *crop15;
+};
+typedef void (*talkman_roi_register_ext_fn)(const struct talkman_roi_tables_ext *);
 
 #endif

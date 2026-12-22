@@ -580,7 +580,10 @@ static void initialize(void)
                 "PDAF2_INIT probe=%d bottom=%d observe=%d native=%d",
                 probe, bottom, property_get_bool("persist.camera.talkman.pdaf", 0),
                 property_get_bool("persist.camera.pdaf.enable", 0));
-    const int native = property_get_bool(TALKMAN_NATIVE_MODES_PROP, 0);
+    char re16_native_val[PROPERTY_VALUE_MAX];
+    property_get(TALKMAN_RE16_NATIVE_MODES_PROP, re16_native_val, "0");
+    const int native = talkman_re16_nativemodes_parse(re16_native_val) > 0 ||
+            property_get_bool(TALKMAN_NATIVE_MODES_PROP, 0);
     char pdaf_orient[PROPERTY_VALUE_MAX];
     property_get(TALKMAN_PDAF_ORIENT_PROP, pdaf_orient, "0");
     const int pdaf_reg_overrides =

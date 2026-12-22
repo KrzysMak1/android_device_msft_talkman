@@ -113,27 +113,32 @@ LOCAL_MODULE_SUFFIX := .apk
 LOCAL_VENDOR_MODULE := true
 include $(BUILD_PREBUILT)
 
-include $(CLEAR_VARS)
-LOCAL_PATH := $(TALKMAN_VENDOR_PATH)
-LOCAL_MODULE := libchromatix_mot_imx230_snapshot
+# Wrap all rear (mot_imx230) and front (ov5693) ISP Chromatix 0x0304 blobs from
+# untouched proprietary donors via .incbin; all new RE16 tuning props default to 0.
+# Args: module suffix (after libchromatix_), is_rear (1/0), legacy_ltm_bpc (1/0), is_video (1/0).
+define talkman-isp-provider
+include $$(CLEAR_VARS)
+LOCAL_PATH := $$(TALKMAN_VENDOR_PATH)
+LOCAL_MODULE := libchromatix_$(1)
 LOCAL_VENDOR_MODULE := true
 LOCAL_MULTILIB := 32
 LOCAL_SRC_FILES := talkman_ltm_chromatix.c talkman_ltm_chromatix_data.S
-LOCAL_CFLAGS := -fvisibility=hidden
-LOCAL_ASFLAGS := -DTALKMAN_CHROMATIX_FILE=\"$(abspath $(LOCAL_PATH)/proprietary/vendor/lib/libchromatix_mot_imx230_snapshot.so)\"
-LOCAL_ADDITIONAL_DEPENDENCIES := $(LOCAL_PATH)/proprietary/vendor/lib/libchromatix_mot_imx230_snapshot.so
-include $(BUILD_SHARED_LIBRARY)
+LOCAL_CFLAGS := -fvisibility=hidden -DTALKMAN_ISP_NAME=\"$(1)\" -DTALKMAN_ISP_REAR=$(2) -DTALKMAN_ISP_LTM_LEGACY=$(3) -DTALKMAN_ISP_VIDEO=$(4)
+LOCAL_ASFLAGS := -DTALKMAN_CHROMATIX_FILE=\"$$(abspath $$(LOCAL_PATH)/proprietary/vendor/lib/libchromatix_$(1).so)\"
+LOCAL_ADDITIONAL_DEPENDENCIES := $$(LOCAL_PATH)/proprietary/vendor/lib/libchromatix_$(1).so
+LOCAL_SHARED_LIBRARIES := liblog
+include $$(BUILD_SHARED_LIBRARY)
+endef
 
-include $(CLEAR_VARS)
-LOCAL_PATH := $(TALKMAN_VENDOR_PATH)
-LOCAL_MODULE := libchromatix_mot_imx230_default_video
-LOCAL_VENDOR_MODULE := true
-LOCAL_MULTILIB := 32
-LOCAL_SRC_FILES := talkman_ltm_chromatix.c talkman_ltm_chromatix_data.S
-LOCAL_CFLAGS := -fvisibility=hidden
-LOCAL_ASFLAGS := -DTALKMAN_CHROMATIX_FILE=\"$(abspath $(LOCAL_PATH)/proprietary/vendor/lib/libchromatix_mot_imx230_default_video.so)\"
-LOCAL_ADDITIONAL_DEPENDENCIES := $(LOCAL_PATH)/proprietary/vendor/lib/libchromatix_mot_imx230_default_video.so
-include $(BUILD_SHARED_LIBRARY)
+$(eval $(call talkman-isp-provider,mot_imx230_snapshot,1,1,0))
+$(eval $(call talkman-isp-provider,mot_imx230_default_video,1,1,1))
+$(eval $(call talkman-isp-provider,mot_imx230_video_4k,1,0,1))
+$(eval $(call talkman-isp-provider,mot_imx230_hfr_120,1,0,1))
+$(eval $(call talkman-isp-provider,mot_imx230_snapshot_night,1,0,0))
+$(eval $(call talkman-isp-provider,mot_imx230_video_ihdr,1,0,1))
+$(eval $(call talkman-isp-provider,mot_imx230_video_ihdr_4k,1,0,1))
+$(eval $(call talkman-isp-provider,ov5693_video,0,0,1))
+$(eval $(call talkman-isp-provider,ov5693_snapshot,0,0,0))
 
 # Reuse each donor block and let CPP interpolate from its native AEC event.
 # Args: module suffix, donor suffix, Video/VF tuning (0 or 1), optional front sensor prefix.

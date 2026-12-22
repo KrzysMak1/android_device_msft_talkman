@@ -22,6 +22,7 @@
 /data/misc/location(/.*)?        u:object_r:location_data_file:s0
 /data/vendor/location(/.*)?      u:object_r:location_data_file:s0
 /data/vendor/camera(/.*)?        u:object_r:vendor_camera_data_file:s0
+/data/vendor/camera/windows-arc\.sock    u:object_r:talkman_arc_socket:s0
 /data/ramdump(/.*)?              u:object_r:ramdump_data_file:s0
 /data/diag_logs(/.*)?            u:object_r:diag_logs:s0
 /data/connectivity(/.*)?         u:object_r:cnd_data_file:s0
@@ -273,8 +274,9 @@
 /persist/wlan_mac\.bin             u:object_r:persist_wifi_file:s0
 /persist/sensorcal\.json           u:object_r:persist_sensortool_file:s0
 /persist/camera(/.*)?              u:object_r:persist_camera_file:s0
-# ROM 24.11.2026: labels as on the phone (20.11 backup, debugfs); icarosd runs via seclabel u:r:camera:s0.
-/vendor/bin/talkman-icaros(d|-arc|-gpu|-analyzer|-fnf|-hdr)    u:object_r:vendor_file:s0
+# W9: dedicated init transition for the ARC daemon, helpers inherit talkman_arc.
+/vendor/bin/talkman-icarosd    u:object_r:talkman_arc_exec:s0
+/vendor/bin/talkman-icaros(-arc|-gpu|-analyzer|-fnf|-hdr)    u:object_r:vendor_file:s0
 /vendor/etc/camera/windows-(crt-mapped|icaros-mapped|factory-front|factory-rear)\.bin    u:object_r:vendor_file:s0
 
 # ClearKey DRM HAL 1.4: AOSP 12 has no hal_drm_clearkey domain; use the generic DRM HAL domain.

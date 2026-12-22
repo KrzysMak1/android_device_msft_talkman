@@ -16,6 +16,7 @@
 #include "../windows_aec/front_start.h"
 #include "../windows_aec/rear_start.h"
 #include "../windows_awb/applied_wb.h"
+#include "../windows_arc/talkman_arc_win1to1.h"
 #define LOG(...) __android_log_print(4,"TalkmanWindowsLSC",__VA_ARGS__)
 typedef int (*update_fn)(void *,void *);
 typedef void (*pack_fn)(const float *,void *);
@@ -308,6 +309,32 @@ void talkman_lsc_pack(const float *native,void *command,pack_fn original) {
  pthread_mutex_lock(&guard);struct state *s=find_context(snapshot.context);
  if(s&&s->private_state==private_state&&s->temporal_stream==snapshot.temporal_stream){memcpy(s->metadata,metadata_reply.gains,sizeof(s->metadata));s->metadata_cct=metadata_reply.cct;s->metadata_gain=request.gain_q8;s->metadata_valid=1;s->programmed_lux=use_lux;}
  pthread_mutex_unlock(&guard);
+ if(prop(ARC_WIN1TO1_PROP)){
+  static int live_fds[2]={-1,-1};
+  static pthread_mutex_t live_lock=PTHREAD_MUTEX_INITIALIZER;
+  struct talkman_win_lsc_live rec;
+  memset(&rec,0,sizeof(rec));
+  rec.magic=ARC_WIN_LSC_LIVE_MAGIC;
+  rec.version=ARC_WIN_LSC_LIVE_VER;
+  rec.camera=(uint32_t)front;
+  rec.frame=snapshot.original_lux_frame;
+  rec.cct=metadata_reply.cct;
+  rec.awb_mode=snapshot.awb_result_mode;
+  rec.gain_q8=request.gain_q8;
+  rec.iir_active=temporal?1u:0u;
+  memcpy(&rec.lux_bits,&sent_lux,sizeof(rec.lux_bits));
+  memcpy(&rec.strength_bits,&metadata_reply.strength,sizeof(rec.strength_bits));
+  rec.time_us=monotonic_us();
+  memcpy(rec.gains,metadata_reply.gains,sizeof(rec.gains));
+  rec.checksum=talkman_win_lsc_live_checksum(&rec);
+  pthread_mutex_lock(&live_lock);
+  if(live_fds[front]<0)
+   live_fds[front]=open(talkman_win_lsc_live_path(front),O_WRONLY|O_CREAT|O_TRUNC|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC,0644);
+  if(live_fds[front]>=0&&pwrite(live_fds[front],&rec,sizeof(rec),0)!=(ssize_t)sizeof(rec)){
+   close(live_fds[front]);live_fds[front]=-1;
+  }
+  pthread_mutex_unlock(&live_lock);
+ }
  if(snapshot.reports<24||prop("persist.camera.talkman.lscdiag"))
   LOG("LSC_CCT_SOURCE sensor=%u originalAWB=%d sourceCCT=%u consumedCCT=%u",front,snapshot.original_cct_valid,snapshot.original_cct,reply.cct);
  if(native_gain&&snapshot.reports<8)

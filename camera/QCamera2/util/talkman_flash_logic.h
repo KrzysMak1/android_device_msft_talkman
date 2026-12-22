@@ -78,6 +78,79 @@ static inline int torch_brightness_for_level(int level)
     return 255;
 }
 
+
+/* F9 (pkt 22): Windows red-eye reduction (qccamcore8992.sys 0x41e2dc +
+ * CTuningData::GetAECTuningParameters 0x43b1bc = Chromatix+0x7e28,
+ * qccamrearsensor_primarySMIApp8992.sys @ 0x502f8 + 0xe400..0xe414):
+ *   +0x65d8 (Chromatix+0xe400) enable = 0 (disabled in stock Windows Chromatix)
+ *   +0x65dc (Chromatix+0xe404) count_minus_1 = 3 -> 4 pulses (loop i=0..3)
+ *   +0x65e0 (Chromatix+0xe408) off_ms = 15 ms
+ *   +0x65e8 (Chromatix+0xe410) on_ms = 100 ms
+ *   0x41e396                   post_ms = 300 ms (total 4*(100+15)+300 = 760 ms)
+ * Timing/count/gating 1:1 with Windows; overriding enable=0 via re16.redeye=1
+ * and driving via torch LED (instead of ConfigureLED(3) preflash) is NOT 1:1. */
+struct redeye_tuning {
+    int enable;
+    int count_minus_1;
+    int off_ms;
+    int on_ms;
+    int post_ms;
+};
+
+static inline struct redeye_tuning win_redeye_tuning(void)
+{
+    struct redeye_tuning t = { 0, 3, 15, 100, 300 };
+    return t;
+}
+
+static inline int redeye_pulse_count(const struct redeye_tuning &t)
+{
+    return t.count_minus_1 >= 0 ? (t.count_minus_1 + 1) : 0;
+}
+
+static inline int redeye_total_ms(const struct redeye_tuning &t)
+{
+    const int n = redeye_pulse_count(t);
+    return n * (t.on_ms + t.off_ms) + t.post_ms;
+}
+
+template <typename SetLedFn, typename SleepMsFn>
+static inline int redeye_run(const struct redeye_tuning &t,
+                             bool flash_required,
+                             bool app_redeye_req,
+                             bool force_enable,
+                             SetLedFn set_led,
+                             SleepMsFn sleep_ms,
+                             int *pulses_done = nullptr)
+{
+    if (pulses_done) *pulses_done = 0;
+    if (!flash_required || !app_redeye_req) return 0;
+    if (!t.enable && !force_enable) return 0;
+    int rc = 0;
+    int done = 0;
+    if (t.count_minus_1 >= 0) {
+        for (int i = 0; i <= t.count_minus_1; ++i) {
+            rc = set_led(true);
+            if (rc != 0) {
+                (void)set_led(false);
+                if (pulses_done) *pulses_done = done;
+                return rc;
+            }
+            sleep_ms(t.on_ms);
+            rc = set_led(false);
+            ++done;
+            if (rc != 0) {
+                if (pulses_done) *pulses_done = done;
+                return rc;
+            }
+            sleep_ms(t.off_ms);
+        }
+    }
+    sleep_ms(t.post_ms);
+    if (pulses_done) *pulses_done = done;
+    return rc;
+}
+
 }  // namespace talkman_flash
 
 #endif

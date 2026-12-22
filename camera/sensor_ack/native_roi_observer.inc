@@ -4,6 +4,7 @@
 #include "../sensors/imx230_long_exposure/native_roi_profile.h"
 
 static struct talkman_roi_tables roi_tables;
+static struct talkman_roi_tables_ext roi_tables_ext;
 static int roi_fd = -1;
 static unsigned roi_slot;
 static int roi_published;
@@ -27,6 +28,19 @@ void talkman_sensor_roi_tables_v1(const struct talkman_roi_tables *tables)
     pthread_mutex_lock(&temp_guard);
     roi_forget();
     roi_tables = *tables;
+    memset(&roi_tables_ext, 0, sizeof(roi_tables_ext));
+    pthread_mutex_unlock(&temp_guard);
+}
+
+__attribute__((visibility("default")))
+void talkman_sensor_roi_tables_ext_v1(const struct talkman_roi_tables_ext *tables)
+{
+    pthread_mutex_lock(&temp_guard);
+    roi_forget();
+    if (tables)
+        roi_tables_ext = *tables;
+    else
+        memset(&roi_tables_ext, 0, sizeof(roi_tables_ext));
     pthread_mutex_unlock(&temp_guard);
 }
 
@@ -71,11 +85,9 @@ static int roi_output_size_matches(const struct ack_setting *setting)
             setting->regs[0].address != 0x034c || setting->regs[1].address != 0x034e ||
             setting->regs[2].address != 0x0342 || setting->regs[3].address != 0x0340)
         return 0;
-    for (unsigned i = 0; i < TALKMAN_NATIVE_MODE_COUNT; ++i)
-        if (talkman_native_modes[i].slot == roi_slot)
-            return talkman_native_modes[i].width == setting->regs[0].value &&
-                    talkman_native_modes[i].height == setting->regs[1].value;
-    return 0;
+    const struct talkman_native_mode *mode = talkman_native_mode_by_slot(roi_slot);
+    return mode && mode->width == setting->regs[0].value &&
+            mode->height == setting->regs[1].value;
 }
 
 static void roi_observe(int fd, unsigned long request, const struct ack_cfg *cfg,
@@ -106,6 +118,16 @@ static void roi_observe(int fd, unsigned long request, const struct ack_cfg *cfg
             roi_unpublish();
             roi_fd = fd;
             roi_slot = talkman_native_mode(regs == roi_tables.wide ? 11 : 12)->slot;
+            return;
+        }
+        if ((roi_tables_ext.crop16 && regs == roi_tables_ext.crop16) ||
+            (roi_tables_ext.crop17 && regs == roi_tables_ext.crop17) ||
+            (roi_tables_ext.crop15 && regs == roi_tables_ext.crop15)) {
+            roi_unpublish();
+            roi_fd = fd;
+            const unsigned dcc = regs == roi_tables_ext.crop16 ? 16 :
+                    (regs == roi_tables_ext.crop17 ? 17 : 15);
+            roi_slot = talkman_native_ext_mode(dcc)->slot;
             return;
         }
         if (regs == roi_tables.stop) {

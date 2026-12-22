@@ -2,7 +2,7 @@
 # Hashes are not copyrighted content. This file lets extract-all.sh check what you extracted.
 # columns (TAB separated): sha256  size  group  path  source
 # path is relative to vendor/msft/talkman/proprietary/ ; "@device/" = relative to device/msft/talkman/
-# groups: bullhead=257, bullhead-patched=1, camera-modified=12, clark=137, clark-patched=1, community=14, generated=1, ims-derived=5, lcm=2, lumia=101, lumia-appx=4, stale=2, unknown=6, vendor-tree=13, widevine-patched=2, wifi=2
+# groups: bullhead=257, bullhead-patched=1, camera-modified=12, clark=137, clark-patched=1, community=14, generated=1, ims-derived=5, lcm=2, lumia=104, lumia-appx=4, stale=2, unknown=6, vendor-tree=13, widevine-patched=2, wifi=2
 # "@vendor/" = relative to vendor/msft/talkman/ (makefiles, from extract/vendor-tree/); "@extract/" = relative to extract/
 ca9d33e01df3b21e5a0308448b2d9d257122fa04345b0738e9cb1cad0ef0ad34	35152	bullhead	bin/ATFWD-daemon	system.img:/bin/ATFWD-daemon
 a5635032f2a995042176edd575a0bdbffeab4f094e16c371b9e559e54172d937	11296	bullhead	bin/btnvtool	system.img:/bin/btnvtool
@@ -520,16 +520,16 @@ bff92afb515e461729508f7cd4df4655995d3cb762a24cb02b6c0802b2228ea8	25572	ims-deriv
 23d0d593d2c88adf802d5890d54f7d30ddea1c0a550cb701e78e61e0692d4af4	501608	ims-derived	@device/ims/prebuilt/vendor/lib64/lib-imsvt.so	ims-port:video
 754dff41013dd8e46f87a97fb4b6778755840c2390e2f83b374860c7937c8787	24448	ims-derived	@device/ims/prebuilt/vendor/lib64/libimsmedia_jni.so	ims-port:video
 774bfef301afb67c8342af14eaca97f50b64642fb46123bf058c9b34d8f62cd4	20	vendor-tree	@vendor/Android.bp	vendor-tree/Android.bp
-0822ff49a818af7c6cb604a232eb481f6c8e99b841c09025e26c26dd9710c3ed	7070	vendor-tree	@vendor/Android.mk	vendor-tree/Android.mk
+d4d884a83c320636047178747a4012354666b352020b2a43358e2e4f77d87544	7492	vendor-tree	@vendor/Android.mk	vendor-tree/Android.mk
 fbc7a8973b681eb9cdb103d7cffdb720bb7911a97da59e3b87d4b89535181e07	207	vendor-tree	@vendor/BoardConfigVendor.mk	vendor-tree/BoardConfigVendor.mk
 a943c0c6d74b69825c55574798831653fbd5005443e3efd5def844af2978f872	190	vendor-tree	@vendor/modem-firmware-files.txt	vendor-tree/modem-firmware-files.txt
-827fe76d2d165e55740d3586521a13f2811b50d3f401863a53cf6364abfcdce9	20582	vendor-tree	@vendor/talkman-camera-xml.mk	vendor-tree/talkman-camera-xml.mk
+f1a25a83d0977856d5577ee3d80e8770bd9df9a0b75c161a5451ac452c044237	19809	vendor-tree	@vendor/talkman-camera-xml.mk	vendor-tree/talkman-camera-xml.mk
 28f823c3ad5a19b1a04b93cb2b5d83362c68fba5526eb7feefa1fd37c623d7b8	3994	vendor-tree	@vendor/talkman-dsp.mk	vendor-tree/talkman-dsp.mk
 3025608e214692581c12b72824ab751279f6cbc86543f64bc46f405a7309a895	1043	vendor-tree	@vendor/talkman-ois.mk	vendor-tree/talkman-ois.mk
 86b6ebaaa0845344f799e566e6010ac2ba0953ce0d4bc26cc1799a92dddd90c6	35075	vendor-tree	@vendor/talkman-vendor.mk	vendor-tree/talkman-vendor.mk
-cd36416976c43c415939856979299f4be257f72a6ffdc47aa6faa959b407fbdd	15162	vendor-tree	@vendor/talkman_cpp_chromatix.c	vendor-tree/talkman_cpp_chromatix.c
+adf8deaad35997b2639f79f5b01bfc365906a438b23a1d2611e987df5ee42ae0	18893	vendor-tree	@vendor/talkman_cpp_chromatix.c	vendor-tree/talkman_cpp_chromatix.c
 08a2c16c7c11978c7f97925948c96f553f6a08f38aa1bd11b805063d9d9875c2	659	vendor-tree	@vendor/talkman_cpp_chromatix_data.S	vendor-tree/talkman_cpp_chromatix_data.S
-c3fe389cbd0f86b1c7603e70e71456894ed66c4cc026f34d71e99e7ae1f268d3	2855	vendor-tree	@vendor/talkman_ltm_chromatix.c	vendor-tree/talkman_ltm_chromatix.c
+1d7d44a113223dbe4bbc0a781d9ae41ea41dadc2ef9059d1f259902e78ee6a9f	10610	vendor-tree	@vendor/talkman_ltm_chromatix.c	vendor-tree/talkman_ltm_chromatix.c
 eabe73c68831d5844617b5dfd184d548570cb061387bd68abe5f9246bb978117	663	vendor-tree	@vendor/talkman_ltm_chromatix_data.S	vendor-tree/talkman_ltm_chromatix_data.S
 c536be9c357a0286d1daee65e5c2550db89467d264712617d43f22874a7f95cd	2709	lumia	etc/camera/windows-factory-rear.bin	win:slice:0AEACA05.dcc:169752:2709
 42d3c6f1954378b6e36cec87195c192aac9789ee58bd9ec780027ccfd6e4903f	2991	lumia	etc/camera/windows-factory-front.bin	win:slice:10454104.dcc|10454105.dcc:211685:2991
@@ -566,3 +566,6 @@ ff82edf137e1eacf0c31cb0c88e4296d3c2b09aad1b7825c3428d198b4959e89	4592	lumia	vend
 da329b3613c2522050eace5ba1f8fefa43eb18b74f291b2d35bc19a1f883afc4	3793	lumia	@device/camera/windows_gamma/windows_ltm_luts.h	win:table:ltm:qccamcore8992.sys
 8f63c32aa6ee99835e26123f520324a44ed7d94beaed56810059d6de818884c8	1344	lumia	@device/camera/sensors/imx230_long_exposure/pdaf_dcc_regs.h	win:table:pdaf:0AEACA05.dcc
 748cb8807801b910da1f9da76bf1b0f730d0c1b67ac11d31a8bce63973bed33d	57060	lumia	@vendor/talkman_cpp_re16_data.h	win:table:cpp:qccamrearsensor_primarySMIApp8992.sys
+f629d3f0d9a643f34f288379731bd89649c85f56265054c47daa3693ca5c35ca	125360	lumia	@vendor/talkman_cpp_n1_data.h	win:table:cppn1:qccamcore8992.sys|0AEACA05.dcc|0A214001.dcc
+81574b76497aeb9ba649efaa6132043a84295ac8db69e6b4910e7036bc89c4e6	1476	lumia	@vendor/talkman_isp_demosaic_data.h	win:table:demosaic:qccamcore8992.sys|0AEACA05.dcc
+42631be8b82485032820d78ea893b854dbc48ac89782f2a3513dca4e4982f924	381	lumia	@device/camera/QCamera2/HAL3/talkman_yboost_curve.h	win:table:yboost:Icaros.dll

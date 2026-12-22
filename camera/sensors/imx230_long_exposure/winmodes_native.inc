@@ -18,8 +18,10 @@
 #include "pdaf_sensor_regs.h"
 
 static struct ducati_reg native_regs[TALKMAN_NATIVE_MODE_COUNT][256];
+static struct ducati_reg native_ext_regs[TALKMAN_NATIVE_EXT_MODE_COUNT][256];
 static int native_modes_installed;
 static int native_pdaf_installed;
+static int re16_native_level;
 
 enum native_preview { NATIVE_PREVIEW_DPCM, NATIVE_PREVIEW_DPCM_CLARK, NATIVE_PREVIEW_RAW10,
                       NATIVE_PREVIEW_OFF };
@@ -62,6 +64,12 @@ __attribute__((visibility("default")))
 int talkman_sensor_native_pdaf_v1(void)
 {
     return __atomic_load_n(&native_pdaf_installed, __ATOMIC_ACQUIRE);
+}
+
+__attribute__((visibility("default")))
+int talkman_sensor_re16_nativemodes_v1(void)
+{
+    return __atomic_load_n(&re16_native_level, __ATOMIC_ACQUIRE);
 }
 
 static int byte_value(const struct ducati_setting *table, unsigned address)
@@ -110,19 +118,21 @@ static int native_dcc_register(unsigned address)
 }
 
 static int merge_native_mode(int fd, const struct talkman_native_mode *mode,
-                             struct ducati_setting *table, int phase, unsigned variant)
+                             struct ducati_setting *table, int phase, unsigned variant,
+                             unsigned target_fll)
 {
-    const int binned = mode->binning == 2;
-    const int raw = binned && variant == NATIVE_PREVIEW_RAW10;
-    const int dpcm = binned && !raw;
+    const int dpcm_cap = talkman_native_is_dpcm_mode(mode);
+    const int use_raw_twin = dpcm_cap && variant == NATIVE_PREVIEW_RAW10 && mode->raw_dcc != 0;
+    const int synth_raw10 = dpcm_cap && variant == NATIVE_PREVIEW_RAW10 && mode->raw_dcc == 0;
+    const int dpcm = dpcm_cap && variant != NATIVE_PREVIEW_RAW10;
     uint8_t bytes[222];
-    if (pread(fd, bytes, sizeof(bytes), raw ? mode->raw_offset : mode->offset) !=
+    if (pread(fd, bytes, sizeof(bytes), use_raw_twin ? mode->raw_offset : mode->offset) !=
             (ssize_t)sizeof(bytes))
         return -1;
     uint32_t hash = 2166136261u;
     for (unsigned i = 0; i < sizeof(bytes); ++i)
         hash = (hash ^ bytes[i]) * 16777619u;
-    if (hash != (raw ? mode->raw_hash : mode->hash))
+    if (hash != (use_raw_twin ? mode->raw_hash : mode->hash))
         return -1;
 
     for (unsigned i = 0; i < sizeof(bytes) - 3; i += 3) {
@@ -130,6 +140,15 @@ static int merge_native_mode(int fd, const struct talkman_native_mode *mode,
         if (native_dcc_register(address) && native_byte(table, address, bytes[i + 2]))
             return -1;
     }
+    if (synth_raw10) {
+        /* DCC 14 (0xFF0D) and DCC 15 (0xFF0E) exist only as DPCM in 0AEACA05.dcc.
+         * When nativepreview=raw10 is requested, adapt CSI format to RAW10 on
+         * Clark's validated 600 MHz RAW10 PLL (NOT 1:1 with Windows). */
+        if (native_word(table, 0x0112, 0x0a0a) || native_byte(table, 0x0309, 10))
+            return -1;
+    }
+    if (target_fll && native_word(table, 0x0340, target_fll))
+        return -1;
     if (word(table, 0x0112) != (dpcm ? 0x0a08 : 0x0a0a) ||
         byte_value(table, 0x0309) != (dpcm ? 8 : 10) ||
         word(table, 0x0342) != TALKMAN_NATIVE_LL ||
@@ -170,7 +189,20 @@ static int merge_native_mode(int fd, const struct talkman_native_mode *mode,
     return 0;
 }
 
-static int install_native_modes(struct ducati_sensor_lib *lib)
+static unsigned ext_target_fll(unsigned dcc, int ext_level)
+{
+    if (ext_level <= 0)
+        return 0;
+    if (dcc == 11 || dcc == 16)
+        return win_fll(600000000u, TALKMAN_NATIVE_LL, 1504u, 6000u, 86u, 234u); /* 1660 -> 60 fps */
+    if (dcc == 14)
+        return win_fll(600000000u, TALKMAN_NATIVE_LL, 724u, 12000u, 86u, 234u); /* 830 -> 120 fps */
+    if (dcc == 15)
+        return win_fll(600000000u, TALKMAN_NATIVE_LL, 1008u, 9000u, 86u, 234u); /* 1106 -> 90 fps */
+    return 0;
+}
+
+static int install_native_modes(struct ducati_sensor_lib *lib, int ext_level)
 {
     const struct ducati_stream *stream = &lib->streams.stream[0];
     const struct ducati_csid_lut *lut = &lib->csi.mode[2].csid.lut;
@@ -218,12 +250,21 @@ static int install_native_modes(struct ducati_sensor_lib *lib)
     if (fd < 0)
         return -1;
     struct ducati_setting tables[TALKMAN_NATIVE_MODE_COUNT];
+    struct ducati_setting ext_tables[TALKMAN_NATIVE_EXT_MODE_COUNT];
     const struct ducati_mode_info still43 = lib->modes.mode[0], wide = lib->modes.mode[2];
+    const struct ducati_mode_info hfr120 = lib->modes.mode[4];
+    const struct ducati_csi wide_csi = lib->csi.mode[2], hfr_csi = lib->csi.mode[4];
+    const struct ducati_crop still0_crop = lib->crops.mode[0];
+    const struct ducati_chromatix chrom0 = lib->chromatix.mode[0];
+    const struct ducati_chromatix chrom2 = lib->chromatix.mode[2];
+    const struct ducati_chromatix chrom4 = lib->chromatix.mode[4];
+
     for (unsigned i = 0; i < TALKMAN_NATIVE_MODE_COUNT; ++i) {
         const struct talkman_native_mode *mode = &talkman_native_modes[i];
         if (mode->binning == 2 && !preview)
             continue; /* placeholder copy of slot 2 below */
         unsigned donor = mode->dcc == 3 ? 0 : 2;
+        const unsigned tfll = ext_target_fll(mode->dcc, ext_level);
         tables[i] = lib->resolutions.setting[donor];
         if (!tables[i].regs || !tables[i].size ||
             tables[i].size > sizeof(native_regs[i]) / sizeof(native_regs[i][0]) ||
@@ -234,11 +275,42 @@ static int install_native_modes(struct ducati_sensor_lib *lib)
         }
         memcpy(native_regs[i], tables[i].regs, tables[i].size * sizeof(native_regs[i][0]));
         tables[i].regs = native_regs[i];
-        if (merge_native_mode(fd, mode, &tables[i], phase, variant) ||
-            word(&tables[i], 0x0340) != lib->modes.mode[donor].frame_length) {
+        const int expected_fll = tfll ? (int)tfll : (int)lib->modes.mode[donor].frame_length;
+        if (merge_native_mode(fd, mode, &tables[i], phase, variant, tfll) ||
+            word(&tables[i], 0x0340) != expected_fll) {
             __android_log_print(ANDROID_LOG_WARN, TAG, "NATIVEMODES_REJECT dcc=%u table", mode->dcc);
             close(fd);
             return -1;
+        }
+    }
+    if (ext_level > 0) {
+        for (unsigned i = 0; i < TALKMAN_NATIVE_EXT_MODE_COUNT; ++i) {
+            const struct talkman_native_mode *mode = &talkman_native_ext_modes[i];
+            if (talkman_native_is_dpcm_mode(mode) && !preview)
+                continue;
+            const unsigned donor = mode->dcc == 1 ? 0 : mode->dcc == 14 ? 4 : 2;
+            const int mode_phase = mode->dcc == 14 ? 0 : phase;
+            const unsigned tfll = ext_target_fll(mode->dcc, ext_level);
+            ext_tables[i] = lib->resolutions.setting[donor];
+            if (!ext_tables[i].regs || !ext_tables[i].size ||
+                ext_tables[i].size > sizeof(native_ext_regs[i]) / sizeof(native_ext_regs[i][0]) ||
+                ext_tables[i].addr_type != 2 || ext_tables[i].data_type != 1) {
+                __android_log_print(ANDROID_LOG_WARN, TAG,
+                    "RE16_NATIVEMODES_REJECT ext donor=%u dcc=%u", donor, mode->dcc);
+                close(fd);
+                return -1;
+            }
+            memcpy(native_ext_regs[i], ext_tables[i].regs,
+                   ext_tables[i].size * sizeof(native_ext_regs[i][0]));
+            ext_tables[i].regs = native_ext_regs[i];
+            const int expected_fll = tfll ? (int)tfll : (int)lib->modes.mode[donor].frame_length;
+            if (merge_native_mode(fd, mode, &ext_tables[i], mode_phase, variant, tfll) ||
+                word(&ext_tables[i], 0x0340) != expected_fll) {
+                __android_log_print(ANDROID_LOG_WARN, TAG,
+                    "RE16_NATIVEMODES_REJECT ext dcc=%u table", mode->dcc);
+                close(fd);
+                return -1;
+            }
         }
     }
     close(fd);
@@ -251,7 +323,6 @@ static int install_native_modes(struct ducati_sensor_lib *lib)
         return -1;
     }
 
-    const struct ducati_csi wide_csi = lib->csi.mode[2];
     for (unsigned i = 0; i < TALKMAN_NATIVE_MODE_COUNT; ++i) {
         const struct talkman_native_mode *spec = &talkman_native_modes[i];
         unsigned slot = spec->slot;
@@ -280,6 +351,11 @@ static int install_native_modes(struct ducati_sensor_lib *lib)
         mode->y_offset = spec->y - 136;
         mode->binning = spec->binning;
         mode->pdaf = phase;
+        const unsigned tfll = ext_target_fll(spec->dcc, ext_level);
+        if (tfll) {
+            mode->frame_length = tfll;
+            mode->max_fps = 60.0f;
+        }
         /* Additional slots are selected by our callback, never by Clark. */
         if (slot >= 7)
             mode->mode = 0;
@@ -287,7 +363,7 @@ static int install_native_modes(struct ducati_sensor_lib *lib)
         if (dpcm)
             lib->csi.mode[slot].csid.lut.vc[0] = (struct ducati_vc){0, 0x30, 5};
         lib->crops.mode[slot] = (struct ducati_crop){0};
-        lib->chromatix.mode[slot] = lib->chromatix.mode[spec->dcc == 3 ? 0 : 2];
+        lib->chromatix.mode[slot] = spec->dcc == 3 ? chrom0 : chrom2;
         const struct af_pd_geometry g = af_pd_native_geometry(spec);
         unsigned outside = 0;
         for (unsigned row = 0; row < AF_PD_ROWS; ++row)
@@ -314,10 +390,85 @@ static int install_native_modes(struct ducati_sensor_lib *lib)
             word(&tables[i], 0x0820), lib->csi.mode[slot].csid.lut.vc[0].decode,
             spec->binning == 2 ? native_preview_name(variant) : "still");
     }
+
+    if (ext_level > 0) {
+        for (unsigned i = 0; i < TALKMAN_NATIVE_EXT_MODE_COUNT; ++i) {
+            const struct talkman_native_mode *spec = &talkman_native_ext_modes[i];
+            const unsigned slot = spec->slot;
+            const int is_dpcm_cap = talkman_native_is_dpcm_mode(spec);
+            const int dpcm = is_dpcm_cap && variant != NATIVE_PREVIEW_RAW10;
+            if (is_dpcm_cap && !preview) {
+                if (spec->dcc == 14) {
+                    /* Keep Clark HFR RAW10 slot 4 when preview/DPCM guard is tripped. */
+                    __android_log_print(ANDROID_LOG_INFO, TAG,
+                        "RE16_NATIVEMODES_TABLE dcc=14 slot=4 fallback=clark_hfr variant=%s",
+                        native_preview_name(variant));
+                    continue;
+                }
+                lib->resolutions.setting[slot] = lib->resolutions.setting[2];
+                lib->modes.mode[slot] = lib->modes.mode[2];
+                lib->modes.mode[slot].mode = 0;
+                lib->csi.mode[slot] = lib->csi.mode[2];
+                lib->crops.mode[slot] = (struct ducati_crop){0};
+                lib->chromatix.mode[slot] = chrom2;
+                __android_log_print(ANDROID_LOG_INFO, TAG,
+                    "RE16_NATIVEMODES_TABLE dcc=%u slot=%u placeholder=2 variant=%s",
+                    spec->dcc, slot, native_preview_name(variant));
+                continue;
+            }
+            lib->resolutions.setting[slot] = ext_tables[i];
+            lib->modes.mode[slot] = spec->dcc == 1 ? still43 : spec->dcc == 14 ? hfr120 : wide;
+            struct ducati_mode_info *mode = &lib->modes.mode[slot];
+            mode->width = spec->width;
+            mode->height = spec->height;
+            mode->x_offset = spec->x;
+            mode->y_offset = spec->y - 136;
+            mode->binning = spec->binning;
+            mode->pdaf = spec->dcc == 14 ? 0 : phase;
+            const unsigned tfll = ext_target_fll(spec->dcc, ext_level);
+            if (tfll) {
+                mode->frame_length = tfll;
+                if (spec->dcc == 14) {
+                    mode->min_fps = 120.0f;
+                    mode->max_fps = 120.0f;
+                } else if (spec->dcc == 15) {
+                    mode->max_fps = 90.0f;
+                } else if (spec->dcc == 16) {
+                    mode->max_fps = 60.0f;
+                }
+            }
+            if (spec->dcc == 1)
+                mode->mode = 1;
+            else if (spec->dcc == 14)
+                mode->mode = 2; /* HFR */
+            else
+                mode->mode = 0; /* Explicit picker only (2x/1.5x center-crop) */
+            lib->csi.mode[slot] = spec->dcc == 14 ? hfr_csi : wide_csi;
+            if (dpcm)
+                lib->csi.mode[slot].csid.lut.vc[0] = (struct ducati_vc){0, 0x30, 5};
+            lib->crops.mode[slot] = spec->dcc == 1 ? still0_crop : (struct ducati_crop){0};
+            lib->chromatix.mode[slot] = spec->dcc == 1 ? chrom0 :
+                                        spec->dcc == 14 ? chrom4 : chrom2;
+            __android_log_print(ANDROID_LOG_INFO, TAG,
+                "RE16_NATIVEMODES_TABLE dcc=%u slot=%u output=%ux%u crop=%u/%u bin=%u "
+                "ll=%u fll=%u fps=%.1f fmt=0x%04x oppxck=%d pix_dt=0x%x csid_df=%u variant=%s",
+                spec->dcc, slot, mode->width, mode->height, spec->x, spec->y, mode->binning,
+                mode->line_length, mode->frame_length, (double)mode->max_fps,
+                word(&ext_tables[i], 0x0112), byte_value(&ext_tables[i], 0x0309),
+                lib->csi.mode[slot].csid.lut.vc[0].dt,
+                lib->csi.mode[slot].csid.lut.vc[0].decode,
+                is_dpcm_cap ? native_preview_name(variant) : "still");
+        }
+        __android_log_print(ANDROID_LOG_INFO, TAG,
+            "RE16_NATIVEMODES_IHDR dcc=18 block=0xff11 fmt=raw14_0e0e skipped=1 "
+            "reason=win_and_vfe44_unsupported fallback_slot=5");
+    }
+
     native_preview_variant = variant;
     __atomic_store_n(&native_preview_active, preview, __ATOMIC_RELEASE);
     lib->resolutions.count = lib->modes.count = lib->csi.count =
         lib->crops.count = lib->chromatix.count = 10;
     __atomic_store_n(&native_pdaf_installed, phase, __ATOMIC_RELEASE);
+    __atomic_store_n(&re16_native_level, ext_level, __ATOMIC_RELEASE);
     return 0;
 }

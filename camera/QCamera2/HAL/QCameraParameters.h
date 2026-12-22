@@ -663,6 +663,7 @@ public:
     // talkman led:flash_torch: flash mode the HAL must realise itself for the
     // next still capture (CAM_FLASH_MODE_ON / _AUTO), else CAM_FLASH_MODE_OFF
     int32_t getLedStrobeMode();
+    bool isRedeyeReductionEnabled() const { return m_bRedeyeReduction || m_bFlashRedeye; }
     // true while updateFlash keeps led:flash_torch on for flash-mode torch
     bool isLedTorchLit() {return m_bLedTorchOnly &&
             (mFlashDaemonValue == CAM_FLASH_MODE_TORCH);};
@@ -1054,6 +1055,8 @@ private:
     // torch: updateFlash keeps the LED on. on/auto: QCamera2HWI strobes the
     // LED around the still capture (ledStrobeStart / ledStrobeStop).
     bool m_bLedTorchOnly;
+    bool m_bRedeyeReduction;
+    bool m_bFlashRedeye;
     int32_t mHfrMode;
     bool m_bHDRModeSensor;
     bool mOfflineRAW;

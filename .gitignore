@@ -20,6 +20,7 @@ camera/windows_gamma/windows_base_gamma_data.h
 camera/windows_gamma/windows_ltm_luts.h
 camera/windows_aec/tone_axis.h
 camera/sensors/imx230_long_exposure/pdaf_dcc_regs.h
+camera/QCamera2/HAL3/talkman_yboost_curve.h
 nfc/src/libpn547_fw.c
 wifi/WCNSS_cfg.dat
 

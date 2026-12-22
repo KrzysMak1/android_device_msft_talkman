@@ -16,6 +16,8 @@
 #include <stdlib.h>
 #include <errno.h>
 #include "awb_protocol.h"
+#include "wb_cap.h"
+#include "flash_awb.h"
 #include "completed_awb.h"
 #include "applied_wb.h"
 #include "startup_wb.h"
@@ -51,6 +53,7 @@ struct awb_port {
  struct talkman_cpu_port cpu;
  void *port,*awb_object;kelvin_fn *kelvin_slot;int profile,active;uint32_t session,sequence,last_frame,lines;
  uint64_t start,aec_time,result_time,applied_time,lock_applied_time;float seconds,requested_gain;
+ int queued_flash,flash_window,flash_result;
  int flash,wb_mode,locked,hold_valid,ae_manual;uint32_t kelvin;
  uint64_t ae_generation,queued_ae_generation;
  struct talkman_awb_reply result,applied,hold;struct talkman_awb_compact_reply result_full;unsigned reports,controls,applications,unavailable,timing_reports;
@@ -183,7 +186,7 @@ static void update_cpu_streams(void){
   streams+=ports[i].cpu.count;
  talkman_cpu_streams(streams);
 }
-static void clear_stream(struct awb_port *s){if(ae_stream&&s->profile>=0&&s->start)ae_stream(s->profile,s->start,s->session,2);disconnect(s);s->active=0;s->aec_time=s->result_time=s->applied_time=0;s->last_frame=0;s->locked=s->hold_valid=s->wb_mode=s->ae_manual=0;s->lock_applied_time=0;s->kelvin=0;s->transition_time=0;s->startup_wb_reports=0;s->startup_wb=0;s->startup_wb_first_stats=0;++s->ae_generation;}
+static void clear_stream(struct awb_port *s){if(ae_stream&&s->profile>=0&&s->start)ae_stream(s->profile,s->start,s->session,2);disconnect(s);if(s->flash_window)s->flash=0;s->flash_window=s->flash_result=0;s->active=0;s->aec_time=s->result_time=s->applied_time=0;s->last_frame=0;s->locked=s->hold_valid=s->wb_mode=s->ae_manual=0;s->lock_applied_time=0;s->kelvin=0;s->transition_time=0;s->startup_wb_reports=0;s->startup_wb=0;s->startup_wb_first_stats=0;++s->ae_generation;}
 static void ae_control(struct awb_port *s,const void *data){
  /* Actual Clark MCT/Q3A container: AEC op53 is enable, aligned scalar+24.
   * Recorded public Camera2 AUTO/OFF/AUTO transitions on both cameras prove
@@ -235,15 +238,56 @@ static int physical_timing(unsigned profile,uint64_t start,uint64_t now,unsigned
  * raw+44/48/52 domain. The atomic sRGB path consumes capped raw+0/4/8
  * together with the corresponding full CCM (Windows Run3A: 0x452100). */
 static uint32_t srgb_awb_cap_q8(void){
+ return talkman_wb_cap(0);
+}
+static int flash_enabled(void){
  char value[PROP_VALUE_MAX]={0};
- const int full=__system_property_get("persist.vendor.camera.talkman.re16.srgb",value)==1&&value[0]=='1';
- return full?4096u:256u;
+ return __system_property_get(FLASH_AWB_PROP,value)==1&&value[0]=='1'&&
+        __system_property_get("persist.vendor.camera.talkman.re16.hillflash",value)==1&&value[0]=='1';
+}
+static int hill_read(const char *path,char *buf,size_t size){
+ int fd=open(path,O_RDONLY|O_CLOEXEC);
+ if(fd<0)return 0;
+ ssize_t n=read(fd,buf,size-1);
+ close(fd);
+ if(n<=0||(size_t)n>=size-1)return 0;
+ buf[n]=0;return 1;
+}
+struct flash_baseline {
+ struct hill_event event;
+ uint64_t time,epoch,generation;
+ uint32_t frame;
+};
+static int hill_status(struct hill_event *event){
+ char buf[512];
+ return hill_read(HILL_ROOT "status",buf,sizeof(buf))&&hill_parse(buf,event);
+}
+/* Math thread only. No sysfs I/O in MCT or under guard. Keep waiting for
+ * fired to advance during LED estimation, then consume the reference once. */
+static int flash_request(struct flash_baseline *ref,struct talkman_awb_request *q,
+                         uint64_t epoch,uint64_t generation,uint64_t received){
+ struct hill_event before,after;
+ char mix[32];
+ if(!ref->frame||ref->epoch!=epoch||ref->generation!=generation||
+    received<ref->time||received-ref->time>FLASH_REF_US||!hill_status(&before))return 0;
+ if(!hill_new(&ref->event,&before))return 0;
+ uint32_t frame=ref->frame;
+ ref->frame=0;
+ if(!hill_read(HILL_ROOT "mix",mix,sizeof(mix))||!hill_status(&after)||
+    !hill_new(&ref->event,&after)||before.row!=after.row||!flash_pack(q,frame,mix))return 0;
+ LOG("RE16_FLASH_AWB_INPUT frame=%u ref=%u fired=%u row=%d mix=%u/%u",q->frame,
+     frame,after.fired,after.row,q->kelvin&255,q->kelvin>>8);
+ return 1;
 }
 static int enqueue(struct awb_port *s,const void *header,uint64_t now){
  if(!__atomic_load_n(&thread_ready,__ATOMIC_ACQUIRE))return 12;
  int wb=selected_windows_mode(s);
  uint32_t gamma_generation=0;int want_gamma=!talkman_gamma_live_ev_enabled()&&gamma_enabled()&&ae_gamma&&s->profile>=0&&!ae_gamma(s->profile,s->start,&gamma_generation);
- if(s->profile<0||!s->active||s->flash||((wb<0||s->locked)&&!want_gamma))return 1;
+ if(s->flash){
+  if(!s->flash_window||!flash_allowed(flash_enabled(),s->profile,wb,s->locked,s->ae_manual))return 1;
+  want_gamma=0;
+ }
+ if(s->profile<0||!s->active||((wb<0||s->locked)&&!want_gamma))return 1;
  struct talkman_gain_snapshot gain;struct talkman_exposure_program program;
  if(snapshot(s->profile,s->start,now,&gain,&program,0,0)||gain.version!=1||gain.reserved||!gain.lines||gain.monotonic_us<s->start||gain.monotonic_us>now)return 2;
  uint32_t exposure_us=0;
@@ -278,11 +322,12 @@ static int enqueue(struct awb_port *s,const void *header,uint64_t now){
  }
  memcpy(&q.grid,bg,sizeof(q.grid));for(unsigned c=0;c<4;++c)memcpy(q.histogram[c],hist+c*0x4000,1024);
  uint16_t face_edges[4];
- if(wb==0&&!s->locked&&!s->ae_manual&&ae_face_edges&&
+ if(!s->flash&&wb==0&&!s->locked&&!s->ae_manual&&ae_face_edges&&
     ae_face_edges(s->profile,s->start,s->session,&q.grid,now,face_edges))
   talkman_awb_face_set(&q,face_edges);
  if(s->startup_wb&&!s->startup_wb_first_stats&&!q.windows_mode&&!s->ae_manual)
   s->startup_wb_first_stats=now;
+ s->queued_flash=s->flash;
  s->queued_gamma=want_gamma;s->queued_gamma_generation=gamma_generation;s->queued=q;s->queued_timing=timing;s->queued_gain=gain;s->queued_program=program;s->queued_ae_generation=s->ae_generation;s->queued_time=now;s->pending=1;s->last_frame=frame;pthread_cond_signal(&ready);return 0;
 }
 /* Explicit, bounded diagnostic capture on the existing math thread. No disk
@@ -354,7 +399,13 @@ static int calculate(struct connection *c,int profile,const struct talkman_awb_r
   *r=(struct talkman_awb_reply){.magic=q->magic,.sequence=q->sequence,.frame=q->frame,.grid_fnv=full->grid_fnv};memcpy(r->original_output,full->original_output,112);
  }else if(send(c->fd,q,sizeof(*q),MSG_NOSIGNAL)!=sizeof(*q)||recv(c->fd,r,sizeof(*r),MSG_TRUNC)!=sizeof(*r)||r->magic!=q->magic||r->sequence!=q->sequence||r->frame!=q->frame||r->status){close(c->fd);c->fd=-1;return 8;}
  ++c->awb_index;
- unsigned cct=word(r->original_output,24);for(unsigned i=0;i<3;++i){unsigned g=word(r->original_output,44+i*4);if(g<256||g>4096)return 9;}
+ /* Preserve the legacy uncapped target check except for the verified ISP range. */
+ unsigned cct=word(r->original_output,24);
+ const unsigned max_target=q->gain_cap_q8==TALKMAN_WB_MSM8992_Q8?q->gain_cap_q8:4096u;
+ for(unsigned i=0;i<3;++i){
+  unsigned g=word(r->original_output,44+i*4);
+  if(g<256||g>max_target)return 9;
+ }
  return cct<1500||cct>25000?10:0;
 }
 /* Bounded opt-in provenance for the future full3A/ARC consumer. Always on
@@ -399,20 +450,35 @@ static int kelvin_full_query(int profile,const struct talkman_awb_request *q,str
 }
 static void *math_loop(void *unused){
  (void)unused;struct connection connections[8],gammas[8];for(unsigned i=0;i<8;++i){connections[i]=(struct connection){.fd=-1};gammas[i]=(struct connection){.fd=-1};}
+ struct flash_baseline ambient[8]={0};
  unsigned cursor=0;
  for(;;){
-  struct talkman_awb_request q;struct talkman_aec_timing timing={0};struct talkman_gain_snapshot gain={0};struct talkman_exposure_program program={0};uint64_t epoch=0,ae_generation=0,start=0,received=0;int profile=-1,do_wb=0,do_gamma=0;uint32_t gamma_generation=0;unsigned slot=8;
+  struct talkman_awb_request q;struct talkman_aec_timing timing={0};struct talkman_gain_snapshot gain={0};struct talkman_exposure_program program={0};uint64_t epoch=0,ae_generation=0,start=0,received=0;int flash=0,profile=-1,do_wb=0,do_gamma=0;uint32_t gamma_generation=0;unsigned slot=8;
   pthread_mutex_lock(&guard);
   for(;;){
    for(unsigned i=0;i<8;++i)if(connections[i].epoch!=ports[i].epoch){if(connections[i].fd>=0)close(connections[i].fd);connections[i].fd=-1;connections[i].epoch=ports[i].epoch;}
    for(unsigned i=0;i<8;++i)if(gammas[i].epoch!=ports[i].epoch){if(gammas[i].fd>=0)close(gammas[i].fd);gammas[i].fd=-1;gammas[i].epoch=ports[i].epoch;}
    for(unsigned n=0;n<8;++n){unsigned i=(cursor+n)%8;struct awb_port *s=ports+i;
-    if(s->port&&s->pending){do_wb=!s->locked&&selected_windows_mode(s)>=0;do_gamma=s->queued_gamma;gamma_generation=s->queued_gamma_generation;q=s->queued;timing=s->queued_timing;gain=s->queued_gain;program=s->queued_program;start=s->start;ae_generation=s->queued_ae_generation;s->pending=0;epoch=s->epoch;received=s->queued_time;profile=s->profile;slot=i;cursor=(i+1)%8;break;}}
+    if(s->port&&s->pending){flash=s->queued_flash;do_wb=!s->locked&&selected_windows_mode(s)>=0;do_gamma=s->queued_gamma;gamma_generation=s->queued_gamma_generation;q=s->queued;timing=s->queued_timing;gain=s->queued_gain;program=s->queued_program;start=s->start;ae_generation=s->queued_ae_generation;s->pending=0;epoch=s->epoch;received=s->queued_time;profile=s->profile;slot=i;cursor=(i+1)%8;break;}}
    if(slot<8)break;
    pthread_cond_wait(&ready,&guard);
   }
   pthread_mutex_unlock(&guard);
+  struct flash_baseline *ref=ambient+slot;
+  if(flash&&(!do_wb||!flash_enabled()||!flash_request(ref,&q,epoch,ae_generation,received)))continue;
   struct talkman_awb_reply r={0};struct talkman_awb_compact_reply full={0};int status=do_wb?calculate(connections+slot,profile,&q,&r,&full):11;
+  if(flash){
+   if(connections[slot].fd>=0)close(connections[slot].fd);
+   connections[slot].fd=-1;
+   if(!status&&!flash_echo(word(r.original_output,80),word(r.original_output,84),
+      word(r.original_output,88),full.original_output[112],q.kelvin&255,q.kelvin>>8))status=14;
+   if(status)LOG("RE16_FLASH_AWB_NATIVE frame=%u reason=%d",q.frame,status);
+  }else{
+   ref->frame=0;
+   if(!status&&!profile&&!q.windows_mode&&flash_enabled()&&hill_status(&ref->event)){
+    ref->time=received;ref->frame=q.frame;ref->epoch=epoch;ref->generation=ae_generation;
+   }
+  }
   struct talkman_gamma_reply gamma={0};int gamma_status=1;
   if(gammas[slot].gamma_generation!=gamma_generation){if(gammas[slot].fd>=0)close(gammas[slot].fd);gammas[slot].fd=-1;gammas[slot].gamma_generation=gamma_generation;}
   if(do_gamma&&gamma_enabled())gamma_status=calculate_gamma(gammas+slot,profile,&q,&gamma);
@@ -427,16 +493,17 @@ static void *math_loop(void *unused){
     if(s->gamma_reports++<12)LOG("ORIGINAL_GAMMA_SOLVER profile=%d sourceFrame=%u analogQ8=%u digitalQ8=%u samples=%u/%u/%u/%u elapsedUs=%llu temporal_control=0 original_code=true",profile,gamma.frame,gamma.analog_q8,gamma.digital_q8,gamma.rgb_vfe[0],gamma.rgb_vfe[16],gamma.rgb_vfe[128],gamma.rgb_vfe[255],(unsigned long long)(completed-received));
    }else s->gamma_time=0;
   }
-  if(do_wb&&s->port&&s->epoch==epoch&&s->ae_generation==ae_generation&&s->active&&!s->locked&&selected_windows_mode(s)>=0&&!s->flash){
+  if(do_wb&&s->port&&s->epoch==epoch&&s->ae_generation==ae_generation&&s->active&&!s->locked&&selected_windows_mode(s)>=0&&s->flash==flash&&
+     (!flash||(s->flash_window&&flash_allowed(flash_enabled(),profile,selected_windows_mode(s),s->locked,s->ae_manual)))){
    const uint32_t rgb[3]={word(r.original_output,44),word(r.original_output,48),word(r.original_output,52)};
-   const int defer=!status&&s->startup_wb&&!s->ae_manual&&!s->result_time&&
+   const int defer=!flash&&!status&&s->startup_wb&&!s->ae_manual&&!s->result_time&&
        s->startup_wb_first_stats&&received>=s->startup_wb_first_stats&&
        talkman_start_wb_defer(profile,&q,rgb,received-s->startup_wb_first_stats);
    if(defer){
     if(s->reports++<12)LOG("RE16_START_WB_DEFER profile=%d frame=%u CCT=%u gainsQ8=%u/%u/%u source=dark-BHIST",
         profile,q.frame,word(r.original_output,24),rgb[0],rgb[1],rgb[2]);
    }else if(!status&&completed>=received&&completed-received<=250000u){
-    s->result=r;s->result_full=full;s->result_time=received;s->result_program=program;s->result_valid_us=250000u;
+    s->flash_result=flash;s->result=r;s->result_full=full;s->result_time=received;s->result_program=program;s->result_valid_us=250000u;
     s->result_lsc_gain_q8=talkman_lsc_pair_gain(q.analog_q8,q.digital_q8);
     if(s->ae_manual&&timing.version==4){struct talkman_aec_timing clock=timing;uint32_t period=0;clock.version=3;clock.lines=clock.reserved=0;
      if(!talkman_register_program_period(&clock,profile,start,received,&program,&period))s->result_valid_us=period+250000u;}
@@ -540,13 +607,29 @@ static int observe_3a(void *port,void *event){
      if(s->kelvin!=temperature){begin_transition(s);disconnect(s);s->kelvin=temperature;s->result_time=s->applied_time=0;s->hold_valid=0;s->lock_applied_time=0;s->reports=s->applications=s->unavailable=0;}
     }
     if(operation==4&&value<=1){
+     if(value&&s->flash_window){
+      s->flash_window=s->flash_result=0;s->result_time=s->applied_time=0;
+      disconnect(s);
+     }
      if(value&&!s->locked){s->pending=0;s->lock_applied_time=0;uint64_t now=now_us();s->hold_valid=s->applied_time&&now>=s->applied_time&&now-s->applied_time<=250000u;if(s->hold_valid)s->hold=s->applied;}
      if(!value){s->hold_valid=0;s->lock_applied_time=0;}s->locked=(int)value;
     }
     if(s->controls<64){LOG("MCT_AWB_CONTROL profile=%d op=%u value=%u locked_original=%d",s->profile,operation,value,s->hold_valid);++s->controls;}
    }
    if(kind==2&&direction==1&&type==11){
-    memcpy(&s->requested_gain,(uint8_t *)data+4,4);memcpy(&s->seconds,(uint8_t *)data+0x7c,4);s->lines=word(data,8);s->aec_time=now_us();s->flash=word(data,0x60)!=0||word(data,0x68)!=0;
+    memcpy(&s->requested_gain,(uint8_t *)data+4,4);memcpy(&s->seconds,(uint8_t *)data+0x7c,4);s->lines=word(data,8);s->aec_time=now_us();
+    int led=word(data,0x60)!=0||word(data,0x68)!=0;
+    if(led!=s->flash){
+     if(led)s->flash_window=flash_allowed(!s->profile&&flash_enabled(),s->profile,
+                                        selected_windows_mode(s),s->locked,s->ae_manual);
+     if(s->flash_window){
+      LOG("RE16_FLASH_AWB_WINDOW active=%d frame=%u result=%d",led,s->last_frame,s->flash_result);
+      s->pending=0;s->result_time=s->transition_time=s->applied_time=0;
+      s->hold_valid=s->flash_result=0;s->history_count=s->history_cursor=0;
+      if(!led){s->flash_window=0;disconnect(s);}
+     }
+     s->flash=led;
+    }
    }
    if(kind==2&&direction==1&&type==26){
     const void *header=(const void *)(uintptr_t)word(data,8);
@@ -561,7 +644,9 @@ static int observe_3a(void *port,void *event){
     }
    }
    if(kind==2&&direction==0&&type==54&&selected==1){uint64_t now=now_us();note_manual_publication(s,data,now);publish_lock(s,data,now);}
-   if(kind==2&&direction==0&&type==12&&selected==1&&s->active&&!s->flash&&selected_windows_mode(s)>=0){
+   if(kind==2&&direction==0&&type==12&&selected==1&&s->active&&selected_windows_mode(s)>=0&&
+      (!s->flash||(s->flash_window&&s->flash_result&&
+       flash_allowed(flash_enabled(),s->profile,selected_windows_mode(s),s->locked,s->ae_manual)))){
     uint64_t now=now_us();const struct talkman_awb_reply *r=NULL;
     if(s->locked){if(s->hold_valid)r=&s->hold;}
     else if(s->result_time&&now>=s->result_time&&now-s->result_time<=(s->result_valid_us?s->result_valid_us:250000u)){
@@ -585,7 +670,9 @@ static int observe_3a(void *port,void *event){
      memcpy((uint8_t *)data+8,gains,sizeof(gains));uint32_t cct=word(r->original_output,24);memcpy((uint8_t *)data+20,&cct,4);
      s->applied=*r;s->applied_time=now;if(r==&s->hold)s->lock_applied_time=now;
      s->history[s->history_cursor]=(struct applied_entry){.value=*r,.full=r==&s->result?s->result_full:(struct talkman_awb_compact_reply){0},.lsc_gain_q8=r==&s->result?s->result_lsc_gain_q8:0,.time=now,.source_us=r==&s->transition?s->transition_time:s->result_time,.epoch=s->epoch,.ae_generation=s->ae_generation};s->history_cursor=(s->history_cursor+1)%32;if(s->history_count<32)++s->history_count;
-     if(r==&s->result)publish_3a_live(s->profile,r,&s->result_full,&s->gamma,
+     if(s->flash)LOG("RE16_FLASH_AWB_APPLIED source_frame=%u CCT=%u gainsQ8=%u/%u/%u",r->frame,
+         cct,word(r->original_output,44),word(r->original_output,48),word(r->original_output,52));
+     if(!s->flash&&r==&s->result)publish_3a_live(s->profile,r,&s->result_full,&s->gamma,
       s->gamma_time&&now>=s->gamma_time&&now-s->gamma_time<=250000u&&s->gamma.magic==TALKMAN_GAMMA_MAGIC&&!s->gamma.status,now);
      if(r==&s->transition&&s->applications<64)LOG("ORIGINAL_AWB_SWITCH_HOLD profile=%d source_frame=%u nativeMode=%d windowsMode=%d",s->profile,r->frame,s->wb_mode,selected_windows_mode(s));
      if(s->applications<12||s->applications%100==0)LOG("ORIGINAL_AWB_APPLIED profile=%d source_frame=%u CCT=%u gainsQ8=%u/%u/%u locked=%d nativeMode=%d windowsMode=%d",s->profile,r->frame,cct,word(r->original_output,44),word(r->original_output,48),word(r->original_output,52),s->locked,s->wb_mode,selected_windows_mode(s));
@@ -650,7 +737,7 @@ int talkman_awb_applied_v1(unsigned profile,uint32_t session,const float gains[3
  uint64_t now=now_us();struct talkman_applied_wb found={0};unsigned matches=0;
  pthread_mutex_lock(&guard);
  for(unsigned i=0;i<8;++i){const struct awb_port *s=ports+i;
-  if(!s->port||s->profile!=(int)profile||!s->active||s->flash||
+  if(!s->port||s->profile!=(int)profile||!s->active||(s->flash&&!s->flash_result)||
     (session&&s->session!=(session&0xffff0000u))||selected_windows_mode(s)<0)continue;
   /* Native ISP delivery can lag newer AWB publications. Match the newest
    * actually forwarded compatible entry from this epoch, never merely the
@@ -689,7 +776,7 @@ int talkman_awb_applied_full_v1(unsigned profile,uint32_t session,uint32_t sourc
  pthread_mutex_lock(&guard);
  for(unsigned i=0;i<8;i++){
   const struct awb_port *s=ports+i;int wb=selected_windows_mode(s);
-  if(!s->port||s->profile!=(int)profile||!s->active||s->flash||s->locked||s->session!=(session&0xffff0000u)||wb<0||wb==6)continue;
+  if(!s->port||s->profile!=(int)profile||!s->active||(s->flash&&!s->flash_result)||s->locked||s->session!=(session&0xffff0000u)||wb<0||wb==6)continue;
   for(unsigned n=0;n<s->history_count;n++){
    const struct applied_entry *entry=s->history+(s->history_cursor+31-n)%32;const struct talkman_awb_reply *r=&entry->value;const struct talkman_awb_compact_reply *full=&entry->full;
    if(r->frame!=source_frame||!entry->time||entry->time>now||now-entry->time>250000u||entry->source_us<s->start||entry->source_us>entry->time||entry->epoch!=s->epoch||entry->ae_generation!=s->ae_generation||

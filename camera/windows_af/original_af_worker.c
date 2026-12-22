@@ -17,6 +17,8 @@
 #include "../preview_diagnostics.h"
 #include "af_posture.h"
 #include "af_flat_guard.h"
+#include "af_ae_dark.h"
+#include "af_zoom.h"
 #include <time.h>
 static void capture_af_rgb(const struct original_af_engine *e,const struct af_rgb_request *q,
  size_t request_bytes,const struct af_rgb_reply *r,size_t reply_bytes){
@@ -187,7 +189,7 @@ static unsigned attach_posture(struct af_posture_session *session, struct af_req
 }
 
 static void log_caf_retrigger(const struct original_af_engine *e,const struct af_request *q,
- const struct af_reply *r,uint32_t lux){
+ const struct af_reply *r,uint32_t lux,uint32_t previous){
  /* Diagnostic only (persist.camera.talkman.afdiag=1). Every pointer is
   * checked: a wrong layout must cost a log line, not the worker process. */
  char diag[PROP_VALUE_MAX]={0};__system_property_get("persist.camera.talkman.afdiag",diag);
@@ -205,6 +207,19 @@ static void log_caf_retrigger(const struct original_af_engine *e,const struct af
  const uint32_t head=*(uint32_t *)(ring+0xc),capacity=*(uint32_t *)(ring+4);
  if(!history||head>=capacity)return;
  const float motion=history[head];
+ const uintptr_t long_ring=*(uintptr_t *)(rgb+0x1c);
+ if(!long_ring)return;
+ const float *ref=*(const float **)(long_ring+0x10);
+ const uint32_t index=*(uint32_t *)(long_ring+0xc);
+ if(!ref||index>=*(uint32_t *)(long_ring+4))return;
+ const unsigned cells=q->bf.h*q->bf.v;
+ double bf=cells<=252?afg_frame_fv(&q->bf.sum[0][0],&q->bf.sharp[0][0],252,cells,4):0;
+ __android_log_print(ANDROID_LOG_INFO,"TalkmanWindowsAF",
+   "RE16_AF_NIPS frame=%u seq=%u sm=%u ticks=%u countdown=%u prev=%u state=%u action=%u target=%u physical=%u busy=%u lux=%u measured=%u bf=%.7f short=%.5f limit=%.3f similarity=%.5f min=0.83 long=%.5f base=%.3f stability=%.5f minStable=0.7",
+   q->frame,q->sequence,*(uint32_t *)(sm+0x30),*(uint32_t *)(sm+0x50),*(uint32_t *)(sm+0x28),previous,r->original_result[0],
+   r->original_result[1],r->original_result[2],q->physical,q->busy,lux,r->lux_valid,bf,motion,threshold,
+   fv,ref[index],*(float *)(caf+((q->controls&4u)?0x6c:0x64)),*(float *)(caf+0x30));
+ if(previous!=6||(r->original_result[0]!=1&&r->original_result[0]!=2))return;
  const char *reason="unknown";
  if(!(q->controls&2u)&&*(uint32_t *)(sm+0x34)==0x13&&*(uint32_t *)(sm+0x30)==10){
   const int motion_ok=motion<threshold;
@@ -226,12 +241,12 @@ static unsigned guard_prop_uint(const char *name,unsigned fallback,unsigned lo,u
  char *end=NULL;unsigned long n=strtoul(v,&end,10);
  return (end&&!*end&&n>=lo&&n<=hi)?(unsigned)n:fallback;
 }
-static void guard_configure(const struct original_af_engine *e,struct afg_state *g){
+static void guard_configure(const struct original_af_engine *e,struct afg_state *g,int suppress){
  struct afg_config c;
  const uint32_t infinity=e->lens[1]>>16,macro=e->lens[2]&0xffffu;
  afg_defaults(&c,infinity,macro);
  char v[PROP_VALUE_MAX]={0};__system_property_get("persist.camera.talkman.cafsweep",v);
- c.enabled=v[0]=='1'&&!v[1]&&infinity&&macro>infinity;
+ c.enabled=!suppress&&v[0]=='1'&&!v[1]&&infinity&&macro>infinity;
  c.flat_ratio=guard_prop_uint("persist.camera.talkman.cafsweepflat",20,1,90)/100.0;
  c.prominence=guard_prop_uint("persist.camera.talkman.cafsweepprom",10,1,90)/100.0;
  c.step=guard_prop_uint("persist.camera.talkman.cafsweepstep",40,25,100);
@@ -241,12 +256,20 @@ static void guard_configure(const struct original_af_engine *e,struct afg_state 
     "CAF_SWEEP_ARMED range=%u..%u step=%u flat=%.2f prominence=%.2f",
     (unsigned)c.lo,(unsigned)c.hi,(unsigned)c.step,c.flat_ratio,c.prominence);
 }
+static void af_set_view(struct original_af_engine *e,const struct af_request *q){
+ uintptr_t settings=e->settings+0xbc;
+ *(uint32_t *)settings=q->mode;*(uint32_t *)(settings+4)=q->range;
+ *(uint8_t *)(settings+0x30)=!!(q->flags&1);
+ if(q->flags&1)memcpy((void *)(settings+0x18),q->roi,16);
+ memcpy((void *)(e->settings+0x338),q->viewport,16);memcpy((void *)(e->settings+0x348),&q->zoom,4);
+}
 static int process_af_inner(struct original_af_engine *e,struct original_histogram_engine *hist,struct af_request *q,struct af_reply *r,
  const struct af_rgb_payload *rgb,struct af_rgb_reply *full,const struct af_pd_sample *phase,
  struct af_posture_session *posture_session,struct afg_state *guard) {
  const int caf_rgb=!!(q->flags&TALKMAN_AF_CAF_RGB);
  if(q->magic!=TALKMAN_AF_MAGIC||q->version!=(rgb?TALKMAN_AF_RGB_VERSION:TALKMAN_AF_VERSION)||q->command>2||q->mode>2||q->range>4||
- q->flags&~(127u|TALKMAN_AF_CAF_RGB)||(caf_rgb&&(!rgb||q->command!=2||q->mode!=1))||
+ q->flags&~(127u|TALKMAN_AF_CAF_RGB|AF_DARK_NO_SWEEP)||
+ ((q->flags&AF_DARK_NO_SWEEP)&&(q->command!=1||q->mode!=1||q->controls||(q->flags&1u)))||(caf_rgb&&(!rgb||q->command!=2||q->mode!=1))||
  ((q->flags&34u)==34u)||((q->flags&32u)&&q->command!=2)||q->controls&~7u||q->roi_type||!talkman_af_dac_in_range(q->physical)||q->busy>1||
  ((q->flags&64u)?((q->flags&36u)!=36u||!q->reserved[0]||q->reserved[0]>0x7fffffffu):q->reserved[0]!=0)||
  q->reserved[1]||q->reserved[2]||q->pad||!rectangle(q->viewport)||
@@ -261,7 +284,7 @@ static int process_af_inner(struct original_af_engine *e,struct original_histogr
   for(unsigned i=0;i<35;++i)if(!isfinite(q->analysis.statistics[i])||q->analysis.statistics[i]<-1||q->analysis.statistics[i]>1e9f)return 3;
  }
  if(q->command==1&&reset_af(e))return 4;
- if(q->command==1&&guard)guard_configure(e,guard);
+ if(q->command==1&&guard)guard_configure(e,guard,!!(q->flags&AF_DARK_NO_SWEEP));
  const int accel_supplied=!!(q->flags&TALKMAN_AF_ACCEL_VALID);
  if(posture_session){
   unsigned posture_status=attach_posture(posture_session,q);
@@ -272,10 +295,7 @@ static int process_af_inner(struct original_af_engine *e,struct original_histogr
   af_posture_write_settings((uint8_t *)e->settings,live_accel,q->motion[0]);
  if(rgb&&original_af_rgb_bind(e,rgb,full,caf_rgb))return 13;
  uintptr_t settings=e->settings+0xbc,s=e->statistics;
- *(uint32_t *)settings=q->mode;*(uint32_t *)(settings+4)=q->range;
- *(uint8_t *)(settings+0x30)=!!(q->flags&1);
- if(q->flags&1)memcpy((void *)(settings+0x18),q->roi,16);
- memcpy((void *)(e->settings+0x338),q->viewport,16);memcpy((void *)(e->settings+0x348),&q->zoom,4);
+ af_set_view(e,q);
  /* 48d610 replaces derived motion fields with CSettings source fields. */
  const uintptr_t motion=q->mode==1?e->settings+0x358:settings+0x54;
  for(unsigned k=0;k<2;++k){*(uint8_t *)(motion+k*0x10)=!!(q->flags&(8u<<k));
@@ -365,9 +385,8 @@ static int process_af_inner(struct original_af_engine *e,struct original_histogr
  r->input_accepted=!!*(uint8_t *)(*(uintptr_t *)(e->adapter+8)+0x14);
  FN(af_f2,0x48b9d8)(e->adapter,config);
  memcpy(r->original_result,(const void *)(e->adapter+0x7c),32);
- if(q->mode==1&&q->command==2&&previous==6&&
-    (r->original_result[0]==1||r->original_result[0]==2))
-  log_caf_retrigger(e,q,r,ae[0]);
+ if(q->mode==1&&q->command==2)
+  log_caf_retrigger(e,q,r,ae[0],previous);
  if(guard&&guard->cfg.enabled&&q->command==2&&q->mode==1&&q->busy)afg_busy(guard,r->original_result[0]);
  if(guard&&guard->cfg.enabled&&q->command==2&&q->mode==1&&!q->busy&&q->bf.h&&q->bf.v){
   /* Flat-FV guard: lens command override only; the engine keeps running. */
@@ -381,6 +400,19 @@ static int process_af_inner(struct original_af_engine *e,struct original_histogr
    guard->cfg.enabled=0;
    __android_log_print(ANDROID_LOG_ERROR,"TalkmanWindowsAF","CAF_SWEEP engine reset failed, guard disabled");
    return 4;
+  }
+  if((act&AFG_RESET_ENGINE)&&q->zoom>1.f&&af_pd_property(AF_ZOOM_PROP)){
+   /* reset_af clears the BF valid bits and leaves a constructor-only
+    * 1x1 window. Prime the new adapter as on BEGIN, without reusing BF,
+    * issuing another move or rearming the flat-scene sweep. */
+   af_set_view(e,q);
+   uintptr_t fresh=FN(f1,0x48d610)(e->settings);
+   FN(lsc_f8,0x48b500)(e->adapter,0,FN(f1,0x4943e8)(s),0,fresh,
+                        (uintptr_t)ae,(uintptr_t)controls,(uintptr_t)&analysis);
+   FN(af_f2,0x48b9d8)(e->adapter,fresh);
+   __android_log_print(ANDROID_LOG_INFO,"TalkmanWindowsAF",
+       "RE16_AF_ZOOM_RESET frame=%u grid=%ux%u",q->frame,
+       *(uint32_t *)(e->adapter+0xac),*(uint32_t *)(e->adapter+0xb0));
   }
  }
  /* RE15 diagnostic: persist.camera.talkman.pdafsweep=1 replaces the lens

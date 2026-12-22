@@ -4,6 +4,20 @@ This file is a description of the tree. It is not a procedure.
 
 Purpose, Progress, and differences compared to the community repository stay in [`README.md`](README.md).
 
+### Camera RE16: ISP/CPP tuning, native modes, ARC worker, ZSL, AF, flash (2026-12-18..21)
+
+- Source: the same offline method as above. Code comments name the rounds F4..F11, N1..N6, W1..W12 and L1. **Status:** W9..W12 and L1 have only passed offline tests (host tests and ARM emulation); they had not been flashed to the phone when this was written. Earlier rounds were only partly checked on one phone. Unless a line says otherwise every new switch is `persist.vendor.camera.talkman.re16.<name>`, **off by default**, and this tree does not turn it on. Where the code says it is a heuristic (not 1:1 with Windows), it is one.
+- ISP / CPP tuning from Windows (`bpc44=2`, `abfoff`, `colorconv`, `demosaic`, `chromaoff`, `ltmwin`, `cppdyn`, `cpproles`, `tnrwin`, `la40frame`, `wbcap`): all nine rear and front ISP chromatix libraries are now built by one provider (`extract/vendor-tree/Android.mk`); six-gain ASF/WNR/TNR rows; CDS is forced off while CPP TNR is active.
+- Sensor modes (`nativemodes=1|2|3`): the extended Windows IMX230 mode table (center-crop 2x and 1.5x, 120 fps) in `camera/sensors/imx230_long_exposure/`.
+- Colour (`yboost`, `clarity`, `vibstep`, `vibcpu`, `satq8`): Icaros CPU chroma curve and preview clarity in HAL3.
+- AF / AWB (`afzoom`, `afwinbf`, `afaedark`, `redeye`, `ois`, `flashawb`): AF windows under digital zoom, dark-scene CAF, red-eye pulses, OIS off switch, pre-flash AWB (rear AUTO, Hill flash only).
+- ARC still (`arcworker`, `arcwin1to1`, `arcprewarm`, `arccache`, `arcfeedopt`, `arcpbo`, `arcreserve`, `arcrawlsc`, `arclscwb`, `arcframe3a`, `arcwinscale`, `arcbackground`, `arcjpegonce`, `halarczoom`, `rawfd`, `tempconnect`, `fastshot`, `shottime`, `ccistamp`): persistent GPU worker (`talkman-icaros-worker`), per-frame 3A/LSC inputs, shorter capture path, optional short CPU/GPU clock floor while it renders. The ARC daemon now runs in its own SELinux domain `talkman_arc`, and the camera app in `lumia_camera_app`, selected by the public certificate in `sepolicy/mac_permissions.xml`. An app signed with another key stays an ordinary app and cannot connect to the ARC service; use your own certificate there if you build the app yourself. The `ccistamp` input needs a matching kernel.
+- ZSL (`zsl`, `zslapp`, `zsllagms`): RAW history ring and Windows frame selection in HAL3, with a low-memory guard.
+- Hill 3-LED flash (L1): torch node permissions fixed. **The flash with the Windows profile still gives no light on the hardware; work is ongoing.**
+- The worker is published as source only (`talkman_icaros_worker.c`, recipe in `camera/windows_arc/worker-build/`): its binary would contain shaders translated from `Icaros.dll`. Without `rom/talkman-icaros-worker` the build skips it.
+- Windows data is still not stored here. Three more headers are generated from your own files by `extract/wingen.py` (needs `unicorn`): `talkman_cpp_n1_data.h`, `talkman_isp_demosaic_data.h`, `talkman_yboost_curve.h`.
+- App: `apps/lumiacamera/AparatLumia.apk` is build 9668 (`1.56.2-lumia.52-re16-w12`) from the public sources: optional ZSL and fast photo, both off by default. No Microsoft resources inside; not yet tested on a phone in this form.
+
 ### Camera RE16 follow-up: ARC, front camera, colour, flash, DNG, JPEG (2026-12-12..18, tested on one phone)
 
 - Source: the same offline decompilation as above (Windows camera drivers and `Icaros.dll`, read with Ghidra and replayed in an ARM emulator) plus phone tests of 2026-12-13, 12-17 and 12-18. Everything new is behind `persist.vendor.camera.talkman.re16.<name>` (default 0) unless a line says otherwise. Where a fix is a heuristic and not a copy of the Windows behaviour it says so. The internal stage names that remain in code comments (E1..E8, F1, F1b, F2, F3) refer to the rounds listed here.

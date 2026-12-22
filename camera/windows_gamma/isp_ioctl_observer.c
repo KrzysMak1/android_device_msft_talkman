@@ -11,8 +11,10 @@
 #include "../preview_diagnostics.h"
 #include <android/log.h>
 #include "vfe_frame_event_core.h"
+#include "windows_la40_frame.h"
 #include <dlfcn.h>
 #include "../sensor_ack/dng_frame.h"
+#include "../windows_arc/talkman_arc_win1to1.h"
 #include "contrast_ioctl_observer.h"
 #include "blacklevel_ioctl_observer.h"
 static unsigned read_budget,log_budget,frame_log_budget;
@@ -143,8 +145,11 @@ static int forward_isp_ioctl(int fd,unsigned long request,void *argument){
  if(result||request!=VFE_EVENT_DEQUEUE_REQUEST||!argument)return result;
  int saved=errno;
  char value[PROP_VALUE_MAX]={0};
- if(__system_property_get(DNG_FRAME_PROP,value)==1&&value[0]=='1'&&
-    __system_property_get("persist.vendor.camera.talkman.re16.dngwin",value)==1&&value[0]=='1'){
+ const int framed=re16_frame_la_on()&&__system_property_get(TALKMAN_RE16_LA40_PROP,value)==1&&value[0]=='1';
+ const int dng=__system_property_get(DNG_FRAME_PROP,value)==1&&value[0]=='1'&&
+    __system_property_get("persist.vendor.camera.talkman.re16.dngwin",value)==1&&value[0]=='1';
+ const int win1to1=__system_property_get(ARC_WIN1TO1_PROP,value)==1&&value[0]=='1';
+ if(dng||framed||win1to1){
   struct vfe_event32 event;
   memcpy(&event,argument,sizeof event);
   if(event.type==VFE_KERNEL_PIX_EPOCH0&&!event.id){
@@ -152,7 +157,8 @@ static int forward_isp_ioctl(int fd,unsigned long request,void *argument){
    memcpy(&p,event.payload,sizeof p);
    uint64_t us=(uint64_t)p.mono_sec*1000000u+p.mono_usec;
    if(p.frame&&p.mono_sec>=0&&p.mono_usec>=0&&p.mono_usec<1000000&&us&&us<=vfe_observe_now()){
-    void *lib=dlopen("libtalkman_sensor_ack.so",RTLD_NOW|RTLD_NOLOAD);
+    if(framed)re16_pix_stamp(fd,p.frame,us,NULL);
+    void *lib=(dng||win1to1)?dlopen("libtalkman_sensor_ack.so",RTLD_NOW|RTLD_NOLOAD):NULL;
     if(lib){
      void (*emit)(uint32_t,uint64_t)=dlsym(lib,"talkman_dng_pix_v1");
      if(emit)emit(p.frame,us);
@@ -167,6 +173,8 @@ static int forward_isp_ioctl(int fd,unsigned long request,void *argument){
 #include "../windows_lsc/winsrgb_diag.h"
 #include "winsrgb_ioctl_diag.h"
 #include "isp_re16_ioctl.h"
+uint32_t talkman_bpc44_session(void);
+int talkman_bpc44_mode(void);
 
 struct winsrgb_ioctl_trace {
  uint64_t before_us, done_us;
@@ -203,11 +211,19 @@ int talkman_isp_ioctl(int fd,unsigned long request,void *argument)
  struct re16_ioctl_plan *re16_plan=NULL;
  struct re16_single_modcfg re16_single={0};
  if(request==VFE_NATIVE_LIST_REQUEST||request==WINSRGB_SINGLE_REQUEST){
-  int vib_on=re16_ioctl_prop_on(TALKMAN_RE16_VIBRANCE_PROP);
+  int vib_on=re16_ioctl_prop_on(TALKMAN_RE16_VIBRANCE_PROP)&&
+      !re16_ioctl_prop_on("persist.vendor.camera.talkman.re16.yboost");
   int srgb_on=re16_ioctl_prop_on(TALKMAN_RE16_SRGB_PROP);
   int la40_on=re16_ioctl_prop_on(TALKMAN_RE16_LA40_PROP);
-  int ltmhw_on=re16_ioctl_prop_on(TALKMAN_RE16_LTMHW_PROP);
-  int need_list=vib_on||srgb_on||la40_on||ltmhw_on||
+  int ltmwin_on=re16_ioctl_prop_on(TALKMAN_LTMWIN_PROP);
+  int ltmhw_on=!ltmwin_on && re16_ioctl_prop_on(TALKMAN_RE16_LTMHW_PROP);
+  int abfoff_on=re16_ioctl_prop_on(TALKMAN_ABFOFF_PROP);
+  int chromaoff_on=re16_ioctl_prop_on(TALKMAN_CHROMAOFF_PROP);
+  int bpc_prop_mode=request==VFE_NATIVE_LIST_REQUEST ? re16_ioctl_bpc_mode() : 0;
+  uint32_t bpc_session=bpc_prop_mode ? talkman_bpc44_session() : 0u;
+  int bpc_active_mode=bpc_session ? talkman_bpc44_mode() : 0;
+  if(bpc_active_mode!=bpc_prop_mode){bpc_session=0u;bpc_active_mode=0;}
+  int need_list=bpc_session||vib_on||srgb_on||la40_on||ltmhw_on||abfoff_on||chromaoff_on||
                 __atomic_load_n(&re16_sce40_active,__ATOMIC_RELAXED)||
                 __atomic_load_n(&re16_la40_active,__ATOMIC_RELAXED);
   if(request==VFE_NATIVE_LIST_REQUEST&&need_list&&argument){
@@ -215,16 +231,34 @@ int talkman_isp_ioctl(int fd,unsigned long request,void *argument)
    if(re16_plan){
     re16_plan->fd=fd;
     if(!re16_copy_list(argument,re16_plan)){
+     if(bpc_session&&bpc_active_mode==1)re16_prepare_bpc44(re16_plan,bpc_session);
+     else if(bpc_session&&bpc_active_mode==2)re16_prepare_bpc44_dyn(re16_plan,bpc_session);
      re16_prepare_list_patches(re16_plan,vfe_observe_now(),vib_on,srgb_on,la40_on,ltmhw_on);
+     re16_prepare_n1_list(re16_plan,abfoff_on,chromaoff_on,vib_on);
      if(re16_plan->modified)effective_arg=(void *)re16_plan->nodes;
     }
     if(!re16_plan->modified){free(re16_plan);re16_plan=NULL;}
    }
-  }else if(request==WINSRGB_SINGLE_REQUEST&&(vib_on||la40_on)&&argument){
+  }else if(request==WINSRGB_SINGLE_REQUEST&&(vib_on||la40_on||abfoff_on||chromaoff_on)&&argument){
    uint32_t bits=(vib_on?TALKMAN_VFE44_MODCFG_SCE_BIT:0u)|
-                 (la40_on?TALKMAN_VFE44_MODCFG_LA_BIT:0u);
-   if(re16_prepare_single_modcfg(argument,bits,&re16_single))
+                 (la40_on&&!re16_frame_la_on()?TALKMAN_VFE44_MODCFG_LA_BIT:0u);
+   int abf_hit=0,csmce_hit=0,sce_hit=0;
+   if(re16_prepare_single_modcfg_n1(argument,bits,abfoff_on,chromaoff_on,vib_on,
+                                    &re16_single,&abf_hit,&csmce_hit,&sce_hit)){
     effective_arg=&re16_single.cfg;
+    if(abf_hit){
+     static unsigned abf_single_logs;
+     unsigned n=__atomic_fetch_add(&abf_single_logs,1u,__ATOMIC_RELAXED);
+     if(n<16u||n%240u==0u)
+      __android_log_print(4,"TalkmanISPTuning","RE16_ABFOFF_SINGLE fd=%d reg=440 mask=8 val=0",fd);
+    }
+    if(csmce_hit||sce_hit){
+     static unsigned chroma_single_logs;
+     unsigned n=__atomic_fetch_add(&chroma_single_logs,1u,__ATOMIC_RELAXED);
+     if(n<16u||n%240u==0u)
+      __android_log_print(4,"TalkmanISPTuning","RE16_CHROMAOFF_SINGLE fd=%d csmce=%d sce=%d vib=%d",fd,csmce_hit,sce_hit,vib_on);
+    }
+   }
   }
  }
  if((request!=VFE_NATIVE_LIST_REQUEST&&request!=WINSRGB_SINGLE_REQUEST)||!winsrgb_enabled()||

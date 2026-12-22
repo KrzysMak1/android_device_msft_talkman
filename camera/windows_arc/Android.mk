@@ -19,6 +19,9 @@ ifneq ($(wildcard $(LOCAL_PATH)/rom/talkman-icaros-temp-gpu),)
 LOCAL_REQUIRED_MODULES += talkman-icaros-temp-gpu
 endif
 LOCAL_REQUIRED_MODULES += talkman-icaros-hdr-pair talkman-icaros-direct-analyzer talkman-hwjpeg
+ifneq ($(wildcard $(LOCAL_PATH)/rom/talkman-icaros-worker),)
+LOCAL_REQUIRED_MODULES += talkman-icaros-worker
+endif
 include $(BUILD_EXECUTABLE)
 
 # E8: hardware JPEG encoder helper for the ARC render (protocol v8, opt-in
@@ -115,3 +118,17 @@ LOCAL_MULTILIB := 32
 LOCAL_STRIP_MODULE := false
 LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
+
+# N5 (pkt 24): Persistent Analyzer GPU worker keeping Icaros InitShaders=1 +
+# HasPipe("Analyzer_Gpu", 1) warm across consecutive stills (re16.arcworker=1).
+ifneq ($(wildcard $(LOCAL_PATH)/rom/talkman-icaros-worker),)
+include $(CLEAR_VARS)
+LOCAL_MODULE := talkman-icaros-worker
+LOCAL_MODULE_CLASS := EXECUTABLES
+LOCAL_SRC_FILES := rom/talkman-icaros-worker
+LOCAL_VENDOR_MODULE := true
+LOCAL_MULTILIB := 32
+LOCAL_STRIP_MODULE := false
+LOCAL_CHECK_ELF_FILES := false
+include $(BUILD_PREBUILT)
+endif

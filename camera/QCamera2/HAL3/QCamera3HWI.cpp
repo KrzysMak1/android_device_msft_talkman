@@ -58,6 +58,7 @@
 #include "talkman_noise_model.h"
 #include "talkman_arc_hal.h"
 #include "../../windows_arc/talkman_arc_hal_lsc.h"
+#include "../../windows_arc/arc_frame.h"
 #include "../../windows_aec/rear_still.h"
 #include <fcntl.h>
 #include "QCamera3Mem.h"
@@ -68,6 +69,7 @@
 #include "TalkmanWindowsSizes.h"
 #include "../../sensors/imx230_long_exposure/native_roi_profile.h"
 #include "TalkmanIsoSharpness.h"
+#include "talkman_tnr_policy.h"
 #include <cutils/properties.h>
 
 using namespace android;
@@ -110,6 +112,18 @@ static bool talkmanJpegRotation()
     char v[PROPERTY_VALUE_MAX];
     property_get("persist.camera.talkman.cppreproc", v, "0");
     return strcmp(v, "1") != 0;
+}
+
+static bool talkmanTnrWinEnabled()
+{
+    char v[PROPERTY_VALUE_MAX] = {0};
+    return property_get(TALKMAN_RE16_TNRWIN_PROP, v, "0") == 1 && v[0] == '1';
+}
+
+static bool talkmanTnrDiagEnabled()
+{
+    char v[PROPERTY_VALUE_MAX] = {0};
+    return property_get(TALKMAN_RE16_TNRDIAG_PROP, v, "0") == 1 && v[0] == '1';
 }
 
 
@@ -360,6 +374,9 @@ QCamera3HardwareInterface::QCamera3HardwareInterface(uint32_t cameraId,
       mFirstRequest(false),
       mStillOverride(false),
       mArcLscOverride(false),
+      mTalkmanTnrActive(false),
+      mTalkmanTnrDiagLastParmCds(-1),
+      mTalkmanTnrDiagLastMetaCds(-1),
       mStillStreamFloorUs(0),
       mFirstConfiguration(true),
       mFlush(false),
@@ -678,6 +695,7 @@ int QCamera3HardwareInterface::openCamera()
         return FAILED_TRANSACTION;
     }
     mFirstConfiguration = true;
+    talkmanArcNotifyLifecycle(mCameraId, true);
     return NO_ERROR;
 }
 
@@ -700,6 +718,8 @@ int QCamera3HardwareInterface::closeCamera()
     rc = mCameraHandle->ops->close_camera(mCameraHandle->camera_handle);
     mCameraHandle = NULL;
     mCameraOpened = false;
+    talkmanArcNotifyLifecycle(mCameraId, false);
+    talkmanArcDropAll();
 
     return rc;
 }
@@ -1021,6 +1041,7 @@ int QCamera3HardwareInterface::configureStreams(
     ATRACE_CALL();
     int rc = 0;
     bool bWasVideo = m_bIsVideo;
+    __atomic_store_n(&mYBoostGain, 0, __ATOMIC_RELAXED);
 
     // Sanity check stream_list
     if (streamList == NULL) {
@@ -1369,6 +1390,9 @@ int QCamera3HardwareInterface::configureStreams(
     }
 
     bool isRawStreamRequested = false;
+    mTalkmanTnrActive = false;
+    mTalkmanTnrDiagLastParmCds = -1;
+    mTalkmanTnrDiagLastMetaCds = -1;
     memset(&mStreamConfigInfo, 0, sizeof(cam_stream_size_info_t));
     /* Allocate channel objects for the requested streams */
     for (size_t i = 0; i < streamList->num_streams; i++) {
@@ -1413,6 +1437,28 @@ int QCamera3HardwareInterface::configureStreams(
                 }
                 mStreamConfigInfo.postprocess_mask[i] = CAM_QCOM_FEATURE_PP_SUPERSET_HAL3;
                 mStreamConfigInfo.postprocess_mask[i] |= feature_mask;
+                {
+                    if (talkmanTnrWinEnabled()) {
+                        mStreamConfigInfo.postprocess_mask[i] |= CAM_QCOM_FEATURE_CPP_TNR;
+                        ALOGI("RE16_TNRWIN_HAL3 cam=%u stream=%u type=%d mask=0x%x cds=off",
+                                mCameraId, static_cast<unsigned>(i),
+                                mStreamConfigInfo.type[i],
+                                mStreamConfigInfo.postprocess_mask[i]);
+                        // Only the RE16 opt-in owns the CDS override.
+                        mTalkmanTnrActive = true;
+                    }
+                    if (talkmanTnrDiagEnabled()) {
+                        ALOGI("RE16_TNR_DIAG stage=cfg cam=%u stream=%u type=%d fmt=0x%x dim=%dx%d mask=0x%x tnr_active=%d cds_forced=%d",
+                                mCameraId, static_cast<unsigned>(i),
+                                mStreamConfigInfo.type[i],
+                                newStream->format,
+                                mStreamConfigInfo.stream_sizes[i].width,
+                                mStreamConfigInfo.stream_sizes[i].height,
+                                mStreamConfigInfo.postprocess_mask[i],
+                                mTalkmanTnrActive ? 1 : 0,
+                                mTalkmanTnrActive ? 1 : 0);
+                    }
+                }
             }
             break;
             case HAL_PIXEL_FORMAT_YCbCr_420_888:
@@ -1578,20 +1624,35 @@ int QCamera3HardwareInterface::configureStreams(
     //RAW DUMP channel
     /* Original Windows ARC (R02): the same-frame RAW of each still comes from
      * the internal RAW channel (no file dump unless persist.camera.raw.dump). */
+    const int re16NativeLevel = talkmanRe16NativeModesLevel(mCameraId);
     const bool nativeModes = talkmanNativeModesReady(mCameraId);
     const bool nativeStill = nativeModes && jpegStream && !m_bIsVideo &&
             streamList->operation_mode == CAMERA3_STREAM_CONFIGURATION_NORMAL_MODE &&
             !isRawStreamRequested && !mEnableRawDump &&
-            talkmanNativeStillSize(jpegStream->width, jpegStream->height);
+            talkmanNativeStillSizeForLevel(jpegStream->width, jpegStream->height, re16NativeLevel);
     const bool talkmanArc = talkmanArcEnabled() && jpegStream != NULL &&
             !m_bIsVideo && !nativeStill;
-    if (talkmanArc || nativeStill) talkmanArcDropAll();
+    if (talkmanArc || nativeStill || talkmanZslProp() > 0) talkmanArcDropAll();
+    /* W2: tell why ZSL (re16.zsl>0) has no raw history in this session instead of
+     * staying silent. ZSL needs HAL-internal RAW (QCamera3RawDumpChannel) = HAL3 JPEG
+     * path with windowsarc=1; an explicit app RAW stream or a native still skips it. */
+    if (talkmanZslProp() > 0) {
+        const char *zslWhy = "active";
+        if (!talkmanZslEnabled(mCameraId)) zslWhy = "camera-not-in-zsl-mode";
+        else if (jpegStream == NULL) zslWhy = "no-jpeg-stream";
+        else if (m_bIsVideo) zslWhy = "video";
+        else if (isRawStreamRequested) zslWhy = "app-raw-stream(arc-in-app,no-hal-history)";
+        else if (nativeStill) zslWhy = "native-still(no-hal-arc)";
+        else if (!talkmanArcEnabled()) zslWhy = "windowsarc-off";
+        ALOGI("RE16_ZSL_SESSION camera=%d zsl_prop=%d active=%d reason=%s",
+                mCameraId, talkmanZslProp(), !strcmp(zslWhy, "active"), zslWhy);
+    }
     const bool splitStreams = mCameraId == 0 && (nativeModes ||
             property_get_bool("persist.camera.talkman.winmodes_stream", false));
     if (nativeModes) {
-        ALOGI("NATIVEMODES_HAL jpeg=%ux%u video=%d raw_explicit=%d raw_dump=%d native_jpeg=%d",
+        ALOGI("NATIVEMODES_HAL jpeg=%ux%u video=%d raw_explicit=%d raw_dump=%d native_jpeg=%d re16_level=%d",
                 jpegStream ? jpegStream->width : 0, jpegStream ? jpegStream->height : 0,
-                m_bIsVideo, isRawStreamRequested, mEnableRawDump, nativeStill);
+                m_bIsVideo, isRawStreamRequested, mEnableRawDump, nativeStill, re16NativeLevel);
     } else if (talkmanNativeModes(mCameraId)) {
         ALOGW("NATIVEMODES_HAL property set but sensor library has not published native modes;"
                 " using the legacy path");
@@ -1607,11 +1668,12 @@ int QCamera3HardwareInterface::configureStreams(
     if ((dumpRaw || talkmanArc) && !isRawStreamRequested) {
         cam_dimension_t rawDumpSize;
         rawDumpSize = getMaxRawSize(mCameraId);
+        const uint32_t rawBufCount = (talkmanArc && talkmanZslEnabled(mCameraId)) ? 6U : 3U;
         mRawDumpChannel = new QCamera3RawDumpChannel(mCameraHandle->camera_handle,
                                   mCameraHandle->ops,
                                   rawDumpSize,
                                   &gCamCapability[mCameraId]->padding_info,
-                                  this, CAM_QCOM_FEATURE_NONE);
+                                  this, CAM_QCOM_FEATURE_NONE, rawBufCount);
         if (!mRawDumpChannel) {
             ALOGE("%s: Raw Dump channel cannot be created", __func__);
             pthread_mutex_unlock(&mMutex);
@@ -2034,6 +2096,7 @@ void QCamera3HardwareInterface::handleMetadataWithLock(
         }
     }
 
+    if (!mFlush && frame_number_valid) talkmanArcHeartbeat(mCameraId);
     if (mWineis.enabled() && !mFlush && frame_number_valid) {
         const auto* exposure = POINTER_OF_META(CAM_INTF_META_SENSOR_EXPOSURE_TIME, metadata);
         const auto* skew = POINTER_OF_META(CAM_INTF_META_SENSOR_ROLLING_SHUTTER_SKEW, metadata);
@@ -2199,6 +2262,80 @@ void QCamera3HardwareInterface::handleMetadataWithLock(
                     hasRaw16 = true;
                     hasFullArcRaw |= talkman_arc_lsc_geometry(mCameraId,
                             buffer.stream->width, buffer.stream->height);
+                }
+            }
+            if (talkmanZslEnabled(mCameraId)) {
+                bool zslFlash = false;
+                uint32_t zslFlashMode = CAM_FLASH_MODE_OFF;
+                int32_t zslFlashState = CAM_FLASH_STATE_READY;
+                bool zslHasFlashExif = false;
+                IF_META_AVAILABLE(int32_t, state, CAM_INTF_META_FLASH_STATE, metadata) {
+                    zslFlashState = *state;
+                    zslHasFlashExif = true;
+                    zslFlash = *state == ANDROID_FLASH_STATE_FIRED || *state == ANDROID_FLASH_STATE_PARTIAL;
+                }
+                IF_META_AVAILABLE(uint32_t, mode, CAM_INTF_META_FLASH_MODE, metadata) {
+                    zslFlashMode = *mode;
+                    zslHasFlashExif = true;
+                    zslFlash |= *mode == CAM_FLASH_MODE_SINGLE || *mode == CAM_FLASH_MODE_TORCH ||
+                                *mode == CAM_FLASH_MODE_ON;
+                }
+                IF_META_AVAILABLE(int64_t, et, CAM_INTF_META_SENSOR_EXPOSURE_TIME, metadata) {
+                    IF_META_AVAILABLE(int32_t, iso, CAM_INTF_META_SENSOR_SENSITIVITY, metadata) {
+                        int64_t skewNs = 0;
+                        IF_META_AVAILABLE(int64_t, skew, CAM_INTF_META_SENSOR_ROLLING_SHUTTER_SKEW, metadata) {
+                            skewNs = *skew;
+                        }
+                        talkmanZslRecordMeta(mCameraId, metadata_buf->bufs[0]->frame_idx,
+                                i->timestamp, *et, skewNs, *iso, zslFlash,
+                                talkmanFullFieldOfView(metadata),
+                                zslFlashMode, zslFlashState, zslHasFlashExif);
+                    }
+                }
+            }
+            if (hasFullArcRaw && (property_get_int32(ARC_FRAME_PROP, 0) == 1 ||
+                                  talkmanArcWin1to1Enabled())) {
+                bool flash = false;
+                uint32_t exifFlashMode = 0x10u; /* compulsory suppression default */
+                IF_META_AVAILABLE(int32_t, state, CAM_INTF_META_FLASH_STATE, metadata) {
+                    flash = *state == ANDROID_FLASH_STATE_FIRED || *state == ANDROID_FLASH_STATE_PARTIAL;
+                }
+                IF_META_AVAILABLE(uint32_t, mode, CAM_INTF_META_FLASH_MODE, metadata) {
+                    if (*mode == CAM_FLASH_MODE_AUTO) exifFlashMode = 0x18u;
+                    else if (*mode == CAM_FLASH_MODE_ON || *mode == CAM_FLASH_MODE_SINGLE) exifFlashMode = 0x08u;
+                    flash |= *mode == CAM_FLASH_MODE_SINGLE || *mode == CAM_FLASH_MODE_TORCH ||
+                             *mode == CAM_FLASH_MODE_ON;
+                }
+                IF_META_AVAILABLE(int64_t, et, CAM_INTF_META_SENSOR_EXPOSURE_TIME, metadata) {
+                    IF_META_AVAILABLE(int32_t, iso, CAM_INTF_META_SENSOR_SENSITIVITY, metadata) {
+                        /* W2: arcwin1to1=1 supersedes legacy F8 arcframe3a=1 (v1 source=iso);
+                         * never emit both v1 and v2 for the same frame. */
+                        if (talkmanArcWin1to1Enabled()) {
+                            int8_t evSixths = 0;
+                            uint8_t awbMode = 0, hasEvAwb = 0;
+                            IF_META_AVAILABLE(int32_t, evComp, CAM_INTF_PARM_EXPOSURE_COMPENSATION, metadata) {
+                                int32_t clamped = *evComp < -36 ? -36 : (*evComp > 36 ? 36 : *evComp);
+                                evSixths = (int8_t)clamped;
+                                hasEvAwb |= 1u;
+                            }
+                            IF_META_AVAILABLE(int32_t, wb, CAM_INTF_PARM_WHITE_BALANCE, metadata) {
+                                switch (*wb) {
+                                case CAM_WB_MODE_AUTO:            awbMode = 0; hasEvAwb |= 2u; break;
+                                case CAM_WB_MODE_DAYLIGHT:        awbMode = 1; hasEvAwb |= 2u; break;
+                                case CAM_WB_MODE_CLOUDY_DAYLIGHT: awbMode = 2; hasEvAwb |= 2u; break;
+                                case CAM_WB_MODE_INCANDESCENT:    awbMode = 3; hasEvAwb |= 2u; break;
+                                case CAM_WB_MODE_FLUORESCENT:     awbMode = 4; hasEvAwb |= 2u; break;
+                                default: break;
+                                }
+                            }
+                            talkmanArcPublishFrameV2(mCameraId, i->timestamp,
+                                    metadata_buf->bufs[0]->frame_idx, *et, *iso,
+                                    flash, exifFlashMode, evSixths, awbMode, hasEvAwb);
+                        } else if (property_get_int32(ARC_FRAME_PROP, 0) == 1 && !flash) {
+                            talkmanArcPublishFrame(mCameraId, i->timestamp,
+                                    metadata_buf->bufs[0]->frame_idx, *et, *iso);
+                        }
+                    }
                 }
             }
             if (hasFullArcRaw && talkmanArcHalLscEnabled(mCameraId)) {
@@ -2642,6 +2779,15 @@ int QCamera3HardwareInterface::processCaptureRequest(
                 ALOGE("%s: extractSceneMode failed", __func__);
             }
         }
+        if (mTalkmanTnrActive) {
+            int32_t cdsOff = CAM_CDS_MODE_OFF;
+            ADD_SET_PARAM_ENTRY_TO_BATCH(mParameters,
+                    CAM_INTF_PARM_CDS_MODE, cdsOff);
+            if (talkmanTnrDiagEnabled()) {
+                ALOGI("RE16_TNR_DIAG stage=first_req cam=%u intent=%u cds=%d tnr_active=1",
+                        mCameraId, static_cast<unsigned>(mCaptureIntent), cdsOff);
+            }
+        }
         /*set the capture intent, hal version, tintless, stream info,
          *and disenable parameters to the backend*/
         mCameraHandle->ops->set_parms(mCameraHandle->camera_handle,
@@ -2669,7 +2815,9 @@ int QCamera3HardwareInterface::processCaptureRequest(
                  (sensor_dim.width == 5344 && sensor_dim.height == 3008));
         const struct talkman_native_mode *nativeReadout = talkmanNativeModesReady(mCameraId) &&
                 active.width == 5344 && active.height == 3744
-                ? talkman_native_readout(sensor_dim.width, sensor_dim.height) : nullptr;
+                ? talkman_native_readout_for_level(sensor_dim.width, sensor_dim.height,
+                        talkmanRe16NativeModesLevel(mCameraId))
+                : nullptr;
         mCropRegionMapper.update(active.width, active.height, sensor_dim.width, sensor_dim.height,
                 windowsCrop || nativeReadout, nativeReadout ? nativeReadout->binning : 1);
         mLegacyCropRegionMapper = mCropRegionMapper;
@@ -2838,6 +2986,7 @@ int QCamera3HardwareInterface::processCaptureRequest(
     // Acquire all request buffers first
     streamID.num_streams = 0;
     int blob_request = 0;
+    int raw_stream_request = 0;
     uint32_t snapshotStreamId = 0;
     for (size_t i = 0; i < request->num_output_buffers; i++) {
         const camera3_stream_buffer_t& output = request->output_buffers[i];
@@ -2853,6 +3002,10 @@ int QCamera3HardwareInterface::processCaptureRequest(
             //Call function to store local copy of jpeg data for encode params.
             blob_request = 1;
             snapshotStreamId = channel->getStreamID(channel->getStreamTypeMask());
+        } else if (output.stream->format == HAL_PIXEL_FORMAT_RAW16 ||
+                   output.stream->format == HAL_PIXEL_FORMAT_RAW10 ||
+                   output.stream->format == HAL_PIXEL_FORMAT_RAW_OPAQUE) {
+            raw_stream_request = 1;
         }
 
         rc = acquireFence->wait(Fence::TIMEOUT_NEVER);
@@ -2869,8 +3022,10 @@ int QCamera3HardwareInterface::processCaptureRequest(
 
     }
 
-    if (blob_request && mRawDumpChannel) {
-        CDBG("%s: Trigger Raw based on blob request if Raw dump is enabled", __func__);
+    if (mRawDumpChannel &&
+            (blob_request || (!m_bIsVideo && talkmanZslEnabled(mCameraId))) &&
+            streamID.num_streams < MAX_NUM_STREAMS) {
+        CDBG("%s: Trigger Raw based on blob request or active ZSL history", __func__);
         streamID.streamID[streamID.num_streams] =
             mRawDumpChannel->getStreamID(mRawDumpChannel->getStreamTypeMask());
         streamID.num_streams++;
@@ -2892,6 +3047,60 @@ int QCamera3HardwareInterface::processCaptureRequest(
             pthread_mutex_unlock(&mMutex);
             return rc;
         }
+    }
+
+    if (blob_request && !request->input_buffer && !mFlush &&
+            mRawDumpChannel && talkmanZslEnabled(mCameraId)) {
+        struct timespec monoNow;
+        clock_gettime(CLOCK_MONOTONIC, &monoNow);
+        const int64_t captureClockNs =
+                (int64_t)monoNow.tv_sec * 1000000000LL + monoNow.tv_nsec;
+        int64_t vendorTrigNs = 0, reqSensorTsNs = 0;
+        if (meta.exists(QCAMERA3_LUMIA_ZSL_TRIGGER_TIME))
+            vendorTrigNs = meta.find(QCAMERA3_LUMIA_ZSL_TRIGGER_TIME).data.i64[0];
+        if (meta.exists(ANDROID_SENSOR_TIMESTAMP))
+            reqSensorTsNs = meta.find(ANDROID_SENSOR_TIMESTAMP).data.i64[0];
+
+        bool flashActive = false;
+        if (meta.exists(ANDROID_FLASH_MODE)) {
+            uint8_t fm = meta.find(ANDROID_FLASH_MODE).data.u8[0];
+            flashActive |= (fm == ANDROID_FLASH_MODE_SINGLE || fm == ANDROID_FLASH_MODE_TORCH);
+        }
+        bool manualMode = false;
+        if (meta.exists(ANDROID_CONTROL_MODE)) {
+            uint8_t cm = meta.find(ANDROID_CONTROL_MODE).data.u8[0];
+            manualMode |= (cm == ANDROID_CONTROL_MODE_OFF);
+        }
+        if (meta.exists(ANDROID_CONTROL_AE_MODE)) {
+            uint8_t am = meta.find(ANDROID_CONTROL_AE_MODE).data.u8[0];
+            manualMode |= (am == ANDROID_CONTROL_AE_MODE_OFF);
+            flashActive |= (am == ANDROID_CONTROL_AE_MODE_ON_AUTO_FLASH ||
+                            am == ANDROID_CONTROL_AE_MODE_ON_ALWAYS_FLASH ||
+                            am == ANDROID_CONTROL_AE_MODE_ON_AUTO_FLASH_REDEYE);
+        }
+        bool aeLock = false;
+        if (meta.exists(ANDROID_CONTROL_AE_LOCK)) {
+            aeLock = (meta.find(ANDROID_CONTROL_AE_LOCK).data.u8[0] == ANDROID_CONTROL_AE_LOCK_ON);
+        }
+
+        TalkmanZslCaptureInfo zslCap;
+        memset(&zslCap, 0, sizeof(zslCap));
+        zslCap.halFrameNumber = frameNumber;
+        zslCap.triggerNs = talkman_zsl_pick_trigger_ns(
+                vendorTrigNs, reqSensorTsNs, captureClockNs, &zslCap.triggerSource);
+        zslCap.flags.camera = mCameraId;
+        // Null settings reuse previous controls. Without an explicit set we
+        // cannot prove that a flash, AE lock or ZSL veto is no longer active.
+        const bool veto = !request->settings || (meta.exists(ANDROID_CONTROL_ENABLE_ZSL) &&
+                meta.find(ANDROID_CONTROL_ENABLE_ZSL).data.u8[0] == ANDROID_CONTROL_ENABLE_ZSL_FALSE);
+        zslCap.flags.zsl_prop = veto ? 0 : talkmanZslProp();
+        zslCap.flags.is_video = m_bIsVideo ? 1 : 0;
+        zslCap.flags.has_raw_stream = raw_stream_request;
+        zslCap.flags.flash_active = flashActive ? 1 : 0;
+        zslCap.flags.manual_mode = manualMode ? 1 : 0;
+        zslCap.flags.ae_lock = aeLock ? 1 : 0;
+        zslCap.flags.full_fov = 1;
+        talkmanZslRegisterCapture(zslCap);
     }
 
     /* Update pending request list and pending buffers map */
@@ -3160,6 +3369,7 @@ int QCamera3HardwareInterface::flush()
     CDBG("%s: Unblocking Process Capture Request", __func__);
     pthread_mutex_lock(&mMutex);
     mFlush = true;
+    if (talkmanZslProp() > 0) talkmanArcDropAll();
     mWineis.stop();
     pthread_mutex_unlock(&mMutex);
 
@@ -3533,6 +3743,13 @@ QCamera3HardwareInterface::translateFromHalMetadata(
 {
     CameraMetadata camMetadata;
     const auto &capability = *gCamCapability[mCameraId];
+    // W10: no change to the framework shutter timestamp or to the current JPEG.
+    // The client keeps its own preview RAW and needs the matching metadata VFE ID.
+    if (!m_bIsVideo && talkmanZslAppEnabled(mCameraId)) {
+        const int32_t state[] = { static_cast<int32_t>(driverFrame), talkmanZslAppLag(),
+                                  talkmanFullFieldOfView(metadata) ? 1 : 0 };
+        camMetadata.update(QCAMERA3_LUMIA_ZSL_APP_STATE, state, 3);
+    }
     const bool dngWin = hasRaw16 && talkmanDngWinEnabled(capability);
     const bool front = capability.position == CAM_POSITION_FRONT;
     // E5/LUKA 28: the Windows black/noise/neutral of this RAW16 frame, also handed to the ARC DNG
@@ -3790,6 +4007,14 @@ QCamera3HardwareInterface::translateFromHalMetadata(
                     dngMeta.timestamp_ns, *et, &ag, &dg);
         }
         if (found) dngMeta.flags |= TALKMAN_DNG_META_REGISTERS;
+    }
+    if (driverFrame && (found || (hasSensitivity && resultIso > 0)) &&
+            property_get_int32("persist.vendor.camera.talkman.re16.yboost", 0) == 1) {
+        // Only a synchronized register record beats the Camera2 ISO estimate.
+        uint32_t total = found ? uint32_t((uint64_t(ag)*dg)>>8) :
+                uint32_t((uint64_t(resultIso)*256)/50);
+        if (total >= 256 && total <= 65535)
+            __atomic_store_n(&mYBoostGain, (uint64_t(driverFrame)<<32)|total, __ATOMIC_RELAXED);
     }
     if (hasSensitivity || found) {
         const bool useWindowsNoise = found || (dngWin && resultIso > 0);
@@ -4226,6 +4451,11 @@ QCamera3HardwareInterface::translateFromHalMetadata(
     // CDS
     IF_META_AVAILABLE(int32_t, cds, CAM_INTF_PARM_CDS_MODE, metadata) {
         camMetadata.update(QCAMERA3_CDS_MODE, cds, 1);
+        if (talkmanTnrDiagEnabled() && *cds != mTalkmanTnrDiagLastMetaCds) {
+            mTalkmanTnrDiagLastMetaCds = *cds;
+            ALOGI("RE16_TNR_DIAG stage=meta cam=%u meta_cds=%d tnr_active=%d",
+                    mCameraId, *cds, mTalkmanTnrActive ? 1 : 0);
+        }
     }
 
     // Reprocess crop data
@@ -5902,6 +6132,8 @@ int QCamera3HardwareInterface::initStaticMetadata(uint32_t cameraId)
             sizeof(request_keys_basic)/sizeof(request_keys_basic[0]);
     Vector<int32_t> available_request_keys;
     available_request_keys.appendArray(request_keys_basic, request_keys_cnt);
+    if (talkmanZslAppEnabled(cameraId))
+        available_request_keys.add(QCAMERA3_LUMIA_ZSL_TRIGGER_TIME);
     if (property_get_int32("persist.camera.talkman.windowsawb", 0) == 1) available_request_keys.add(QCAMERA3_LUMIA_KELVIN);
     if (gCamCapability[cameraId]->supported_focus_modes_cnt > 1) {
         available_request_keys.add(ANDROID_CONTROL_AF_REGIONS);
@@ -5948,6 +6180,8 @@ int QCamera3HardwareInterface::initStaticMetadata(uint32_t cameraId)
         available_result_keys.add(ANDROID_SENSOR_DYNAMIC_BLACK_LEVEL);
         available_result_keys.add(QCAMERA3_LUMIA_DNG_WIN);
     }
+    if (talkmanZslAppEnabled(cameraId))
+        available_result_keys.add(QCAMERA3_LUMIA_ZSL_APP_STATE);
     staticInfo.update(ANDROID_REQUEST_AVAILABLE_RESULT_KEYS,
             available_result_keys.array(), available_result_keys.size());
 
@@ -6740,7 +6974,8 @@ camera_metadata_t* QCamera3HardwareInterface::translateCapabilityToMetadata(int 
     if (CAM_CDS_MODE_MAX == cds_mode) {
         cds_mode = CAM_CDS_MODE_AUTO;
     }
-    int32_t mode = cds_mode;
+    int32_t mode = talkman_tnr_default_cds_mode(talkmanTnrWinEnabled(),
+            static_cast<int32_t>(cds_mode));
     settings.update(QCAMERA3_CDS_MODE, &mode, 1);
 
     mDefaultMetadata[type] = settings.release();
@@ -7752,14 +7987,25 @@ int QCamera3HardwareInterface::translateToHalMetadata
         }
     }
 
-    // CDS
-    if (frame_settings.exists(QCAMERA3_CDS_MODE)) {
-        int32_t *cds = frame_settings.find(QCAMERA3_CDS_MODE).data.i32;
-        if ((CAM_CDS_MODE_MAX <= (*cds)) || (0 > (*cds))) {
-            ALOGE("%s: Invalid CDS mode %d!", __func__, *cds);
+    // CDS (W3: force CAM_CDS_MODE_OFF whenever CPP TNR is active; mirrors HAL1)
+    {
+        const bool tnrActive = mTalkmanTnrActive || talkmanTnrWinEnabled();
+        const bool hasReqCds = frame_settings.exists(QCAMERA3_CDS_MODE);
+        const int32_t reqCds = hasReqCds
+                ? frame_settings.find(QCAMERA3_CDS_MODE).data.i32[0] : -1;
+        if (hasReqCds && !tnrActive && ((CAM_CDS_MODE_MAX <= reqCds) || (0 > reqCds))) {
+            ALOGE("%s: Invalid CDS mode %d!", __func__, reqCds);
         } else {
-            if (ADD_SET_PARAM_ENTRY_TO_BATCH(mParameters, CAM_INTF_PARM_CDS_MODE, *cds)) {
-                rc = BAD_VALUE;
+            int32_t effCds = 0;
+            if (talkman_tnr_effective_cds_mode(tnrActive, hasReqCds, reqCds, &effCds)) {
+                if (ADD_SET_PARAM_ENTRY_TO_BATCH(mParameters, CAM_INTF_PARM_CDS_MODE, effCds)) {
+                    rc = BAD_VALUE;
+                }
+                if (talkmanTnrDiagEnabled() && effCds != mTalkmanTnrDiagLastParmCds) {
+                    mTalkmanTnrDiagLastParmCds = effCds;
+                    ALOGI("RE16_TNR_DIAG stage=parm cam=%u req_cds=%d eff_cds=%d tnr_active=%d",
+                            mCameraId, reqCds, effCds, tnrActive ? 1 : 0);
+                }
             }
         }
     }
@@ -8320,13 +8566,18 @@ bool QCamera3HardwareInterface::talkmanHalArcEnabled() const
             !property_get_bool("persist.camera.talkman.halarcrawguard", false));
 }
 
-bool QCamera3HardwareInterface::talkmanFullFieldOfView(metadata_buffer_t *metadata)
+bool QCamera3HardwareInterface::talkmanFullFieldOfView(metadata_buffer_t *metadata, float *rearZoom)
 {
     if (metadata == NULL) return false;
     IF_META_AVAILABLE(cam_crop_region_t, crop, CAM_INTF_META_SCALER_CROP_REGION, metadata) {
         int32_t x = crop->left, y = crop->top, w = crop->width, h = crop->height;
         mCropRegionMapper.toActiveArray(x, y, w, h);
         const cam_rect_t &a = gCamCapability[mCameraId]->active_array_size;
+        if (rearZoom && mCameraId == 0 && a.width == 5344 && a.height == 3744 &&
+                property_get_int32("persist.vendor.camera.talkman.re16.halarczoom", 0) == 1) {
+            *rearZoom = talkmanRearArcZoom(x, y, w, h);
+            return *rearZoom == 1.f;
+        }
         /* No digital zoom: the crop covers the full-height 4:3 field (the
          * default rear crop is the Windows 4:3 window 176..5168). */
         const int32_t w43 = a.width < a.height * 4 / 3 ? a.width : a.height * 4 / 3;

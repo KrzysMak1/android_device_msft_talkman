@@ -4,6 +4,7 @@
  */
 #include "sensor_ack.h"
 #include "dng_frame.h"
+#include "../windows_arc/talkman_arc_win1to1.h"
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -147,7 +148,19 @@ static int ack_wb_only(unsigned profile,const void *pointer){
  if(!s->regs||s->size!=2||s->addr_type!=2||s->delay)return 0;
  return s->regs[0].address==0x0b90&&s->regs[0].size==2&&s->regs[1].address==0x0b92&&s->regs[1].size==2;
 }
-static void ack_observe(int fd,unsigned long request,void *argument,int result,uint32_t generation){
+#include "cci_stamp.h"
+static uint64_t cci_start(void)
+{
+#ifndef SENSOR_ACK_MODEL_TEST
+    char value[PROP_VALUE_MAX];
+    if (__system_property_get("persist.vendor.camera.talkman.re16.ccistamp",value)==1 &&
+        value[0]=='1') return ack_now_us();
+#endif
+    return 0;
+}
+
+static void ack_observe_timed(int fd,unsigned long request,void *argument,int result,
+                              uint32_t generation,uint64_t start_us){
  if(!ack_sensor_request(request))return;
  if(result){
   /* Failed calls can carry invalid pointers: never dereference the argument. */
@@ -190,6 +203,19 @@ static void ack_observe(int fd,unsigned long request,void *argument,int result,u
  memcpy(registers,copied.regs,copied.size*sizeof(registers[0]));copied.regs=registers;
  struct talkman_sensor_ack a;if(!ack_decode(o.profile,&copied,&a)){ack_trace_other(fd,cfg->type,&copied);ack_invalidate(fd,generation,0);return;}
  a.monotonic_us=ack_now_us();if(!a.monotonic_us)return;a.version=1;a.profile=o.profile;a.generation=o.generation;
+ if(start_us){
+  char buf[192];
+  int sf=open("/sys/module/msm_sensor/parameters/talkman_cci_ack_last",O_RDONLY|O_CLOEXEC);
+  if(sf>=0){
+   ssize_t n=read(sf,buf,sizeof(buf)-1);
+   close(sf);
+   if(n>0){
+    buf[n]=0;
+    uint64_t us=cci_match_us(buf,&a,start_us);
+    if(us) a.monotonic_us=us;
+   }
+  }
+ }
  pthread_mutex_lock(&ack_guard);owner=ack_find(fd);
  if(!owner||owner->generation!=o.generation||!owner->active){pthread_mutex_unlock(&ack_guard);return;}
  const struct talkman_sensor_ack *prev=ack_latest+o.profile;
@@ -200,6 +226,11 @@ static void ack_observe(int fd,unsigned long request,void *argument,int result,u
  memcpy(ack_tables[o.profile],registers,sizeof(registers));
  pthread_mutex_unlock(&ack_guard);ack_log(&a);
 }
+#ifdef SENSOR_ACK_MODEL_TEST
+static inline void ack_observe(int fd,unsigned long request,void *arg,int rc,uint32_t gen){
+ ack_observe_timed(fd,request,arg,rc,gen,0);
+}
+#endif
 __attribute__((visibility("default")))
 int talkman_sensor_ack_latest_v1(unsigned p,uint64_t s,uint64_t n,uint64_t age,struct talkman_sensor_ack *out){
  if(!out)return 1;memset(out,0,sizeof(*out));if(p>1||!age||age>32000000u)return 1;
@@ -223,9 +254,9 @@ int talkman_sensor_ack_registers_v2(unsigned p,uint64_t s,uint64_t n,struct talk
 __attribute__((visibility("default")))
 int tlio0(int fd,unsigned long request,void *argument){
  if(!ack_sensor_request(request))return ioctl(fd,(int)request,argument);
- int saved=errno;uint32_t generation=ack_prepare(fd);errno=saved;
+ int saved=errno;uint32_t generation=ack_prepare(fd);uint64_t begin=cci_start();errno=saved;
  int result=ioctl(fd,(int)request,argument);saved=errno;
- ack_observe(fd,request,argument,result,generation);errno=saved;return result;
+ ack_observe_timed(fd,request,argument,result,generation,begin);errno=saved;return result;
 }
 
 /* Called on the existing IFACE dequeue thread only with dngregs enabled.
@@ -236,8 +267,21 @@ void talkman_dng_pix_v1(uint32_t frame,uint64_t epoch_us)
 {
  static struct dng_sequence history[2];
  static int files[2]={-1,-1};
+ static int sof_files[2]={-1,-1};
+ static uint32_t last_sof_gen[2], last_sof_seq[2], stable_sof_frames[2];
  static pthread_mutex_t writer=PTHREAD_MUTEX_INITIALIZER;
  struct dng_frame sample;
+ struct arc_sof_ack_entry sof_entries[2];
+ unsigned sof_count=0;
+#ifndef SENSOR_ACK_MODEL_TEST
+ char pv[PROP_VALUE_MAX]={0};
+ const int dng_on=__system_property_get(DNG_FRAME_PROP,pv)==1&&pv[0]=='1';
+ const int win1to1_on=__system_property_get(ARC_WIN1TO1_PROP,pv)==1&&pv[0]=='1';
+#else
+ const int dng_on=1;
+ const int win1to1_on=0;
+#endif
+ if(!dng_on&&!win1to1_on)return;
  pthread_mutex_lock(&writer);
  pthread_mutex_lock(&ack_guard);
  int camera=-1;
@@ -255,9 +299,39 @@ void talkman_dng_pix_v1(uint32_t frame,uint64_t epoch_us)
    struct stat st;
    if(!o->valid||!o->active||o->profile!=camera||o->generation!=a->generation||
       fstat(o->fd,&st)||st.st_rdev!=o->dev||st.st_ino!=o->ino)continue;
-   if(a->register_count==(camera?16u:17u)&&!a->integration_shift&&a->monotonic_us<=epoch_us)
+   if(dng_on&&a->register_count==(camera?16u:17u)&&!a->integration_shift&&a->monotonic_us<=epoch_us)
     ready=dng_observe(history+camera,&sample,camera,frame,epoch_us,gain_since[camera],
           a->generation,a->sequence,a->analog_code,a->digital_code[0],a->coarse_lines);
+   if(win1to1_on&&a->register_count==(camera?16u:17u)&&a->integration_shift<=7u&&
+      a->monotonic_us&&a->monotonic_us<=epoch_us){
+    const int changed=(a->generation!=last_sof_gen[camera]||a->sequence!=last_sof_seq[camera]);
+    if(changed){
+     last_sof_gen[camera]=a->generation;
+     last_sof_seq[camera]=a->sequence;
+     stable_sof_frames[camera]=0;
+    }else if(stable_sof_frames[camera]<ARC_SOF_PIPELINE_DELAY){
+     ++stable_sof_frames[camera];
+    }
+    struct arc_sof_ack_entry base={
+     .magic=ARC_SOF_ACK_MAGIC,.camera=(uint32_t)camera,.latched_frame=0,
+     .ack_sof_frame=frame,.generation=a->generation,.sequence=a->sequence,
+     .analog_code=a->analog_code,.digital_code=a->digital_code[0],
+     .coarse_lines=a->coarse_lines,.integration_shift=a->integration_shift,
+     .ack_us=a->monotonic_us,.epoch_us=epoch_us,.checksum=0
+    };
+    /* N+2 hardware pipeline delay: new write latches at frame+2 (covers AE ramps & shifts). */
+    struct arc_sof_ack_entry future=base;
+    future.latched_frame=frame+ARC_SOF_PIPELINE_DELAY;
+    future.checksum=arc_sof_ack_checksum(&future);
+    sof_entries[sof_count++]=future;
+    /* Once stable for >=2 SOFs, current frame also reflects this exact write. */
+    if(!changed&&stable_sof_frames[camera]>=ARC_SOF_PIPELINE_DELAY){
+     struct arc_sof_ack_entry cur=base;
+     cur.latched_frame=frame;
+     cur.checksum=arc_sof_ack_checksum(&cur);
+     sof_entries[sof_count++]=cur;
+    }
+   }
    break;
   }
  }
@@ -271,6 +345,16 @@ void talkman_dng_pix_v1(uint32_t frame,uint64_t epoch_us)
    if(errors++<3)__android_log_print(5,"TalkmanSensorACK","DNG_PIX write failed errno=%d",errno);
 #endif
    if(*fd>=0){close(*fd);*fd=-1;}
+  }
+ }
+ if(sof_count&&camera>=0){
+  int *sfd=sof_files+camera;
+  if(*sfd<0)*sfd=open(arc_sof_ack_path(camera),O_WRONLY|O_CREAT|O_TRUNC|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC,0644);
+  for(unsigned k=0;k<sof_count&&*sfd>=0;++k){
+   off_t off=(off_t)(sof_entries[k].latched_frame%ARC_SOF_ACK_SLOTS)*(off_t)sizeof(sof_entries[k]);
+   if(pwrite(*sfd,&sof_entries[k],sizeof(sof_entries[k]),off)!=(ssize_t)sizeof(sof_entries[k])){
+    close(*sfd);*sfd=-1;
+   }
   }
  }
  pthread_mutex_unlock(&writer);
@@ -298,10 +382,11 @@ int tlit0(int fd, unsigned long request, void *argument)
     const int rear = (temperature || roi_tables.start) && temp_is_rear(fd, generation);
     if (temperature && !ack_sensor_request(request) && fd == temp_fd)
         temp_stop("native-release");
+    const uint64_t begin = cci_start();
     errno = saved;
     const int result = ioctl(fd, (int)request, argument);
     saved = errno;
-    ack_observe(fd, request, argument, result, generation);
+    ack_observe_timed(fd, request, argument, result, generation, begin);
     if (temperature)
         temp_observe(fd, request, argument, result, rear);
     if (roi_tables.start)

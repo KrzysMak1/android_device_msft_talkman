@@ -1,15 +1,17 @@
 #ifndef TALKMAN_ORIGINAL_AWB_ENGINE_H
 #define TALKMAN_ORIGINAL_AWB_ENGINE_H
 #include "awb_protocol.h"
+#include "wb_cap.h"
+#include "flash_input.h"
 #include "startup_wb.h"
 #include "../windows_aec/front_face.h"
 #include "../windows_lsc/talkman_nvm_check.h"
 /* Unmodified original AWB adapter/normalizers with actual owner NVM. Scope is
  * fixed64x48 Bayer8 AUTO, original preset modes1..5 and protocol3
- * Kelvin mode6, ordinary preview controls. No arbitrary sensor profile or flash input
+ * Kelvin mode6, ordinary preview controls. E7 flash uses a separate paired AUTO request. No arbitrary sensor profile
  * or applied-frame claim.
  */
-struct original_awb_engine {uintptr_t tuning,adapter,statistics,settings;int re16_controls, startup_no_iir, standalone_face;};
+struct original_awb_engine {uintptr_t tuning,adapter,statistics,settings;int re16_controls, startup_no_iir, standalone_face;struct flash_reference *flash;};
 typedef uintptr_t (*awb_f8)(uintptr_t,uintptr_t,uintptr_t,uintptr_t,uintptr_t,uintptr_t,uintptr_t,uintptr_t);
 static int original_awb_reset(struct original_awb_engine *e){
  if(e->adapter){FN(f1,0x497354)(e->adapter);pool_free((void *)e->adapter);e->adapter=0;}
@@ -42,7 +44,7 @@ static int original_awb_statistics(struct original_awb_engine *e,const struct ta
       (q->windows_mode==6?(q->version!=3||q->kelvin<2000||q->kelvin>10000):
                            (q->version!=TALKMAN_AWB_VERSION||q->kelvin!=0)))||
    !q->exposure_us||q->exposure_us>32000000u||q->analog_q8<256||q->analog_q8>(front_mode?4096u:2048u)||q->digital_q8<256||q->digital_q8>65535||
-   q->preview_control>1||q->gain_cap_q8<256||q->gain_cap_q8>4096)return 1;
+   q->preview_control>1||!talkman_wb_cap_valid(q->gain_cap_q8))return 1;
  uint64_t effective=(uint64_t)q->exposure_us*q->analog_q8*q->digital_q8/65536u;if(!effective||effective>0x7fffffffu)return 2;
  if(g->h!=64||g->v!=48||g->region_h<2||g->region_h>256||g->region_w<2||g->region_w>256||
     (g->region_h&1)||(g->region_w&1)||g->pixels!=g->region_h*g->region_w)return 3;
@@ -89,6 +91,21 @@ static int original_awb_solve(struct original_awb_engine *e,const struct talkman
   *(uintptr_t *)(e->settings+0xb4)=face_active?(uintptr_t)&face:0;
   *(uint32_t *)(e->settings+0xb8)=face_active;
   if(!face_active)FN(f3,0x499478)(e->adapter,UINT32_MAX,0);
+ }
+ /* Isolate the borrowed no-flash buffers from CStatistics ownership. */
+ uint32_t paired[0x148/4];
+ if(e->flash){
+  memcpy(paired,(void *)input,sizeof(paired));
+  flash_bind(e->flash,paired,(void *)e->adapter,e->flash->mix);
+  input=(uintptr_t)paired;
+  controls[0]=1;controls[1]=1; /* independent decision, no IIR or skip */
+ }
+ if(q->gain_cap_q8==TALKMAN_WB_MSM8992_Q8){
+  static unsigned reports;
+  if(reports++<12||reports%240==0)
+   __android_log_print(ANDROID_LOG_INFO,"TalkmanWindowsAWB",
+    "RE16_WB_CAP profile=%d frame=%u platform=msm8992 capQ8=%u flash=%d",
+    front_mode,q->frame,q->gain_cap_q8,e->flash!=NULL);
  }
  FN(awb_f8,0x4977b8)(e->adapter,input,e->settings+0xac,(uintptr_t)exposure,run_controls?run_controls:(uintptr_t)controls,e->tuning+0x9c,e->tuning+0x2f4,q->gain_cap_q8);
  if(face_active){

@@ -40,6 +40,10 @@ static pthread_mutex_t srgb_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct talkman_re16_srgb_snapshot srgb_latest;
 static unsigned srgb_reports;
 
+static int yboost_enabled(void) {
+ char v[PROP_VALUE_MAX]={0};
+ return __system_property_get("persist.vendor.camera.talkman.re16.yboost",v)==1 && v[0]=='1';
+}
 static int re16_vibrance_enabled(void) {
  char v[PROP_VALUE_MAX]={0};
  return __system_property_get(TALKMAN_RE16_VIBRANCE_PROP,v)==1 && v[0]=='1';
@@ -52,7 +56,7 @@ static int re16_srgb_enabled(void) {
 
 __attribute__((visibility("default")))
 int talkman_re16_vibrance_snapshot_v1(struct talkman_re16_vibrance_snapshot *out) {
- if(!out)return 1;
+ if(!out||yboost_enabled())return 1;
  pthread_mutex_lock(&vibrance_lock);
  *out=vibrance_latest;
  pthread_mutex_unlock(&vibrance_lock);
@@ -286,13 +290,17 @@ int talkman_windows_color_awb(void *module,void *context,void *event,original_fn
  float native_matrix[9];for(unsigned i=0;i<9;++i)native_matrix[i]=(float)matrix[i]/16384.0f;
  float base_matrix[9];memcpy(base_matrix,native_matrix,sizeof(base_matrix));
  float saturation=1;
- int re16_vib=re16_vibrance_enabled();
+ int sat_q8=0;
+ int yboost=yboost_enabled();
+ int re16_vib=!yboost&&re16_vibrance_enabled();
  if(re16_vib){
   unsigned ag=(uint32_t)(components>>32),dg=(uint32_t)components;
   if(!ag||!dg){uint64_t c=sensor_components(sensor);ag=(uint32_t)(c>>32);dg=(uint32_t)c;}
   if(ag>=256&&ag<=4096&&dg>=256&&dg<=65535){
    uint32_t total_q8=0;float vib_str=0,skin_str=0,yb_sat=1.0f;
-   windows_vibrance_dcc_params(sensor,ag,dg,&total_q8,&vib_str,&skin_str,&yb_sat);
+   char knee[PROP_VALUE_MAX]={0};
+   int win_step=__system_property_get("persist.vendor.camera.talkman.re16.vibstep",knee)==1 && knee[0]=='1';
+   windows_vibrance_dcc_select(win_step,sensor,ag,dg,&total_q8,&vib_str,&skin_str,&yb_sat);
    struct timespec ts;uint64_t now_us=0;
    if(!clock_gettime(CLOCK_MONOTONIC,&ts))
     now_us=(uint64_t)ts.tv_sec*1000000u+(uint64_t)ts.tv_nsec/1000u;
@@ -306,15 +314,19 @@ int talkman_windows_color_awb(void *module,void *context,void *event,original_fn
    pthread_mutex_unlock(&vibrance_lock);
    unsigned rep=__atomic_fetch_add(&vibrance_reports,1,__ATOMIC_RELAXED);
    if(rep<24||rep%120==0)
-    LOG("RE16_VIBRANCE_STATE sensor=%u session=%08x totalQ8=%u AG=%u DG=%u vib=%.3f skin=%.3f yboost=%.4f ccmClean=1",
-        sensor,session&0xffff0000u,total_q8,ag,dg,vib_str,skin_str,yb_sat);
+    LOG("RE16_VIBRANCE_STATE sensor=%u session=%08x totalQ8=%u AG=%u DG=%u vib=%.3f skin=%.3f yboost=%.4f ccmClean=1 winStep=%d",
+        sensor,session&0xffff0000u,total_q8,ag,dg,vib_str,skin_str,yb_sat,win_step);
   }
- }else{
+ }else if(!yboost){
   char sat[PROP_VALUE_MAX]={0};__system_property_get("persist.camera.talkman.winsat",sat);
   if(sat[0]=='1'&&!sat[1]&&original_gain){
    unsigned ag=(uint32_t)(components>>32),dg=(uint32_t)components;
    if(ag>=256&&ag<=4096&&dg>=256&&dg<=65535){
-    unsigned total=(ag*dg+128)/256;
+    /* Icaros 0x100cf2c4..2d6. Keep the effect out of Camera2's CCM.
+     * NIE 1:1 z Windows: legacy winsat still works before gamma. */
+    char exact[PROP_VALUE_MAX]={0};
+    sat_q8=__system_property_get("persist.vendor.camera.talkman.re16.satq8",exact)==1 && exact[0]=='1';
+    unsigned total=sat_q8?windows_vibrance_total_gain_q8(ag,dg):(ag*dg+128)/256;
     saturation=windows_sat_gain(sensor,total);
     if(saturation!=1)windows_sat_matrix(native_matrix,saturation);
    }
@@ -346,7 +358,7 @@ int talkman_windows_color_awb(void *module,void *context,void *event,original_fn
    * coefficients as the hardware path. Its native trigger performs the
    * usual Q7 rational conversion. Never change the original AWB event.
    */
-  memcpy((uint8_t *)state+0xcec,(re16_vib||re16_srgb)?base_matrix:native_matrix,sizeof(base_matrix));
+  memcpy((uint8_t *)state+0xcec,(re16_vib||re16_srgb||sat_q8)?base_matrix:native_matrix,sizeof(base_matrix));
   *(uint32_t *)((uint8_t *)context+0x48)=1;
   pthread_mutex_unlock(lock);
   if(saturation!=1&&trace)
