@@ -30,6 +30,7 @@
 #define LOG_TAG "QCamera2Factory"
 //#define LOG_NDEBUG 0
 
+#include <signal.h>
 #include <stdlib.h>
 #include <utils/Log.h>
 #include <utils/Errors.h>
@@ -59,6 +60,11 @@ QCamera2Factory *gQCamera2Factory = NULL;
  *==========================================================================*/
 QCamera2Factory::QCamera2Factory()
 {
+    /* The binderized provider talks to mm-qcamera-daemon over sockets and
+     * pipes. When the daemon closes a session first, a write must fail with
+     * EPIPE instead of killing the whole camera provider with SIGPIPE. */
+    signal(SIGPIPE, SIG_IGN);
+
     // Static metadata is queried before provider publication. Only initialize
     // HAL-local typed callbacks here; provider owns the high-level descriptor.
     if (QCamera3VendorTags::Ops == nullptr) {
