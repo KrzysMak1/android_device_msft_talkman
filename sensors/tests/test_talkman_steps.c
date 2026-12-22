@@ -296,7 +296,7 @@ static void test_load_and_modes(void)
         CHECK(memcmp(chip.mem + 0x8d0, image + 0x8d0,
                      TS_IMAGE_SIZE - 0x8d0) == 0);
         CHECK(chip.mem[0x8f] == 0);
-        CHECK(chip.reg2[0x01] == (m == TS_MODE_SHARED_GYRO ? 1 : 0));
+        CHECK(chip.reg2[0x01] == (m == TS_MODE_SHARED_GYRO ? 0x07 : 0));
         CHECK(steps_of(&dev) == 0);
         set_count(3);
         CHECK(steps_of(&dev) == 3);

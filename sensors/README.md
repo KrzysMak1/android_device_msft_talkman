@@ -52,6 +52,11 @@ alone cannot identify the part. The exact commercial subvariant is not proven
 by that ID; the ICM-20648 datasheet's production WHO value is different. No
 MPU6500 register map is used for this measured banked part.
 
+The gyroscope runs at +/-2000 dps (16.4 counts per dps), matching its reported
+range; `TS_GYRO_CONFIG_1` and `TS_GYRO_LSB_PER_DPS` in `talkman_steps.h` are
+used by the HAL and the step counter. No gyroscope bias or calibration is
+stored; a future one in raw counts would depend on this range.
+
 The +/-2g configuration is reported with a matching maximum range. Optional
 per-device static-bias calibration is read from
 `/data/misc/sensors/talkman-accel-offset-v1.txt`:

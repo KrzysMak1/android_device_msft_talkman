@@ -25,6 +25,13 @@ extern "C" {
 /* The file is the DMP memory from address 0. Bytes below 0x90 are never sent. */
 #define TS_IMAGE_SIZE 7165
 
+/*
+ * Gyroscope setting shared by the HAL and this module (bank 2, GYRO_CONFIG_1):
+ * DLPFCFG 0, FS_SEL 3 (+-2000 dps), FCHOICE 1. Change both values together.
+ */
+#define TS_GYRO_CONFIG_1 0x07
+#define TS_GYRO_LSB_PER_DPS 16.4f
+
 /* 0 on success, negative errno on failure. reg is in the selected user bank. */
 struct ts_bus {
     int (*write)(void *ctx, uint8_t reg, const uint8_t *buf, size_t len);

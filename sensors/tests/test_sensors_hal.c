@@ -627,6 +627,29 @@ static void scenario_settle(void)
 
 static int g_change_after;
 
+/* +-2000 dps: register value 0x07 in every path that wakes the gyroscope. */
+static void scenario_gyro_scale(void)
+{
+    const sensors_event_t *e;
+    const float rad = 3.14159265f / 180.0f;
+
+    setup();
+    CHECK(find(SENSOR_TYPE_GYROSCOPE)->maxRange > 34.9f);
+    CHECK(find(SENSOR_TYPE_GYROSCOPE)->resolution > 0.00106f
+          && find(SENSOR_TYPE_GYROSCOPE)->resolution < 0.00107f);
+    g_regs[1][0x01] = 0x01; /* the reset value, +-250 dps */
+    act(8, 1); /* woken by the HAL itself */
+    CHECK(g_regs[1][0x01] == 0x07);
+    g_regs[0][0x33] = 0x7f; g_regs[0][0x34] = 0xff; /* x near full scale */
+    g_regs[0][0x35] = 0x00; g_regs[0][0x36] = 0xa4; /* y = 164 = 10 dps */
+    g_regs[0][0x37] = 0xff; g_regs[0][0x38] = 0x5c; /* z = -164 */
+    tick(50000000LL);
+    e = event_of(SENSOR_TYPE_GYROSCOPE);
+    CHECK(e && e->gyro.x > 34.8f && e->gyro.x < 34.91f);
+    CHECK(e->gyro.y > 10 * rad - 1e-4f && e->gyro.y < 10 * rad + 1e-4f);
+    CHECK(e->gyro.z > -10 * rad - 1e-4f && e->gyro.z < -10 * rad + 1e-4f);
+}
+
 static void on_wait(void)
 {
     if (g_change_after && g_waits == g_change_after)
@@ -673,7 +696,7 @@ int main(int argc, char **argv)
         { "events", scenario_events }, { "start_failure", scenario_start_failure },
         { "read_failure", scenario_read_failure }, { "reopen", scenario_reopen },
         { "adopt", scenario_adopt }, { "left_running", scenario_left_running },
-        { "poll", scenario_poll }, { "settle", scenario_settle },
+        { "poll", scenario_poll }, { "settle", scenario_settle }, { "gyro_scale", scenario_gyro_scale },
 #endif
     };
     for (unsigned i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
