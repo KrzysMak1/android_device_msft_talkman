@@ -18,3 +18,4 @@ for node in input_boost_freq input_boost_ms sched_boost_on_input; do
     [ -n "$boot" ] && [ "$boot" = "$on" ] || { echo "FAIL $node: '$boot' / '$on'"; exit 1; }
 done
 echo "OK: init values match"
+python3 "$here/check_thermal.py"
