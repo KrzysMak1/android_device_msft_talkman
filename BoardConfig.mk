@@ -96,6 +96,11 @@ TARGET_KERNEL_ADDITIONAL_FLAGS += TALKMAN_COMPAT_DTBS=1
 ifeq ($(TALKMAN_HILL_FLASH),true)
 TARGET_KERNEL_ADDITIONAL_FLAGS += TALKMAN_HILL_FLASH=1
 endif
+# Experimental: kernel with -O2 instead of -Os (about 0.8 MB larger). Off unless
+# the build is started with TALKMAN_KERNEL_O2=true. Never booted so far.
+ifeq ($(TALKMAN_KERNEL_O2),true)
+TARGET_KERNEL_ADDITIONAL_FLAGS += TALKMAN_O2=1
+endif
 TARGET_COMPILE_WITH_MSM_KERNEL := true
 TARGET_KERNEL_ARCH := arm64
 TARGET_KERNEL_HEADER_ARCH := arm64

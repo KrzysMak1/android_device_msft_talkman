@@ -13,6 +13,8 @@ Purpose, Progress, and differences compared to the community repository stay in 
 - A repeated interaction or launch hint only extends its deadline; it writes nothing.
 - A GPU floor is kept within the GPU ceiling, and the floors are written again after a ceiling change, because the kernel clamps one to the other.
 - zram: building with `TALKMAN_ZRAM_COMP=lz4` sets `ro.vendor.talkman.zram_comp` and init selects LZ4 before swap is set up. **Off by default** (LZO). It needs a kernel with LZ4 zram; an older kernel accepts the name and then swap fails.
+- Kernel: LZ4 zram is now compiled in and an unknown compressor name is rejected instead of leaving the phone without swap. On made-up text-like pages LZ4 compressed worse than LZO (1864 against 1362 bytes of 4096), so compare both on the phone before changing the default.
+- Kernel: building with `TALKMAN_KERNEL_O2=true` uses `-O2`. **Off by default**, compiled but never booted.
 
 ### Camera RE16: ISP/CPP tuning, native modes, ARC worker, ZSL, AF, flash (2026-12-18..21)
 
