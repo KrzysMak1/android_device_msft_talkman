@@ -1,0 +1,6 @@
+# TALKMAN_CHARGING_CONTROL only. battery_charging_enabled carries sysfs_battery
+# or sysfs_batteryinfo depending on the smbcharger instance number (genfs_contexts,
+# file_contexts).
+r_dir_file(hal_lineage_health_default, sysfs_battery)
+r_dir_file(hal_lineage_health_default, sysfs_batteryinfo)
+allow hal_lineage_health_default { sysfs_battery sysfs_batteryinfo }:file rw_file_perms;

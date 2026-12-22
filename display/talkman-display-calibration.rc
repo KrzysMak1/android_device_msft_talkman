@@ -1,0 +1,16 @@
+# Lumia 950 colour profile. Installed with TALKMAN_DISPLAY_PATCHES=true only.
+# On the system partition so that init, not vendor_init, writes to /data/system.
+
+on init
+    # MDSS PCC matrix nodes, written by system_server
+    chown system system /sys/devices/virtual/graphics/fb0/pcc_matrix
+    chown system system /sys/devices/virtual/graphics/fb0/pcc_format
+
+on post-fs-data
+    # This phone's factory display calibration. DPP is mounted read-only by
+    # fstab.talkman; the file stays on the phone and is never written back.
+    mkdir /data/system/lumia 0750 system system
+    rm /data/system/lumia/linearDispCalProd.bin
+    copy /mnt/vendor/dpp/MMO/Display/linearDispCalProd.bin /data/system/lumia/linearDispCalProd.bin
+    chown system system /data/system/lumia/linearDispCalProd.bin
+    chmod 0440 /data/system/lumia/linearDispCalProd.bin

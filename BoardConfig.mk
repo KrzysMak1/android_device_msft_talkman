@@ -255,6 +255,20 @@ TARGET_RELEASETOOLS_EXTENSIONS := $(DEVICE_PATH)
 BOARD_SEPOLICY_DIRS += \
     $(DEVICE_PATH)/sepolicy
 SELINUX_IGNORE_NEVERALLOWS := true
+# Display options, off by default (docs/port/display.md)
+ifeq ($(TALKMAN_DISPLAY_PATCHES),true)
+BOARD_SEPOLICY_DIRS += $(DEVICE_PATH)/display/sepolicy-patched
+endif
+ifeq ($(TALKMAN_LIVEDISPLAY),true)
+BOARD_SEPOLICY_DIRS += $(DEVICE_PATH)/display/sepolicy-livedisplay
+endif
+# LineageOS Charging control, off by default (device.mk). Do not use
+# battery/charging_enabled: it suspends the USB and DC inputs. The path must be
+# set, otherwise the HAL's own fallback list includes that node.
+ifeq ($(TALKMAN_CHARGING_CONTROL),true)
+$(call soong_config_set,lineage_health,charging_control_charging_path,/sys/class/power_supply/battery/battery_charging_enabled)
+BOARD_SEPOLICY_DIRS += $(DEVICE_PATH)/sepolicy-chargingcontrol
+endif
 # Iris unlock face HAL (vendor/cityman-iris, see device.mk)
 ifeq ($(CITYMAN_CAMERA_IRIS),true)
 BOARD_SEPOLICY_DIRS += vendor/cityman-iris/hal/sepolicy

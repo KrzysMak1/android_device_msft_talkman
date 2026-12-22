@@ -60,18 +60,20 @@ The build target is `lineage_talkman-cp2a-userdebug`.
 
 ## To move from lineage-19.1
 
-- [ ] First build and first boot with the community base
-- [ ] Rear and front camera: HAL, Windows-derived processing, tables read from the user's own phone
-- [ ] Hill flash and torch (user space; the drivers are in the kernel)
-- [ ] Camera app
-- [ ] Audio: talkman mixer paths, speaker, calibration
-- [ ] Power HAL and power script (touch boost values), thermal limits
-- [ ] Telephony, IMS and data services fixes
-- [ ] Sensors, GNSS, NFC, vibrator, lights
-- [ ] Display colour, brightness curve, Vulkan
-- [ ] `patches/` for frameworks and HALs that still apply to Android 17
-- [ ] SELinux rules
-- [ ] Extraction scripts for proprietary files
+"In source" means that the change is in this branch and passed host tests where they exist. **Nothing was built or booted.**
+Each document lists what was moved, what was left out and what to test on the phone.
+
+| Area | State | Document |
+|---|---|---|
+| First build and first boot | not done; blockers and a checklist are listed | [`docs/port/platform.md`](docs/port/platform.md) |
+| Power, touch boost, thermal limits | in source | [`docs/port/hardware.md`](docs/port/hardware.md) |
+| Vibrator amplitude, dumpstate | open | [`docs/port/platform.md`](docs/port/platform.md) |
+| Telephony, data, audio routes, Wi-Fi, GPS | in source; calls, Lumia audio calibration and the second SIM slot are open | [`docs/port/connectivity.md`](docs/port/connectivity.md) |
+| Step counter, gyroscope | in source, step counter off by default | [`docs/port/step-counter.md`](docs/port/step-counter.md) |
+| Colour profile, LiveDisplay, Vulkan checks | in source, build options, off by default | [`docs/port/display.md`](docs/port/display.md) |
+| Framework and HAL patches | audited, partly moved | [`docs/port/platform.md`](docs/port/platform.md) |
+| Vendor files | prebuilt; a checker, Wi-Fi and NFC tool added | [`docs/port/platform.md`](docs/port/platform.md) |
+| Camera, Hill flash, camera app | in progress | [`CAMERA-TALKMAN-PARITY.md`](CAMERA-TALKMAN-PARITY.md) |
 
 `README-talkman.md` lists what the community base already changed for the Lumia 950 and what it still lacks.
 

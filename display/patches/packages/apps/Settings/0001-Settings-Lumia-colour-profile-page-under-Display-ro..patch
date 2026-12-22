@@ -1,0 +1,417 @@
+From 0ccfd2d7e9c727bf09172737ff3b608ed125f94d Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 23:13:27 +0000
+Subject: [PATCH] Settings: Lumia colour profile page under Display
+ (ro.talkman.color_profile)
+
+Standard, Vivid, Cool and Advanced with temperature, tint and saturation
+sliders, writing the Settings.Secure keys that the framework controller
+reads. English and Polish. The Windows preview pictures are Microsoft
+assets and are left out.
+
+Ported from the lineage-19.1 patch of the talkman tree.
+
+Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CRGZNkortfkuPvnLWNpdbC
+---
+ res/layout/lumia_slider_preference.xml        | 48 +++++++++++
+ res/values-pl/lumia_color_strings.xml         | 21 +++++
+ res/values/lumia_color_strings.xml            | 33 ++++++++
+ res/xml/display_settings.xml                  |  6 ++
+ res/xml/lumia_color_profile.xml               | 30 +++++++
+ .../display/LumiaColorProfileFragment.java    | 71 ++++++++++++++++
+ ...LumiaColorProfilePreferenceController.java | 35 ++++++++
+ .../display/LumiaSliderPreference.java        | 82 +++++++++++++++++++
+ 8 files changed, 326 insertions(+)
+ create mode 100644 res/layout/lumia_slider_preference.xml
+ create mode 100644 res/values-pl/lumia_color_strings.xml
+ create mode 100644 res/values/lumia_color_strings.xml
+ create mode 100644 res/xml/lumia_color_profile.xml
+ create mode 100644 src/com/android/settings/display/LumiaColorProfileFragment.java
+ create mode 100644 src/com/android/settings/display/LumiaColorProfilePreferenceController.java
+ create mode 100644 src/com/android/settings/display/LumiaSliderPreference.java
+
+diff --git a/res/layout/lumia_slider_preference.xml b/res/layout/lumia_slider_preference.xml
+new file mode 100644
+index 0000000..d82965b
+--- /dev/null
++++ b/res/layout/lumia_slider_preference.xml
+@@ -0,0 +1,48 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Lumia colour slider: title, slider, captions left / middle / right (as in Windows). -->
++<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
++    android:layout_width="match_parent"
++    android:layout_height="wrap_content"
++    android:orientation="vertical"
++    android:paddingStart="?android:attr/listPreferredItemPaddingStart"
++    android:paddingEnd="?android:attr/listPreferredItemPaddingEnd"
++    android:paddingTop="12dp"
++    android:paddingBottom="12dp">
++    <TextView
++        android:id="@+id/lumia_slider_title"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:textAppearance="?android:attr/textAppearanceListItem" />
++    <SeekBar
++        android:id="@+id/lumia_slider"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:paddingTop="8dp"
++        android:paddingBottom="8dp" />
++    <LinearLayout
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:orientation="horizontal">
++        <TextView
++            android:id="@+id/lumia_caption_left"
++            android:layout_width="0dp"
++            android:layout_height="wrap_content"
++            android:layout_weight="1"
++            android:gravity="start"
++            android:textAppearance="?android:attr/textAppearanceSmall" />
++        <TextView
++            android:id="@+id/lumia_caption_middle"
++            android:layout_width="0dp"
++            android:layout_height="wrap_content"
++            android:layout_weight="1"
++            android:gravity="center_horizontal"
++            android:textAppearance="?android:attr/textAppearanceSmall" />
++        <TextView
++            android:id="@+id/lumia_caption_right"
++            android:layout_width="0dp"
++            android:layout_height="wrap_content"
++            android:layout_weight="1"
++            android:gravity="end"
++            android:textAppearance="?android:attr/textAppearanceSmall" />
++    </LinearLayout>
++</LinearLayout>
+diff --git a/res/values-pl/lumia_color_strings.xml b/res/values-pl/lumia_color_strings.xml
+new file mode 100644
+index 0000000..069e981
+--- /dev/null
++++ b/res/values-pl/lumia_color_strings.xml
+@@ -0,0 +1,21 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- talkman: teksty strony Windows 10 Mobile Lumia "Profil kolorów" (pl-PL, resources.pri). -->
++<resources>
++    <string name="lumia_color_profile_page_title">Profil kolorów</string>
++    <string name="lumia_color_profile_section_title">Profil kolorów ekranu</string>
++    <string name="lumia_color_profile_standard">Standardowy</string>
++    <string name="lumia_color_profile_vivid">Żywy</string>
++    <string name="lumia_color_profile_cool">Chłodny</string>
++    <string name="lumia_color_profile_advanced">Zaawansowany</string>
++    <string name="lumia_color_temperature_title">Temperatura kolorów</string>
++    <string name="lumia_color_warm">Ciepła</string>
++    <string name="lumia_color_neutral">Neutralna</string>
++    <string name="lumia_color_cool">Chłodna</string>
++    <string name="lumia_color_tint_title">Odcień</string>
++    <string name="lumia_color_green">Zielony</string>
++    <string name="lumia_color_tint_neutral">Neutralny</string>
++    <string name="lumia_color_purple">Fioletowy</string>
++    <string name="lumia_color_saturation_title">Nasycenie kolorów</string>
++    <string name="lumia_color_natural">Naturalne</string>
++    <string name="lumia_color_vivid_caption">Żywe</string>
++</resources>
+diff --git a/res/values/lumia_color_strings.xml b/res/values/lumia_color_strings.xml
+new file mode 100644
+index 0000000..940d321
+--- /dev/null
++++ b/res/values/lumia_color_strings.xml
+@@ -0,0 +1,33 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- talkman: texts of the Windows 10 Mobile Lumia "Color profile" page (en-US, resources.pri). -->
++<resources>
++    <string name="lumia_color_profile_page_title">Color profile</string>
++    <string name="lumia_color_profile_section_title">Screen color profile</string>
++    <string name="lumia_color_profile_standard">Standard</string>
++    <string name="lumia_color_profile_vivid">Vivid</string>
++    <string name="lumia_color_profile_cool">Cool</string>
++    <string name="lumia_color_profile_advanced">Advanced</string>
++    <string name="lumia_color_temperature_title">Color temperature</string>
++    <string name="lumia_color_warm">Warm</string>
++    <string name="lumia_color_neutral">Neutral</string>
++    <string name="lumia_color_cool">Cool</string>
++    <string name="lumia_color_tint_title">Tint</string>
++    <string name="lumia_color_green">Green</string>
++    <string name="lumia_color_tint_neutral">Neutral</string>
++    <string name="lumia_color_purple">Purple</string>
++    <string name="lumia_color_saturation_title">Color saturation</string>
++    <string name="lumia_color_natural">Natural</string>
++    <string name="lumia_color_vivid_caption">Vivid</string>
++    <string-array name="lumia_color_profile_entries">
++        <item>@string/lumia_color_profile_standard</item>
++        <item>@string/lumia_color_profile_vivid</item>
++        <item>@string/lumia_color_profile_cool</item>
++        <item>@string/lumia_color_profile_advanced</item>
++    </string-array>
++    <string-array name="lumia_color_profile_values" translatable="false">
++        <item>0</item>
++        <item>1</item>
++        <item>2</item>
++        <item>3</item>
++    </string-array>
++</resources>
+diff --git a/res/xml/display_settings.xml b/res/xml/display_settings.xml
+index 65fddf3..8b1c5ab 100644
+--- a/res/xml/display_settings.xml
++++ b/res/xml/display_settings.xml
+@@ -130,6 +130,12 @@
+             settings:controller="com.android.settings.display.NightDisplayPreferenceController"
+             settings:keywords="@string/keywords_display_night_display"/>
+ 
++        <Preference
++            android:key="lumia_color_profile_entry"
++            android:title="@string/lumia_color_profile_page_title"
++            android:fragment="com.android.settings.display.LumiaColorProfileFragment"
++            settings:controller="com.android.settings.display.LumiaColorProfilePreferenceController"/>
++
+         <Preference
+             android:key="color_mode"
+             android:title="@string/color_mode_title"
+diff --git a/res/xml/lumia_color_profile.xml b/res/xml/lumia_color_profile.xml
+new file mode 100644
+index 0000000..aaa8a1d
+--- /dev/null
++++ b/res/xml/lumia_color_profile.xml
+@@ -0,0 +1,30 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- talkman: Windows 10 Mobile Lumia "Color profile" page (items and order as Windows). -->
++<PreferenceScreen
++    xmlns:android="http://schemas.android.com/apk/res/android"
++    xmlns:settings="http://schemas.android.com/apk/res-auto"
++    android:title="@string/lumia_color_profile_page_title">
++
++    <DropDownPreference
++        android:key="lumia_color_profile"
++        android:title="@string/lumia_color_profile_section_title"
++        android:entries="@array/lumia_color_profile_entries"
++        android:entryValues="@array/lumia_color_profile_values"
++        android:persistent="false"
++        settings:useSimpleSummaryProvider="true" />
++
++    <com.android.settings.display.LumiaSliderPreference
++        android:key="lumia_color_temperature"
++        android:title="@string/lumia_color_temperature_title"
++        android:persistent="false" />
++
++    <com.android.settings.display.LumiaSliderPreference
++        android:key="lumia_color_tint"
++        android:title="@string/lumia_color_tint_title"
++        android:persistent="false" />
++
++    <com.android.settings.display.LumiaSliderPreference
++        android:key="lumia_color_saturation"
++        android:title="@string/lumia_color_saturation_title"
++        android:persistent="false" />
++</PreferenceScreen>
+diff --git a/src/com/android/settings/display/LumiaColorProfileFragment.java b/src/com/android/settings/display/LumiaColorProfileFragment.java
+new file mode 100644
+index 0000000..1cd5fcc
+--- /dev/null
++++ b/src/com/android/settings/display/LumiaColorProfileFragment.java
+@@ -0,0 +1,71 @@
++/*
++ * SPDX-License-Identifier: Apache-2.0
++ *
++ * talkman (Lumia 950): Windows 10 Mobile "Color profile" page, without the Windows preview
++ * * pictures: profile picker (Standard, Vivid, Cool, Advanced) and, for Advanced, the sliders
++ * Color temperature
++ * (0..9000, Warm/Neutral/Cool), Tint (90..110, Green/Neutral/Purple) and Color saturation
++ * (0..100, Natural/Vivid). No reset button, as in Windows. Values are Settings.Secure keys read
++ * by ColorDisplayService (LumiaColorProfileController). Android's Night Light etc. stay separate.
++ */
++package com.android.settings.display;
++
++import android.app.settings.SettingsEnums;
++import android.os.Bundle;
++import android.provider.Settings;
++
++import androidx.preference.DropDownPreference;
++
++import com.android.settings.R;
++import com.android.settings.SettingsPreferenceFragment;
++
++public class LumiaColorProfileFragment extends SettingsPreferenceFragment {
++    static final String KEY_PROFILE = "lumia_color_profile";
++    static final String KEY_TEMPERATURE = "lumia_color_temperature";
++    static final String KEY_TINT = "lumia_color_tint";
++    static final String KEY_SATURATION = "lumia_color_saturation";
++    private static final int ADVANCED = 3;
++
++    private LumiaSliderPreference mTemperature;
++    private LumiaSliderPreference mTint;
++    private LumiaSliderPreference mSaturation;
++
++    @Override
++    public int getMetricsCategory() {
++        return SettingsEnums.DISPLAY;
++    }
++
++    @Override
++    public void onCreate(Bundle icicle) {
++        super.onCreate(icicle);
++        addPreferencesFromResource(R.xml.lumia_color_profile);
++
++        mTemperature = findPreference(KEY_TEMPERATURE);
++        mTemperature.configure(0, 9000, 4500, getText(R.string.lumia_color_warm),
++                getText(R.string.lumia_color_neutral), getText(R.string.lumia_color_cool));
++        mTint = findPreference(KEY_TINT);
++        mTint.configure(90, 110, 100, getText(R.string.lumia_color_green),
++                getText(R.string.lumia_color_tint_neutral), getText(R.string.lumia_color_purple));
++        mSaturation = findPreference(KEY_SATURATION);
++        mSaturation.configure(0, 100, 25, getText(R.string.lumia_color_natural),
++                getText(R.string.lumia_color_vivid_caption));
++
++        final DropDownPreference profile = findPreference(KEY_PROFILE);
++        final int current = Settings.Secure.getInt(getContentResolver(), KEY_PROFILE, 0);
++        profile.setValueIndex(Math.max(0, Math.min(ADVANCED, current)));
++        profile.setOnPreferenceChangeListener((pref, value) -> {
++            final int index = Integer.parseInt((String) value);
++            // The saved Advanced tuple is kept when a preset is chosen, as in Windows.
++            Settings.Secure.putInt(getContentResolver(), KEY_PROFILE, index);
++            showAdvanced(index == ADVANCED);
++            return true;
++        });
++        showAdvanced(current == ADVANCED);
++    }
++
++    private void showAdvanced(boolean show) {
++        mTemperature.setVisible(show);
++        mTint.setVisible(show);
++        mSaturation.setVisible(show);
++    }
++}
+diff --git a/src/com/android/settings/display/LumiaColorProfilePreferenceController.java b/src/com/android/settings/display/LumiaColorProfilePreferenceController.java
+new file mode 100644
+index 0000000..aa2d390
+--- /dev/null
++++ b/src/com/android/settings/display/LumiaColorProfilePreferenceController.java
+@@ -0,0 +1,35 @@
++/*
++ * SPDX-License-Identifier: Apache-2.0
++ *
++ * talkman (Lumia 950): entry "Color profile" in Display, shown when ro.talkman.color_profile=true.
++ */
++package com.android.settings.display;
++
++import android.content.Context;
++import android.os.SystemProperties;
++import android.provider.Settings;
++
++import com.android.settings.R;
++import com.android.settings.core.BasePreferenceController;
++
++public class LumiaColorProfilePreferenceController extends BasePreferenceController {
++
++    public LumiaColorProfilePreferenceController(Context context, String key) {
++        super(context, key);
++    }
++
++    @Override
++    public int getAvailabilityStatus() {
++        return SystemProperties.getBoolean("ro.talkman.color_profile", false)
++                ? AVAILABLE : UNSUPPORTED_ON_DEVICE;
++    }
++
++    @Override
++    public CharSequence getSummary() {
++        final int profile = Settings.Secure.getInt(mContext.getContentResolver(),
++                LumiaColorProfileFragment.KEY_PROFILE, 0);
++        final String[] names = mContext.getResources().getStringArray(
++                R.array.lumia_color_profile_entries);
++        return names[Math.max(0, Math.min(names.length - 1, profile))];
++    }
++}
+diff --git a/src/com/android/settings/display/LumiaSliderPreference.java b/src/com/android/settings/display/LumiaSliderPreference.java
+new file mode 100644
+index 0000000..c95077d
+--- /dev/null
++++ b/src/com/android/settings/display/LumiaSliderPreference.java
+@@ -0,0 +1,82 @@
++/*
++ * SPDX-License-Identifier: Apache-2.0
++ *
++ * talkman: slider row of the Lumia "Color profile" page: title, slider and the Windows captions
++ * underneath (e.g. Warm · Neutral · Cool). Stores its value in a Settings.Secure key.
++ */
++package com.android.settings.display;
++
++import android.content.Context;
++import android.provider.Settings;
++import android.util.AttributeSet;
++import android.view.View;
++import android.widget.SeekBar;
++import android.widget.TextView;
++
++import androidx.preference.Preference;
++import androidx.preference.PreferenceViewHolder;
++
++import com.android.settings.R;
++
++public class LumiaSliderPreference extends Preference implements SeekBar.OnSeekBarChangeListener {
++    private int mMin;
++    private int mMax;
++    private int mDefault;
++    private CharSequence[] mCaptions = new CharSequence[0];
++
++    public LumiaSliderPreference(Context context, AttributeSet attrs) {
++        super(context, attrs);
++        setLayoutResource(R.layout.lumia_slider_preference);
++        setSelectable(false);
++    }
++
++    /** Range, default and captions (2 or 3: left, [middle,] right). */
++    public void configure(int min, int max, int def, CharSequence... captions) {
++        mMin = min;
++        mMax = max;
++        mDefault = def;
++        mCaptions = captions;
++        notifyChanged();
++    }
++
++    private int value() {
++        final int v = Settings.Secure.getInt(getContext().getContentResolver(), getKey(), mDefault);
++        return Math.max(mMin, Math.min(mMax, v));
++    }
++
++    @Override
++    public void onBindViewHolder(PreferenceViewHolder holder) {
++        super.onBindViewHolder(holder);
++        ((TextView) holder.findViewById(R.id.lumia_slider_title)).setText(getTitle());
++        final SeekBar bar = (SeekBar) holder.findViewById(R.id.lumia_slider);
++        bar.setOnSeekBarChangeListener(null);
++        bar.setMax(mMax - mMin);
++        bar.setProgress(value() - mMin);
++        bar.setOnSeekBarChangeListener(this);
++        final int[] ids = {R.id.lumia_caption_left, R.id.lumia_caption_middle,
++                R.id.lumia_caption_right};
++        final CharSequence[] c = mCaptions.length == 2
++                ? new CharSequence[] {mCaptions[0], "", mCaptions[1]} : mCaptions;
++        for (int i = 0; i < 3; i++) {
++            final TextView t = (TextView) holder.findViewById(ids[i]);
++            t.setText(i < c.length ? c[i] : "");
++            t.setVisibility(i < c.length && c[i].length() > 0 ? View.VISIBLE : View.INVISIBLE);
++        }
++    }
++
++    @Override
++    public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
++        if (fromUser) {
++            // Live like Windows: every move re-applies the profile (ColorDisplayService observes).
++            Settings.Secure.putInt(getContext().getContentResolver(), getKey(), mMin + progress);
++        }
++    }
++
++    @Override
++    public void onStartTrackingTouch(SeekBar seekBar) {
++    }
++
++    @Override
++    public void onStopTrackingTouch(SeekBar seekBar) {
++    }
++}
+
+base-commit: 3e01adbaf64049d4a67ee492739eed8257da0565
+-- 
+2.43.0
+

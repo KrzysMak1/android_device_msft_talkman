@@ -68,3 +68,6 @@ python3 "$here/apply-vsync-poll.py" "$PWD/hardware/qcom-caf/msm8994/display"
 vibrator_opts=()
 [[ $mode != --latest ]] || vibrator_opts+=(--latest)
 python3 "$here/apply-vibrator-effect-list.py" "$PWD/hardware/lineage/interfaces" "${vibrator_opts[@]}"
+
+# Do not send gain-dependent calibration if the ACDB loader did not initialize.
+python3 "$here/apply-audio-gain-cal.py" "$PWD/hardware/qcom/audio"

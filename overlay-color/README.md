@@ -1,6 +1,8 @@
 # Talkman framework color modes
 
-Lineage 19.1 offered Natural (0) and Boosted (1). Its [December 3 handset report](https://github.com/KrzysMak1/talkman-port-notes/blob/c886b756f8826f287242146bcd917c48a3765181/android-19-port/RAPORT-SPRZETU-12L-20261203.md) reports Boosted ×1.1, Night Light and Extra Dim, including restoration after turning the filters off. That older port used a custom PCC path. This overlay does **not** port PCC, calibration, Windows profiles, wide gamut or protected-content behavior. It restores only the two ordinary Android mode choices and keeps the existing Night Light / Extra Dim availability flags independent of the acceleration flag. It does not activate either filter.
+Lineage 19.1 offered Natural (0) and Boosted (1). Its [December 3 handset report](https://github.com/KrzysMak1/talkman-port-notes/blob/c886b756f8826f287242146bcd917c48a3765181/android-19-port/RAPORT-SPRZETU-12L-20261203.md) reports Boosted ×1.1, Night Light and Extra Dim, including restoration after turning the filters off. That older port used a custom PCC path. This overlay does **not** port PCC, calibration, Windows profiles (they are the patches above), wide gamut or protected-content behavior. It restores only the two ordinary Android mode choices and keeps Night Light independent of the acceleration flag. It does not activate any filter.
+
+Extra Dim is off here. In the pinned Android 17 framework `ReduceBrightColorsTintController.isAvailable` returns the acceleration flag, so the service never builds the matrix while Settings still offers the switch: turning it on would apply an all-zero matrix (black screen, seen on 19.1; here read from the source, not run). The PCC path, the Windows colour profile and the Extra Dim fix are now framework patches in `display/patches`; see `docs/port/display.md`.
 
 ## Why a product overlay
 

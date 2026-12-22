@@ -1,0 +1,202 @@
+From da327eb474b622dc57d1c97f59fc1445c3ac28d5 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 23:12:45 +0000
+Subject: [PATCH 2/3] Program the display color transform into the Lumia 950
+ PCC (opt-in)
+
+The HWC1 composer cannot apply color transforms, so Boosted saturation and
+Night Light make SurfaceFlinger compose every frame on the GPU. With
+persist.sys.talkman.colour_hw set, a plain 3x3 transform goes to the MDSS
+PCC sysfs node of the talkman kernel instead. Without the property the
+behaviour is unchanged.
+
+Ported from the lineage-19.1 patch of the talkman tree.
+
+Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CRGZNkortfkuPvnLWNpdbC
+---
+ .../color/DisplayTransformManager.java        | 140 +++++++++++++++++-
+ 1 file changed, 139 insertions(+), 1 deletion(-)
+
+diff --git a/services/core/java/com/android/server/display/color/DisplayTransformManager.java b/services/core/java/com/android/server/display/color/DisplayTransformManager.java
+index a4259984..f2e8779c 100644
+--- a/services/core/java/com/android/server/display/color/DisplayTransformManager.java
++++ b/services/core/java/com/android/server/display/color/DisplayTransformManager.java
+@@ -32,6 +32,9 @@ import android.view.Display;
+ import com.android.internal.annotations.GuardedBy;
+ import com.android.internal.annotations.VisibleForTesting;
+ 
++import java.io.IOException;
++import java.nio.file.Files;
++import java.nio.file.Paths;
+ import java.util.Arrays;
+ 
+ /**
+@@ -124,6 +127,32 @@ public class DisplayTransformManager {
+ 
+     private static final IBinder sFlinger = ServiceManager.getService(SURFACE_FLINGER);
+ 
++    /*
++     * talkman: the HWC1 composer cannot apply a colour transform, so any matrix in SurfaceFlinger
++     * (Boosted saturation 1.1, Night Light) forces GPU composition of every frame. When the whole
++     * transform is a plain 3x3 matrix it can be programmed into the display PCC block instead.
++     * Skia applies the display matrix as a colour filter on encoded values; the PCC multiplies the
++     * same encoded values, so the output is the same up to Q15 rounding. Anything else
++     * (translation, alpha, daltonizer, out of range) stays on the GPU. Off unless
++     * persist.sys.talkman.colour_hw is set; then nothing below changes the AOSP behaviour.
++     */
++    static final String PROP_HARDWARE_PCC = "persist.sys.talkman.colour_hw";
++    private static final String PCC_MATRIX = "/sys/class/graphics/fb0/pcc_matrix";
++    private static final String PCC_FORMAT = "/sys/class/graphics/fb0/pcc_format";
++    private static final String PCC_IDENTITY = "32768 0 0 0 32768 0 0 0 32768";
++    private static final float PCC_ONE = 32768f;
++    private static final long PCC_MIN = -131072;
++    private static final long PCC_MAX = 131071;
++
++    @GuardedBy("mColorMatrix")
++    private float mSaturation = COLOR_SATURATION_NATURAL;
++    @GuardedBy("mColorMatrix")
++    private boolean mDaltonizerActive;
++    @GuardedBy("mColorMatrix")
++    private boolean mPccActive;
++    @GuardedBy("mColorMatrix")
++    private boolean mPccFormatSet;
++
+     /* package */ DisplayTransformManager() {
+     }
+ 
+@@ -165,7 +194,11 @@ public class DisplayTransformManager {
+                 }
+ 
+                 // Update the current color transform.
+-                applyColorMatrix(computeColorMatrixLocked());
++                if (useHardwarePccLocked()) {
++                    applyColorStateLocked();
++                } else {
++                    applyColorMatrix(computeColorMatrixLocked());
++                }
+             }
+         }
+         Slog.i(TAG, "SetColorMatrix level: " + level);
+@@ -185,6 +218,12 @@ public class DisplayTransformManager {
+                 mDaltonizerMode = mode;
+                 mDaltonizerLevel = level;
+                 applyDaltonizerMode(mode, level);
++                synchronized (mColorMatrix) {
++                    mDaltonizerActive = mode >= 0;
++                    if (useHardwarePccLocked()) {
++                        applyColorStateLocked();
++                    }
++                }
+             }
+         }
+         Slog.i(TAG, "SetDaltonizerMode: " + mode + ", level: " + level);
+@@ -323,6 +362,105 @@ public class DisplayTransformManager {
+      */
+     private void applySaturation(float saturation) {
+         SystemProperties.set(PERSISTENT_PROPERTY_SATURATION, Float.toString(saturation));
++        synchronized (mColorMatrix) {
++            mSaturation = saturation;
++            if (useHardwarePccLocked()) {
++                applyColorStateLocked();
++                return;
++            }
++        }
++        sendSaturation(saturation);
++    }
++
++    @GuardedBy("mColorMatrix")
++    private boolean useHardwarePccLocked() {
++        // mPccActive: the property was cleared at run time, the PCC has to be reset once.
++        return mPccActive || SystemProperties.getBoolean(PROP_HARDWARE_PCC, false);
++    }
++
++    /**
++     * talkman: routes the composed client matrix and the saturation either to the display PCC
++     * (SurfaceFlinger then gets identity and saturation 1.0) or to SurfaceFlinger as in AOSP.
++     */
++    @GuardedBy("mColorMatrix")
++    private void applyColorStateLocked() {
++        final float[] composed = computeColorMatrixLocked();
++        if (!mDaltonizerActive && SystemProperties.getBoolean(PROP_HARDWARE_PCC, false)) {
++            final float[] total = saturationMatrix(mSaturation);
++            if (composed != null) {
++                final float[] sat = Arrays.copyOf(total, 16);
++                Matrix.multiplyMM(total, 0, composed, 0, sat, 0); // as SurfaceFlinger: client * sat
++            }
++            final String pcc = toPcc(total);
++            if (pcc != null && writePccLocked(pcc)) {
++                mPccActive = true;
++                applyColorMatrix(null);
++                sendSaturation(COLOR_SATURATION_NATURAL);
++                return;
++            }
++        }
++        if (mPccActive) {
++            writePccLocked(PCC_IDENTITY);
++            mPccActive = false;
++        }
++        applyColorMatrix(composed);
++        sendSaturation(mSaturation);
++    }
++
++    /** SurfaceFlinger::calculateColorMatrix, column-major. */
++    private static float[] saturationMatrix(float s) {
++        final float lr = 0.213f * (1f - s);
++        final float lg = 0.715f * (1f - s);
++        final float lb = 0.072f * (1f - s);
++        return new float[] {
++                lr + s, lr, lr, 0f,
++                lg, lg + s, lg, 0f,
++                lb, lb, lb + s, 0f,
++                0f, 0f, 0f, 1f};
++    }
++
++    /** Row-major Q15 coefficients for pcc_matrix, or null when the PCC cannot represent m. */
++    static String toPcc(float[] m) {
++        if (m[3] != 0f || m[7] != 0f || m[11] != 0f || m[12] != 0f || m[13] != 0f
++                || m[14] != 0f || m[15] != 1f) {
++            return null;
++        }
++        final StringBuilder sb = new StringBuilder();
++        for (int row = 0; row < 3; row++) {
++            for (int col = 0; col < 3; col++) {
++                final float f = m[col * 4 + row];
++                if (Float.isNaN(f) || Float.isInfinite(f)) {
++                    return null;
++                }
++                final long v = Math.round(f * PCC_ONE);
++                if (v < PCC_MIN || v > PCC_MAX) {
++                    return null;
++                }
++                if (sb.length() > 0) {
++                    sb.append(' ');
++                }
++                sb.append(v);
++            }
++        }
++        return sb.toString();
++    }
++
++    @GuardedBy("mColorMatrix")
++    private boolean writePccLocked(String coefficients) {
++        try {
++            if (!mPccFormatSet) {
++                Files.write(Paths.get(PCC_FORMAT), "twos".getBytes());
++                mPccFormatSet = true;
++            }
++            Files.write(Paths.get(PCC_MATRIX), coefficients.getBytes());
++            return true;
++        } catch (IOException | RuntimeException e) {
++            Slog.w(TAG, "PCC write failed, using SurfaceFlinger", e);
++            return false;
++        }
++    }
++
++    private static void sendSaturation(float saturation) {
+         final Parcel data = Parcel.obtain();
+         data.writeInterfaceToken("android.ui.ISurfaceComposer");
+         data.writeFloat(saturation);
+-- 
+2.43.0
+

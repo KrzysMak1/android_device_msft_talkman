@@ -204,6 +204,9 @@
 /vendor/lib(64)?/libadreno_utils\.so                           u:object_r:same_process_hal_file:s0
 /vendor/lib(64)?/libgsl\.so                                    u:object_r:same_process_hal_file:s0
 /vendor/lib(64)?/libllvm-glnext\.so                            u:object_r:same_process_hal_file:s0
+# Vulkan driver, loaded into apps (the feature files are declared in device.mk)
+/vendor/lib(64)?/hw/vulkan\.msm8992\.so                        u:object_r:same_process_hal_file:s0
+/vendor/lib(64)?/libllvm-qgl\.so                               u:object_r:same_process_hal_file:s0
 /vendor/lib(64)?/libmemalloc\.so                               u:object_r:same_process_hal_file:s0
 /vendor/lib(64)?/libqdMetaData\.so                             u:object_r:same_process_hal_file:s0
 /vendor/lib(64)?/libqdutils\.so                                u:object_r:same_process_hal_file:s0

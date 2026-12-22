@@ -1,0 +1,58 @@
+// Small Vulkan 1.0 checks for the Adreno 418 driver, from the lineage-19.1
+// tree. Built only on request: TALKMAN_VULKAN_TESTS=true (display/display.mk)
+// or "m talkman-vk-probe". Nothing here enables HWUI Vulkan.
+
+cc_defaults {
+    name: "talkman_vk_test_defaults",
+    shared_libs: [
+        "liblog",
+        "libvulkan",
+    ],
+    header_libs: ["vulkan_headers"],
+    compile_multilib: "64",
+    cflags: [
+        "-Wall",
+        "-Werror",
+    ],
+}
+
+// Loader and HAL enumeration.
+cc_binary {
+    name: "talkman-vk-probe",
+    defaults: ["talkman_vk_test_defaults"],
+    srcs: ["vk_probe.c"],
+    shared_libs: [
+        "libdl",
+        "libhardware",
+    ],
+    header_libs: ["hwvulkan_headers"],
+    cflags: ["-DLOG_TAG=\"TalkmanVk\""],
+}
+
+// Physical device limits and formats.
+cc_binary {
+    name: "talkman-vk-caps",
+    defaults: ["talkman_vk_test_defaults"],
+    srcs: ["caps/vk_caps.c"],
+    cflags: ["-DLOG_TAG=\"TalkmanVkCaps\""],
+}
+
+// GPU write: clear an image and read it back.
+cc_binary {
+    name: "talkman-vk-clear",
+    defaults: ["talkman_vk_test_defaults"],
+    srcs: ["clear/main.c"],
+    cflags: ["-DLOG_TAG=\"TalkmanVkClear\""],
+}
+
+// Offscreen triangle and readback.
+cc_binary {
+    name: "talkman-vk-tri",
+    defaults: ["talkman_vk_test_defaults"],
+    srcs: ["tri/main.cpp"],
+    local_include_dirs: ["tri"],
+    cflags: [
+        "-DLOG_TAG=\"TalkmanVkTri\"",
+        "-DVK_USE_PLATFORM_ANDROID_KHR",
+    ],
+}
