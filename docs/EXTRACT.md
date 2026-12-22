@@ -200,7 +200,7 @@ At the end you see a table. Each line is one group of files.
 group                 OK  WRONG MISSING   source to supply
 bullhead             257      0      0
 clark                138      0      0
-lumia                 78      0      0
+lumia                107      0      0
 ...
 ```
 

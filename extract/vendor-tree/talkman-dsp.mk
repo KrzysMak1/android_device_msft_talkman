@@ -36,4 +36,5 @@ PRODUCT_COPY_FILES += \
     vendor/msft/talkman/proprietary/vendor/firmware/venus.b02:$(TARGET_COPY_OUT_VENDOR)/firmware/venus.b02 \
     vendor/msft/talkman/proprietary/vendor/firmware/venus.b03:$(TARGET_COPY_OUT_VENDOR)/firmware/venus.b03 \
     vendor/msft/talkman/proprietary/vendor/firmware/venus.b04:$(TARGET_COPY_OUT_VENDOR)/firmware/venus.b04 \
-    vendor/msft/talkman/proprietary/vendor/firmware/venus.mdt:$(TARGET_COPY_OUT_VENDOR)/firmware/venus.mdt
+    vendor/msft/talkman/proprietary/vendor/firmware/venus.mdt:$(TARGET_COPY_OUT_VENDOR)/firmware/venus.mdt \
+    vendor/msft/talkman/proprietary/vendor/etc/sensors/talkman-icm-dmp3.bin:$(TARGET_COPY_OUT_VENDOR)/etc/sensors/talkman-icm-dmp3.bin

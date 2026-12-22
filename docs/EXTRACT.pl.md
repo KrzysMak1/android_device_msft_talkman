@@ -200,7 +200,7 @@ Na końcu zobaczysz tabelę. Każdy wiersz to jedna grupa plików.
 group                 OK  WRONG MISSING   source to supply
 bullhead             257      0      0
 clark                138      0      0
-lumia                 78      0      0
+lumia                107      0      0
 ...
 ```
 

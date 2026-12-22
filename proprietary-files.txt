@@ -512,6 +512,8 @@ vendor/firmware/venus.b01
 vendor/firmware/venus.b02
 vendor/firmware/venus.b03
 vendor/firmware/venus.b04
+# Motion sensor DMP program (step counter) - talkman-dsp.mk.
+vendor/etc/sensors/talkman-icm-dmp3.bin
 
 # Verified matching Clark camera plugins and required runtime ELF dependencies.
 vendor/lib/libEGL_adreno.so
