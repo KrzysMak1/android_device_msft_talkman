@@ -50,3 +50,14 @@ LOCAL_CFLAGS := -Wall -Werror
 LOCAL_VENDOR_MODULE := true
 LOCAL_32_BIT_ONLY := true
 include $(BUILD_SHARED_LIBRARY)
+
+# Stand-ins for the cityman RIL libraries (cityman_ril_stub.c). A kernel tree
+# that carries tools/cityman-ril provides modules with these names itself.
+ifeq ($(wildcard kernel/mmo/msm8994/tools/cityman-ril/Android.mk),)
+$(foreach lib,libcityman_ds_target libcityman_ril_init,\
+    $(eval include $(CLEAR_VARS))\
+    $(eval LOCAL_SRC_FILES := cityman_ril_stub.c)\
+    $(eval LOCAL_MODULE := $(lib))\
+    $(eval LOCAL_VENDOR_MODULE := true)\
+    $(eval include $(BUILD_SHARED_LIBRARY)))
+endif

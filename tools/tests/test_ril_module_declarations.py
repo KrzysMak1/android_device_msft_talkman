@@ -66,7 +66,9 @@ class RilDeclarations(unittest.TestCase):
         text = (TOOL.parents[1] / "device.mk").read_text().replace("\\\n", " ")
         packages = {name for line in text.splitlines() if line.startswith("PRODUCT_PACKAGES +=")
                     for name in line.partition("+=")[2].partition("#")[0].split()}
-        self.assertTrue(set(EXPECTED) <= packages)
+        self.assertTrue({"libcityman_ds_target", "libcityman_ril_init",
+                         "talkman-uim-activate"} <= packages)
+        self.assertFalse({"cityman-uim-bootstrap", "cityman-ims-profile"} & packages)
 
 
 if __name__ == "__main__":
