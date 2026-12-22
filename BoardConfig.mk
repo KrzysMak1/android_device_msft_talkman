@@ -259,6 +259,9 @@ SELINUX_IGNORE_NEVERALLOWS := true
 ifeq ($(TALKMAN_DISPLAY_PATCHES),true)
 BOARD_SEPOLICY_DIRS += $(DEVICE_PATH)/display/sepolicy-patched
 endif
+ifeq ($(TALKMAN_LIVEDISPLAY),true)
+BOARD_SEPOLICY_DIRS += $(DEVICE_PATH)/display/sepolicy-livedisplay
+endif
 # Iris unlock face HAL (vendor/cityman-iris, see device.mk)
 ifeq ($(CITYMAN_CAMERA_IRIS),true)
 BOARD_SEPOLICY_DIRS += vendor/cityman-iris/hal/sepolicy

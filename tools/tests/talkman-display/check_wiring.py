@@ -22,11 +22,15 @@ def guarded(text, variable):
 
 
 mk = read('display/display.mk')
-for var, word in (('TALKMAN_DISPLAY_PATCHES', 'colour_hw'),):
+for var, word in (('TALKMAN_DISPLAY_PATCHES', 'colour_hw'),
+                  ('TALKMAN_LIVEDISPLAY', 'livedisplay-service')):
     check(word in mk and word not in guarded(mk, var), word + ' only with ' + var)
     check(not re.search(r'^\s*%s\s*[:?]?=' % var,
                         read('device.mk') + read('BoardConfig.mk') + mk, re.M),
           var + ' is not set by the tree')
+# The service's Android.bp selects on a boolean, a string variable fails to build.
+check('soong_config_set_bool,livedisplay_sysfs,enable_dcc,true' in mk, 'soong bool')
+
 # Every PCC node the framework writes has a label and an owner.
 patch = next((root / 'display/patches/frameworks/base').glob('0002-*.patch')).read_text()
 nodes = set(re.findall(r'"/sys/class/graphics/fb0/(\w+)"', patch))
