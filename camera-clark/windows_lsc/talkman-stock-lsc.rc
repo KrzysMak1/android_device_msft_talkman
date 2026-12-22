@@ -1,0 +1,31 @@
+service talkman-stock-lsc /vendor/bin/talkman-stock-lscd
+    class late_start
+    user camera
+    group camera
+    seclabel u:r:camera:s0
+    disabled
+    restart_period 5
+
+service talkman-stock-front-lsc /vendor/bin/talkman-stock-lscd front
+    class late_start
+    user camera
+    group camera
+    seclabel u:r:camera:s0
+    disabled
+    restart_period 5
+
+on post-fs-data
+    mkdir /data/vendor/camera 0770 camera camera
+
+on property:persist.camera.talkman.winlsc=1
+    start talkman-stock-lsc
+
+on property:persist.camera.talkman.winlsc=0
+    stop talkman-stock-lsc
+    stop talkman-stock-front-lsc
+
+on property:persist.camera.talkman.winfrontlsc=1 && property:persist.camera.talkman.winlsc=1
+    start talkman-stock-front-lsc
+
+on property:persist.camera.talkman.winfrontlsc=0
+    stop talkman-stock-front-lsc
