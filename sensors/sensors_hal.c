@@ -60,6 +60,8 @@
 #define STEPS_PROPERTY "persist.vendor.sensors.talkman.steps"
 #define STEPS_PERIOD_NS 1000000000LL
 #define STEPS_MAX_BACKOFF_NS 60000000000LL
+/* Accelerometer and gyroscope start-up time (datasheet: 20 and 35 ms). */
+#define IMU_SETTLE_NS 50000000LL
 #define IMU_AG_MASK ((1 << HANDLE_ACCEL) | (1 << HANDLE_GYRO))
 
 /* OEM measurements: binary Hall state and internal die temperature. */
@@ -1056,12 +1058,21 @@ static void ts_stop_locked(void)
         g_dmp_may_run = 0;
 }
 
+/* The chip was just reset or reconfigured: its data registers are not valid
+ * yet, so do not report them at once.
+ */
+static void imu_settle_locked(void)
+{
+    g_next_ns[HANDLE_ACCEL] = g_next_ns[HANDLE_GYRO] = now_ns() + IMU_SETTLE_NS;
+}
+
 /* The counter is waiting for a retry: accel and gyro go on without the DMP. */
 static void imu_fallback_locked(void)
 {
     if (g_enabled & IMU_AG_MASK) {
         ts_stop_locked();
         imu_icm_wake();
+        imu_settle_locked();
         g_imu_fallback = 1;
     } else if (g_imu_fallback) {
         ts_imu_sleep(&g_ts);
@@ -1111,6 +1122,7 @@ static void imu_apply_locked(void)
         g_ts_mode = mode;
         g_dmp_may_run = 0;
         g_imu_fallback = 0;
+        imu_settle_locked();
         return;
     }
 
@@ -1120,6 +1132,7 @@ static void imu_apply_locked(void)
         ts_stop_locked();
     if (g_enabled & IMU_AG_MASK) {
         imu_icm_wake();
+        imu_settle_locked();
     } else {
         rc = ts_imu_sleep(&g_ts);
         if (rc != 0)

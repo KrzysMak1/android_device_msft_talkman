@@ -135,7 +135,7 @@ for args in "" "0" "false" "1 noimage"; do
 done
 
 for t in list no_image no_imu modes events start_failure read_failure reopen \
-         adopt left_running poll backoff accel_first; do
+         adopt left_running poll backoff accel_first settle; do
     "$tmp/new" "$t"
 done
 
