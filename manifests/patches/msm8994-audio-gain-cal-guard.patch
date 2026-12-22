@@ -1,0 +1,17 @@
+diff --git a/hal/msm8974/platform.c b/hal/msm8974/platform.c
+index 2d35365..c6277fb 100644
+--- a/hal/msm8974/platform.c
++++ b/hal/msm8974/platform.c
+@@ -1082,6 +1082,12 @@ bool platform_send_gain_dep_cal(void *platform, int level)
+         return ret_val;
+     }
+ 
++    /* The loader has no tables to send from if its init failed. */
++    if (!my_data->acdb_initialized) {
++        ALOGW("%s: ACDB is not initialized", __func__);
++        return ret_val;
++    }
++
+     if (!voice_is_in_call(adev)) {
+         ALOGV("%s: Not Voice call usecase, apply new cal for level %d",
+                __func__, level);
