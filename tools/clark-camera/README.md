@@ -116,7 +116,14 @@ reviewed module defines, not generated Soong commands or a product link.
 | Additional `libtalkman_sensor_ack` | 1/1 C | 1/1 | `talkman_sensor_ack_latest_v1`; 41 |
 | Optional `libqomx_core` | 1/1 C | 1/1 | `OMX_Init`, `OMX_Deinit`, `OMX_GetHandle`, `OMX_FreeHandle`; 12 |
 
-With public inputs only, the missing header stops `HAL3/QCamera3Channel.cpp`.
+**Reading a public-only run:** omit `--owner-include` from both commands.
+`prepare.py` leaves the public stage in place and exits **3** for the missing
+tuning header. With `--platform-companions --jpeg-core`, `compile-objects.py`
+then exits **1**: **39/40** objects compile; only `HAL3/QCamera3Channel.cpp`
+is blocked, so its HAL relocatable groups are incomplete. Check the named
+failure and counts rather than treating every nonzero exit as expected.
+These counts concern the candidate Clark sources, not the active Angler product.
+
 All resulting objects reported ARMv8, Thumb-2 and ARMv8 NEON ELF attributes.
 The local run validated the generated header against the baseline extractor's
 public manifest. No tuning material is included here.
@@ -145,7 +152,12 @@ real Android.mk source lists/flags. The two rear source-selection variables
 are on in 19.1 BoardConfig. It first rejects non-Clark vendor declarations
 and cross-compiles a public, ARM32 descriptor-layout witness: the two
 families' descriptor sizes, tuning field offsets and exposure field offsets
-differ. The Angler header is used only for that witness, not by any Clark TU.
+differ. The two device-tree Git pins serve different purposes: `f076a41`
+(19.1) supplies the Clark sensor sources and the reference vendor declaration
+`extract/vendor-tree/talkman-camera-xml.mk`; `7315bed` (24.0) supplies the
+Angler descriptor header only for the comparison witness, not for any Clark
+translation unit. The active 24 manifest selects a separate vendor repository
+at `c12546ad` (Angler), **not** the Clark reference declaration.
 
 ```sh
 python3 "$TOOL/qualify-sensors.py" --repo "$LOCAL_DEVICE_REPO" \
@@ -160,9 +172,12 @@ The optional front and rear headers must match the donor's public extraction
 manifest. Only the matching TU(s) see one dedicated include directory.
 Neither header is copied. Do not share the private output directory:
 objects may incorporate local data. The summary emits no object hashes.
-With no owner headers 3/6 compile (rear geometry, BU24210 actuator driver and
-camcorder profile); adding only the rear enables two more and adding only
-the front enables one more. With both, **6/6 passed**. The still-camera
+For a public-only run omit both header options. With the reviewed toolchain
+and source pins, `qualify-sensors.py` exits **1** with **3/6** compiled
+(rear geometry, BU24210 actuator driver and camcorder profile). This is an
+incomplete object check, not a passing sensor test. Adding only the rear
+header enables two more and adding only the front enables one more. With
+both, **6/6 passed** in the owner-assisted object check. The still-camera
 actuator profile is selected as a prebuilt, so it is excluded; optional
 Hill flash is not a default and is not included in this count. These checks
 do not validate a final DSO or the phone's focus, image output or flash.
