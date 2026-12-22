@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<resources>
+    <!-- Extra dim needs display/patches/frameworks/base/0001. -->
+    <bool name="config_reduceBrightColorsAvailable">true</bool>
+</resources>

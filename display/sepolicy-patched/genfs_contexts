@@ -1,0 +1,3 @@
+# MDSS PCC matrix of the talkman kernel. fb0/rgb is labelled by LineageOS.
+genfscon sysfs /devices/virtual/graphics/fb0/pcc_matrix u:object_r:sysfs_livedisplay_tuneable:s0
+genfscon sysfs /devices/virtual/graphics/fb0/pcc_format u:object_r:sysfs_livedisplay_tuneable:s0

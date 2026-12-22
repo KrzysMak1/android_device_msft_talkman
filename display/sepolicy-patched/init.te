@@ -1,0 +1,3 @@
+# talkman-display-calibration.rc copies the calibration from DPP (firmware_file).
+allow init firmware_file:dir search;
+allow init firmware_file:file r_file_perms;
