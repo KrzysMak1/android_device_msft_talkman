@@ -95,7 +95,7 @@ tested.
 | Step counter | 🧪 | runs inside the motion sensor, see [sensors/README.md](sensors/README.md) |
 | Iris scanner | ❌ | not supported |
 | USB charging, battery readings, thermal control | ✅ | |
-| Standby power use | ❔ | not measured |
+| Standby power use | 🟡 | about 99 mA on 27 November (Wi-Fi on, no SIM card), which is high; the modem traffic is the suspect. Not measured again since |
 | Quick Charge 2.0, Qi | ❔ | |
 | Charging while switched off | ❌ | an experiment caused a boot loop and was removed, see [power/README.md](power/README.md) |
 | USB OTG, Display Dock, Continuum | ❌ | |
@@ -117,7 +117,8 @@ tested.
 | Windows-style video stabilisation (EIS), HDR pair, Low Light Fusion | 🟡 | present, not compared with Windows |
 | Zero shutter lag (ZSL), shorter photo path | 🧪 | |
 
-Android 13 and later are not possible: the 3.10 kernel has no eBPF.
+This branch stays on Android 12L: Android 13 and later need eBPF, which this branch's kernel does not have.
+An untested start of Android 17 is on the [`lineage-24.0`](https://github.com/KrzysMak1/android_device_msft_talkman/tree/lineage-24.0) branch.
 
 ## Camera switches
 
