@@ -3,9 +3,10 @@
 # properties on /data every 5 s for 30 min, so a boot that never reaches adb
 # can be read back over USB mass storage. Remove once A16 boots reliably.
 d=/data/vendor/bootlog
-mkdir -p $d
 n=0
 while [ $n -lt 360 ]; do
+    # In the loop: the service can start before /data is mounted.
+    mkdir -p $d
     dmesg > $d/dmesg.txt 2>&1
     ps -A > $d/ps.txt 2>&1
     getprop > $d/props.txt 2>&1

@@ -617,14 +617,19 @@ PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/wifi/WCNSS_qcom_cfg.ini:$(TARGET_COPY_OUT_VENDOR)/firmware/wlan/qca_cld/WCNSS_qcom_cfg.ini \
     $(LOCAL_PATH)/wifi/WCNSS_qcom_cfg.ini:$(TARGET_COPY_OUT_SYSTEM)/etc/firmware/wlan/qca_cld/WCNSS_qcom_cfg.ini
 
-# only include verity on user builds for LineageOS
-ifeq ($(TARGET_BUILD_VARIANT),user)
-   PRODUCT_COPY_FILES += $(LOCAL_PATH)/fstab-verity.talkman:root/fstab.talkman
+# LineageOS Charging control (Settings > Battery), off unless the build is run
+# with TALKMAN_CHARGING_CONTROL=true. It writes only battery_charging_enabled,
+# which holds the cell and leaves the USB and DC inputs on (BoardConfig.mk).
+ifeq ($(TALKMAN_CHARGING_CONTROL),true)
+PRODUCT_PACKAGES += vendor.lineage.health-service.default
+PRODUCT_COPY_FILES += \
+    $(LOCAL_PATH)/rootdir/etc/init.talkman.chargingcontrol.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/init.talkman.chargingcontrol.rc
+endif
 
-# setup dm-verity configs
-PRODUCT_SYSTEM_VERITY_PARTITION := /dev/block/platform/soc.0/f9824900.sdhci/by-name/system
-#PRODUCT_VENDOR_VERITY_PARTITION := /dev/block/platform/soc.0/f9824900.sdhci/by-name/vendor
-$(call inherit-product, build/target/product/verity.mk)
+# Bring-up: TALKMAN_BOOTLOG=true starts init.talkman.bootlog.sh from the first
+# boot, before there is an adb shell to set the property from.
+ifeq ($(TALKMAN_BOOTLOG),true)
+PRODUCT_VENDOR_PROPERTIES += persist.vendor.cityman.bootlog=1
 endif
 
 $(call inherit-product, device/msft/talkman/display/display.mk)

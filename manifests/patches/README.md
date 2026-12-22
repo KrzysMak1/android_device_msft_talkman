@@ -6,6 +6,10 @@
 
 The [19.1 first-boot report, 2026-11-26](https://github.com/KrzysMak1/talkman-port-notes/blob/c886b756f8826f287242146bcd917c48a3765181/android-19-port/first-boot-20261126/README.md) records HWC aborting before the lock screen: Bionic saw one row of three `pollfd`s while the count covered 24 entries. This same two-dimensional table occurs in the selected 24 HAL. The patch passes a single flat table with the same display/event order, timeout and callback selection. Unopened entries have `fd=-1` and clear event bits; descriptor 0 remains valid. No compiler checks are disabled.
 
+## Generic audio HAL: no gain calibration without ACDB
+
+`apply-audio-gain-cal.py` patches `hardware/qcom/audio` (history must include `e54c7e9`, `hal/msm8974/platform.c` unchanged). `platform_send_gain_dep_cal` returns early when the ACDB loader did not initialize; the function runs on every calibration step change and otherwise calls into the loader regardless. On 19.1 a mismatched loader crash-looped the audio HAL in this call. 24 uses the Cityman loader and tables, so this is a guard, not an observed 24 failure. The 19.1 change that selects the Lumia 950 ACDB loader ABI (`TALKMAN_WINDOWS_ACDB`) is deliberately not ported.
+
 ## Offline regression tests
 
 From the device tree, point the fixtures at an existing local checkout of the public display project containing the pinned commit. Only disposable clones are modified. A host C++ compiler, Git and Python 3 are needed.
@@ -13,6 +17,7 @@ From the device tree, point the fixtures at an existing local checkout of the pu
 ```sh
 export TALKMAN_TEST_DISPLAY_GIT=/absolute/path/to/hardware_qcom_display
 export TALKMAN_TEST_VIBRATOR_GIT=/absolute/path/to/android_hardware_lineage_interfaces
+export TALKMAN_TEST_AUDIO_GIT=/absolute/path/to/android_hardware_qcom_audio
 python3 -B -m unittest discover -s manifests/tests -p 'test_*.py'
 ```
 
