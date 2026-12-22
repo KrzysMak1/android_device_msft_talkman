@@ -1,117 +1,10 @@
-# Module definitions follow the public community vendor repo Android4Lumia950/android_vendor_msft_talkman.
-# Published copy: extract/vendor-tree/ of the talkman device tree. extract-all.sh installs it as
-# vendor/msft/talkman/. It holds makefiles only; the proprietary files are collected by
-# extract-all.sh into proprietary/ (see docs/EXTRACT.md).
+# vendor/msft/talkman-camera-clark/, installed by camera-clark/extract/extract-all.sh. Makefiles
+# only; proprietary/ is collected from the user's own sources. The build scan sees this file for
+# both camera families, so it defines nothing unless clark is selected.
 TALKMAN_VENDOR_PATH := $(call my-dir)
 LOCAL_PATH := $(TALKMAN_VENDOR_PATH)
 ifeq ($(TARGET_DEVICE),talkman)
-
-include $(CLEAR_VARS)
-LOCAL_MODULE := CNEService
-LOCAL_MODULE_OWNER := lge
-LOCAL_SRC_FILES := proprietary/priv-app/CNEService/CNEService.apk
-LOCAL_CERTIFICATE := platform
-LOCAL_MODULE_TAGS := optional
-LOCAL_MODULE_CLASS := APPS
-LOCAL_DEX_PREOPT := false
-LOCAL_MODULE_SUFFIX := .apk
-LOCAL_PRIVILEGED_MODULE := true
-include $(BUILD_PREBUILT)
-
-include $(CLEAR_VARS)
-LOCAL_MODULE := atfwd
-LOCAL_MODULE_OWNER := lge
-LOCAL_SRC_FILES := proprietary/priv-app/atfwd/atfwd.apk
-LOCAL_CERTIFICATE := platform
-LOCAL_MODULE_TAGS := optional
-LOCAL_MODULE_CLASS := APPS
-LOCAL_DEX_PREOPT := false
-LOCAL_MODULE_SUFFIX := .apk
-LOCAL_PRIVILEGED_MODULE := true
-include $(BUILD_PREBUILT)
-
-include $(CLEAR_VARS)
-LOCAL_MODULE := qcrilmsgtunnel
-LOCAL_MODULE_OWNER := lge
-LOCAL_SRC_FILES := proprietary/priv-app/qcrilmsgtunnel/qcrilmsgtunnel.apk
-LOCAL_CERTIFICATE := platform
-LOCAL_MODULE_TAGS := optional
-LOCAL_MODULE_CLASS := APPS
-LOCAL_DEX_PREOPT := false
-LOCAL_MODULE_SUFFIX := .apk
-LOCAL_PRIVILEGED_MODULE := true
-include $(BUILD_PREBUILT)
-
-include $(CLEAR_VARS)
-LOCAL_MODULE := cneapiclient
-LOCAL_MODULE_OWNER := lge
-LOCAL_SRC_FILES := proprietary/framework/cneapiclient.jar
-LOCAL_CERTIFICATE := PRESIGNED
-LOCAL_MODULE_TAGS := optional
-LOCAL_MODULE_CLASS := JAVA_LIBRARIES
-LOCAL_MODULE_SUFFIX := .jar
-LOCAL_ENFORCE_USES_LIBRARIES := false
-include $(BUILD_PREBUILT)
-
-include $(CLEAR_VARS)
-LOCAL_MODULE := qcrilhook
-LOCAL_MODULE_OWNER := lge
-LOCAL_SRC_FILES := proprietary/framework/qcrilhook.jar
-LOCAL_CERTIFICATE := PRESIGNED
-LOCAL_MODULE_TAGS := optional
-LOCAL_MODULE_CLASS := JAVA_LIBRARIES
-LOCAL_MODULE_SUFFIX := .jar
-LOCAL_ENFORCE_USES_LIBRARIES := false
-include $(BUILD_PREBUILT)
-
-include $(CLEAR_VARS)
-LOCAL_MODULE := rcsimssettings
-LOCAL_MODULE_OWNER := lge
-LOCAL_SRC_FILES := proprietary/framework/rcsimssettings.jar
-LOCAL_CERTIFICATE := PRESIGNED
-LOCAL_MODULE_TAGS := optional
-LOCAL_MODULE_CLASS := JAVA_LIBRARIES
-LOCAL_MODULE_SUFFIX := .jar
-LOCAL_ENFORCE_USES_LIBRARIES := false
-include $(BUILD_PREBUILT)
-
-include $(CLEAR_VARS)
-LOCAL_MODULE := rcsservice
-LOCAL_MODULE_OWNER := lge
-LOCAL_SRC_FILES := proprietary/framework/rcsservice.jar
-LOCAL_CERTIFICATE := PRESIGNED
-LOCAL_MODULE_TAGS := optional
-LOCAL_MODULE_CLASS := JAVA_LIBRARIES
-LOCAL_MODULE_SUFFIX := .jar
-LOCAL_ENFORCE_USES_LIBRARIES := false
-include $(BUILD_PREBUILT)
-
-include $(CLEAR_VARS)
-LOCAL_MODULE := libtime_genoff
-LOCAL_MODULE_OWNER := lge
-LOCAL_SRC_FILES_64 := proprietary/vendor/lib64/libtime_genoff.so
-LOCAL_SRC_FILES_32 := proprietary/vendor/lib/libtime_genoff.so
-LOCAL_MULTILIB := both
-LOCAL_MODULE_TAGS := optional
-LOCAL_MODULE_CLASS := SHARED_LIBRARIES
-LOCAL_MODULE_SUFFIX := .so
-LOCAL_VENDOR_MODULE := true
-LOCAL_SHARED_LIBRARIES := libc++ libc libcutils libdl liblog libm
-include $(BUILD_PREBUILT)
-
-include $(CLEAR_VARS)
-LOCAL_MODULE := datastatusnotification
-LOCAL_MODULE_OWNER := lge
-LOCAL_SRC_FILES := proprietary/vendor/app/datastatusnotification/datastatusnotification.apk
-LOCAL_CERTIFICATE := platform
-LOCAL_MODULE_TAGS := optional
-LOCAL_MODULE_CLASS := APPS
-LOCAL_DEX_PREOPT := false
-# The manifest's com.qualcomm.qcrilhook is registered by etc/permissions/qcrilhook.xml.
-LOCAL_ENFORCE_USES_LIBRARIES := false
-LOCAL_MODULE_SUFFIX := .apk
-LOCAL_VENDOR_MODULE := true
-include $(BUILD_PREBUILT)
+ifeq ($(TALKMAN_CAMERA_FAMILY),clark)
 
 # Wrap all rear (mot_imx230) and front (ov5693) ISP Chromatix 0x0304 blobs from
 # untouched proprietary donors via .incbin; all new RE16 tuning props default to 0.
@@ -167,11 +60,5 @@ $(eval $(call talkman-cpp-provider,video,video,1,ov5693))
 $(eval $(call talkman-cpp-provider,snapshot,snapshot,0,ov5693))
 $(eval $(call talkman-cpp-provider,liveshot,liveshot,0,ov5693))
 
-# Payload storage is system; the kernel keeps the same vendor firmware names.
-# Keep the path saved above: BUILD_PREBUILT includes may change LOCAL_PATH.
-TALKMAN_MODEM_FIRMWARE_FILES := $(strip $(shell cat $(TALKMAN_VENDOR_PATH)/modem-firmware-files.txt))
-$(foreach talkman_modem_name,$(TALKMAN_MODEM_FIRMWARE_FILES),\
-    $(call symlink-file,$(TARGET_OUT)/etc/firmware/talkman/$(talkman_modem_name),/system/etc/firmware/talkman/$(talkman_modem_name),$(TARGET_OUT_VENDOR)/firmware/$(talkman_modem_name)))
-ALL_DEFAULT_INSTALLED_MODULES += $(addprefix $(TARGET_OUT_VENDOR)/firmware/,$(TALKMAN_MODEM_FIRMWARE_FILES))
-
+endif
 endif

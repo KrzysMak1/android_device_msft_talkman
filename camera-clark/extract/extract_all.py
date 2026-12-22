@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
-"""Rebuild vendor/msft/talkman/proprietary/ from sources you obtain yourself.
+"""Collect the files of the clark camera family from sources you obtain yourself.
 
-Normally started through extract-all.sh. Python 3 standard library, no network, safe to run
-with `python3 -I`. External tool: 7z (7-Zip) for disk images. The only extra Python package is
-"unicorn" (needed for the two camera colour tables, group "lcm"; see docs/EXTRACT.md).
+Writes vendor/msft/talkman-camera-clark/ and, inside camera-clark/, the generated tables and the
+lineage-19.1 camera binaries (gitignored). The pinned vendor/msft/talkman project is not touched.
+Normally started through extract-all.sh. Python 3 standard library, no network. External tool:
+7z (7-Zip) for disk images. The package "unicorn" is needed for some Windows tables.
 
 Every produced file is checked against sha256-manifest.txt before it is installed.
-Running it twice is harmless: files that already match are left alone.
 """
 import argparse
 import hashlib
-import json
 import os
 import shutil
 import struct
@@ -25,32 +24,21 @@ import winfw  # noqa: E402
 import wintables  # noqa: E402
 
 DEVICE = os.path.dirname(HERE)
-ANDROID_ROOT = os.path.abspath(os.path.join(DEVICE, '..', '..', '..'))
-IMS_INPUT = os.path.join(HERE, 'out', 'ims-input', 'ims.apk')
+# DEVICE is device/msft/talkman/camera-clark, four levels below the Android root.
+ANDROID_ROOT = os.path.abspath(os.path.join(DEVICE, '..', '..', '..', '..'))
 DEVICE_DIR = [DEVICE]    # --device-dir may replace it (used to verify against another tree)
-DEFAULT_OUT = os.path.join(ANDROID_ROOT, 'vendor', 'msft', 'talkman', 'proprietary')
-IMS_INPUT_SHA256 = '528f9d913aa5ca70cf8c64265ead893990d43fc41b8b386ffb6e6fbc4670936f'
-BULLHEAD_ZIP_SHA256 = '79f532473db66f4a494229198d967601e104a4a2f7acbfa246ce512c43926f29'
+DEFAULT_OUT = os.path.join(ANDROID_ROOT, 'vendor', 'msft', 'talkman-camera-clark', 'proprietary')
 
-# group -> (what the user must supply, producible by this script?)
+# group -> what the user must supply
+CLARK = '--clark <TheMuppets/proprietary_vendor_motorola checkout, lineage-17.1 e7d7ee73>'
 GROUPS = {
-    'bullhead': ('--bullhead <bullhead-opm3.171019.014-factory-79f53247.zip>', True),
-    'bullhead-patched': ('--bullhead <bullhead-opm3.171019.014-factory-79f53247.zip>', True),
-    'clark': ('--clark <TheMuppets/proprietary_vendor_motorola checkout>', True),
-    'clark-patched': ('--clark <TheMuppets/proprietary_vendor_motorola checkout>', True),
-    'community': ('--community <Android4Lumia950/android_vendor_msft_talkman checkout>', True),
-    'lumia': ('--lumia <folder or image with the files of your own Lumia 950>', True),
-    'lcm': ('--lumia (the camera tuning files are needed first) and the Python package "unicorn", see docs/EXTRACT.md', True),
-    'lumia-appx': ('--lumia <folder or PROGRAMS partition holding CommonFiles/Xaps/displaysettings.appx> (only the Settings colour-profile pictures)', True),
-    'wifi': ('--wifi <firmware-6.bin from linux-firmware, see sources.md>', True),
-    'generated': ('--wifi <firmware-6.bin from linux-firmware, see sources.md>', True),
-    'device': ('(copied from this device tree)', True),
-    'ims-derived': ('--bullhead (video libs); ims.apk: see docs/EXTRACT.md "IMS"', True),
-    'camera-modified': ('--clark <TheMuppets/proprietary_vendor_motorola checkout> (patchers/ rebuild the camera changes)', True),
-    'unknown': ('bundled in extract/bundled/ (community ROM, see bundled/README.md)', True),
-    'vendor-tree': ('(makefiles copied from extract/vendor-tree/)', True),
-    'widevine-patched': ('--bullhead (the Widevine plugin is patched from the extracted file)', True),
-    'stale': ('not needed', False),
+    'clark': CLARK,
+    'clark-patched': CLARK,
+    'camera-modified': CLARK + ' (patchers/ rebuild the camera changes)',
+    'lumia': '--lumia <folder or image with the files of your own Lumia 950>',
+    'lcm': '--lumia (camera tuning files first) and the Python package "unicorn"',
+    'talkman19': '--talkman19 <your lineage-19.1 android_device_msft_talkman checkout>',
+    'vendor-tree': '(makefiles copied from extract/vendor-tree/)',
 }
 
 
@@ -65,7 +53,7 @@ class Row:
         if self.path.startswith('@device/'):
             return os.path.join(DEVICE_DIR[0], self.path[8:])
         if self.path.startswith('@vendor/'):
-            # makefiles of vendor/msft/talkman/ (the folder that holds proprietary/)
+            # makefiles of vendor/msft/talkman-camera-clark/ (the folder that holds proprietary/)
             return os.path.join(os.path.dirname(os.path.abspath(out)), self.path[8:])
         if self.path.startswith('@extract/'):
             return os.path.join(HERE, self.path[9:])
@@ -142,122 +130,6 @@ def first_existing(root, options):
     return None
 
 
-# ------------------------------------------------------------------ bullhead
-
-
-def stage_bullhead(ctx, path):
-    rows = ctx.todo('bullhead', 'bullhead-patched')
-    ims_apk = [r for r in ctx.rows if r.source == 'ims-port:apk']
-    want_ims = any(status_of(r, ctx.out) != 'ok' for r in ims_apk) and not os.path.isfile(IMS_INPUT)
-    if not rows and not want_ims:
-        print('[bullhead] nothing to do')
-        return
-    path = os.path.abspath(path)
-    work = os.path.join(ctx.args.work, 'bullhead')
-    os.makedirs(work, exist_ok=True)
-    need = {}
-    for r in rows:
-        img, p = r.source.split('+')[0].split(':/', 1)
-        need.setdefault(img, []).append((r, '/' + p))
-    if want_ims:
-        need.setdefault('vendor.img', []).append((None, '/app/ims/ims.apk'))
-    print('[bullhead] %d files to extract from %s' % (len(rows), ', '.join(sorted(need))))
-    z = winfw.sevenzip()
-    if not z:
-        ctx.note('7z not found: install p7zip / 7zip (see docs/EXTRACT.md)')
-        return
-    # locate the sparse images
-    imgs = {}
-    inner = None
-    if os.path.isdir(path):
-        for n in need:
-            for cand in (os.path.join(path, n), os.path.join(path, 'image', n)):
-                if os.path.isfile(cand):
-                    imgs[n] = cand
-        for g in os.listdir(path):
-            if g.startswith('image-') and g.endswith('.zip'):
-                inner = os.path.join(path, g)
-    elif zipfile.is_zipfile(path):
-        zf = zipfile.ZipFile(path)
-        names = zf.namelist()
-        nested = [n for n in names if os.path.basename(n).startswith('image-') and n.endswith('.zip')]
-        if nested:
-            if os.path.getsize(path) > 500 << 20 and not ctx.args.skip_zip_hash:
-                print('  checking SHA-256 of the factory zip (about 1 GB) ...')
-                if sha_of(path) != BULLHEAD_ZIP_SHA256:
-                    ctx.note('the factory zip is not bullhead-opm3.171019.014 (hash differs); extraction goes on, '
-                             'but files will probably fail the hash check')
-            inner = os.path.join(work, 'image.zip')
-            if not os.path.isfile(inner):
-                print('  unpacking the inner image zip ...')
-                with zf.open(nested[0]) as s, open(inner, 'wb') as d:
-                    shutil.copyfileobj(s, d, 1 << 20)
-        else:
-            inner = path
-    else:
-        ctx.note('--bullhead must be the factory .zip, the inner image-*.zip, or a folder with vendor.img/system.img')
-        return
-    if inner:
-        with zipfile.ZipFile(inner) as zf:
-            for n in need:
-                if n in imgs:
-                    continue
-                if n not in zf.namelist():
-                    ctx.note('%s not found inside %s' % (n, os.path.basename(inner)))
-                    continue
-                dst = os.path.join(work, n)
-                if not os.path.isfile(dst) or os.path.getsize(dst) != zf.getinfo(n).file_size:
-                    print('  unpacking %s ...' % n)
-                    with zf.open(n) as s, open(dst, 'wb') as d:
-                        shutil.copyfileobj(s, d, 1 << 20)
-                imgs[n] = dst
-    for n, items in sorted(need.items()):
-        if n not in imgs:
-            continue
-        listfile = os.path.join(work, n + '.list')
-        dest = os.path.join(work, n + '.out')
-        shutil.rmtree(dest, ignore_errors=True)
-        with open(listfile, 'w') as f:
-            f.write('\n'.join(p.lstrip('/') for _r, p in items) + '\n')
-        print('  reading %d files from %s with 7z ...' % (len(items), n))
-        subprocess.run([z, 'x', '-y', '-spd', '-bso0', '-bsp0', '-bse0', '-o' + dest, imgs[n], '-i@' + listfile],
-                       stdin=subprocess.DEVNULL, check=False)
-        for r, p in items:
-            f = os.path.join(dest, p.lstrip('/'))
-            if not os.path.isfile(f):
-                continue
-            data = open(f, 'rb').read()
-            if r is None:                      # IMS apk: kept as input for ims/port_ims_apk.py
-                if hashlib.sha256(data).hexdigest() == IMS_INPUT_SHA256:
-                    os.makedirs(os.path.dirname(IMS_INPUT), exist_ok=True)
-                    open(IMS_INPUT, 'wb').write(data)
-                else:
-                    ctx.note('ims.apk in this factory image is not the pinned one; not saved')
-                continue
-            if r.group == 'bullhead-patched':
-                data = apply_patch(data, r.source.split('+patch:')[1])
-                if data is None:
-                    ctx.note('patch for %s does not fit this file' % r.path)
-                    continue
-            ctx.install(r, data=data)
-    if not ctx.args.keep_work:
-        shutil.rmtree(work, ignore_errors=True)
-
-
-def apply_patch(data, name):
-    with open(os.path.join(HERE, 'patches', name + '.json')) as f:
-        p = json.load(f)
-    if hashlib.sha256(data).hexdigest() != p['base_sha256']:
-        return None
-    b = bytearray(data)
-    for off, old, new in p['edits']:
-        o, n = bytes.fromhex(old), bytes.fromhex(new)
-        if bytes(b[off:off + len(o)]) != o:
-            return None
-        b[off:off + len(n)] = n
-    return bytes(b)
-
-
 # --------------------------------------------------------------------- clark
 
 
@@ -309,7 +181,7 @@ def stage_camera_modified(ctx, root):
 
 
 def run_script_patch(ctx, data, name):
-    script = {'getparm': os.path.join(DEVICE, 'camera', 'compat', 'patch_getparm_dispatch.py')}[name]
+    script = {'getparm': os.path.join(DEVICE, 'compat', 'patch_getparm_dispatch.py')}[name]
     if not os.path.isfile(script):
         ctx.note('patch script missing: ' + script)
         return None
@@ -321,38 +193,6 @@ def run_script_patch(ctx, data, name):
             ctx.note('camera patch "%s" refused this file (wrong Clark revision?): %s' % (name, res.stderr.strip()[:120]))
             return None
         return open(src, 'rb').read()
-
-
-# ----------------------------------------------------------------- community
-
-
-def stage_community(ctx, root):
-    rows = ctx.todo('community')
-    if not rows:
-        print('[community] nothing to do')
-        return
-    root = os.path.abspath(root)
-    print('[community] %d files to copy from %s' % (len(rows), os.path.basename(root)))
-    for r in rows:
-        f = first_existing(root, [r.source, r.source[len('proprietary/'):]])
-        if f:
-            ctx.install(r, src_path=f)
-
-
-# ------------------------------------------------------------------ bundled
-
-
-def stage_bundled(ctx):
-    """Files shipped in extract/bundled/ (no other known source)."""
-    rows = ctx.todo('unknown')
-    if not rows:
-        print('[bundled] nothing to do')
-        return
-    root = os.path.join(HERE, 'bundled')
-    for r in rows:
-        f = os.path.join(root, r.path)
-        if os.path.isfile(f):
-            ctx.install(r, src_path=f)
 
 
 # -------------------------------------------------------------------- lumia
@@ -378,8 +218,8 @@ def read_package_member(path, member):
     return None
 
 
-def stage_lumia(ctx, paths, fwrepo):
-    rows = ctx.todo('lumia', 'lumia-appx')
+def stage_lumia(ctx, paths):
+    rows = ctx.todo('lumia')
     if not rows:
         print('[lumia] nothing to do')
         return
@@ -407,17 +247,12 @@ def stage_lumia(ctx, paths, fwrepo):
             ws.add_dir(dest)
         else:
             ctx.note('--lumia path not found: ' + p)
-    if fwrepo:
-        ws.add_dir(os.path.abspath(fwrepo))
     print('[lumia] %d candidate files indexed' % len(ws))
     ois = None
     for r in rows:
         k = r.source.split(':')
         data = None
-        if k[0] == 'modem':
-            f = ws.find(os.path.basename(k[1]), r.sha)
-            data = open(f, 'rb').read() if f else None
-        elif k[1] == 'copy':
+        if k[1] == 'copy':
             f = ws.find(k[2], r.sha)
             data = open(f, 'rb').read() if f else None
         elif k[1] == 'slice':
@@ -431,11 +266,6 @@ def stage_lumia(ctx, paths, fwrepo):
                 if hashlib.sha256(cand).hexdigest() == r.sha:
                     data = cand
                     break
-        elif k[1] == 'appx':
-            # win:appx:<package>:<path inside the package> - the .appx is a zip file; an .appxbundle is a
-            # zip of .appx files, so the path is looked up in every package inside it as well
-            f = ws.find(k[2])
-            data = read_package_member(f, k[3]) if f else None
         elif k[1] == 'table':
             # win:table:<generator in wintables.py>:<file>|<file> - a C header with tables read from Windows files
             files = [ws.find(n) for n in k[3].split('|')]
@@ -444,24 +274,9 @@ def stage_lumia(ctx, paths, fwrepo):
                     data = wintables.GENERATORS[k[2]](*[open(f, 'rb').read() for f in files])
                 except ImportError:
                     ctx.note('%s: the Python package "unicorn" is missing. Install it with: '
-                             'python3 -m pip install --target extract/.pylib unicorn   (then run again)' % r.path)
+                             'python3 -m pip install --target camera-clark/extract/.pylib unicorn   (then run again)' % r.path)
                 except (ValueError, RuntimeError, struct.error, IndexError) as e:
                     ctx.note('%s: %s' % (r.path, e))
-        elif k[1] == 'cdata':
-            # win:cdata:<file> - a Windows file written as the C source the ROM is built from
-            f = ws.find(k[2])
-            if f:
-                try:
-                    data = winfw.pn547_c_array(open(f, 'rb').read())
-                except ValueError as e:
-                    ctx.note('%s: %s' % (k[2], e))
-        elif k[1] == 'split':
-            f = ws.find(k[2])
-            if f:
-                try:
-                    data = winfw.split_mbn(open(f, 'rb').read(), k[3])
-                except ValueError as e:
-                    ctx.note('%s: %s' % (k[2], e))
         elif k[1] == 'ois':
             if ois is None:
                 ois = {}
@@ -494,7 +309,7 @@ def stage_lumia(ctx, paths, fwrepo):
 
 
 def stage_lcm(ctx):
-    """camera/windows_color/windows-{rear,front}-color.lcm: colour tables computed from your phone's files.
+    """camera-clark/windows_color/windows-{rear,front}-color.lcm: colour tables computed from your phone's files.
 
     The original Microsoft code of qccamcore8992.sys (windows-iq-mapped.bin) runs on this PC in the
     Unicorn CPU emulator and reads the camera tuning file (windows-rear.dcc / windows-front.dcc).
@@ -511,7 +326,7 @@ def stage_lcm(ctx):
         which = r.source.split(':')[1]                  # lcm:rear / lcm:front
         dcc = by_path.get('vendor/etc/camera/windows-%s.dcc' % which)
         if not (iq and dcc and status_of(iq, ctx.out) == 'ok' and status_of(dcc, ctx.out) == 'ok'):
-            ctx.note('lcm: %s needs windows-iq-mapped.bin and windows-%s.dcc first (give --lumia, see docs/EXTRACT.md)'
+            ctx.note('lcm: %s needs windows-iq-mapped.bin and windows-%s.dcc first (give --lumia, see docs/port/camera.md)'
                      % (os.path.basename(r.path), which))
             continue
         pending.append((r, which, iq, dcc))
@@ -522,7 +337,7 @@ def stage_lcm(ctx):
         import unicorn  # noqa: F401
     except ImportError:
         ctx.note('lcm: the Python package "unicorn" is missing. Install it with: '
-                 'python3 -m pip install --target extract/.pylib unicorn   (then run again)')
+                 'python3 -m pip install --target camera-clark/extract/.pylib unicorn   (then run again)')
         return
     for r, which, iq, dcc in pending:
         print('[lcm] computing %s (about one minute) ...' % os.path.basename(r.path))
@@ -538,95 +353,27 @@ def stage_lcm(ctx):
         ctx.install(r, data=data)
 
 
-# ---------------------------------------------------------------------- wifi
-
-
-def stage_wifi(ctx, pkg):
-    rows = ctx.todo('wifi', 'generated')
-    if not rows:
-        print('[wifi] nothing to do')
-        return
-    try:
-        parts = winfw.ath10k_split(open(pkg, 'rb').read())
-    except (ValueError, OSError) as e:
-        ctx.note('wifi package: %s' % e)
-        return
-    print('[wifi] splitting firmware-6.bin')
-    for r in rows:
-        if r.group == 'wifi':
-            ctx.install(r, data=parts[os.path.basename(r.path)])
-        else:
-            ctx.install(r, data=winfw.wifi_provenance_json(parts))
-
-
 # ---------------------------------------------------------------- vendor tree
 
 
 def stage_vendor_tree(ctx):
-    """Makefiles of vendor/msft/talkman/ (no blobs), shipped in extract/vendor-tree/."""
+    """Makefiles and wrapper sources of vendor/msft/talkman-camera-clark/ (no blobs)."""
     for r in ctx.todo('vendor-tree'):
         f = os.path.join(HERE, r.source)
         if os.path.isfile(f):
             ctx.install(r, src_path=f)
 
 
-# ------------------------------------------------------------------ widevine
-
-WV_OLD = b'libprotobuf-cpp-lite.so\x00'
-WV_NEW = b'libprotobuf-cpp-lv29.so\x00'
+# ------------------------------------------------------------------ talkman19
 
 
-def stage_widevine(ctx):
-    """Oreo libwvdrmengine.so (extracted from the bullhead image) -> the 12L copy.
-
-    Same recipe as drm/patch_widevine.py: the one DT_NEEDED string "libprotobuf-cpp-lite.so" in
-    .dynstr becomes "libprotobuf-cpp-lv29.so" (same length, nothing else moves), so the plugin
-    loads its own protobuf-lite 3.0 copy (drm/prebuilt/vendor/lib*/libprotobuf-cpp-lv29.so).
-    The input must be the pristine bullhead file (hash from the manifest) and the result has to
-    match the manifest hash, otherwise nothing is installed.
-    """
-    rows = ctx.todo('widevine-patched')
-    if not rows:
-        print('[widevine] nothing to do')
-        return
-    by_path = {r.path: r for r in ctx.rows}
-    for r in rows:
-        base_path = r.source.split('+')[0].split(':', 1)[1]          # vendor/lib/mediadrm/libwvdrmengine.so
-        base = by_path.get(base_path)
-        if base is None or status_of(base, ctx.out) != 'ok':
-            ctx.note('widevine: %s must be extracted first (--bullhead)' % base_path)
-            continue
-        with open(base.target(ctx.out), 'rb') as f:
-            data = f.read()
-        if data.count(WV_OLD) != 1:
-            ctx.note('widevine: %s does not contain the expected string exactly once' % base_path)
-            continue
-        i = data.find(WV_OLD)
-        ctx.install(r, data=data[:i] + WV_NEW + data[i + len(WV_OLD):])
-
-
-# -------------------------------------------------------------- device / ims
-
-
-def stage_device(ctx):
-    for r in ctx.todo('device'):
-        f = os.path.join(DEVICE, r.source)
+def stage_talkman19(ctx, root):
+    """Camera binaries and Motorola-derived tables that are only in the lineage-19.1 device tree."""
+    root = os.path.abspath(root)
+    for r in ctx.todo('talkman19'):
+        f = os.path.join(root, r.source)
         if os.path.isfile(f):
             ctx.install(r, src_path=f)
-
-
-def stage_ims(ctx):
-    video = [r for r in ctx.rows if r.group == 'ims-derived' and r.source == 'ims-port:video']
-    if all(status_of(r, ctx.out) == 'ok' for r in video):
-        return
-    script = os.path.join(DEVICE, 'ims', 'patch_video_blobs.py')
-    if not os.path.isfile(script):
-        return
-    print('[ims] patching the IMS video libraries (ims/patch_video_blobs.py)')
-    res = subprocess.run([sys.executable, '-I', script], capture_output=True, text=True)
-    if res.returncode != 0:
-        ctx.note('patch_video_blobs.py failed (are the bullhead libs extracted first?): %s'
-                 % (res.stderr.strip().splitlines() or ['?'])[-1][:120])
 
 
 # ------------------------------------------------------------------- report
@@ -637,25 +384,21 @@ def report(ctx, rows, producing):
     by = {}
     for r in rows:
         by.setdefault(r.group, []).append((r, status_of(r, out)))
-    lines, bad_required, bad_manual = [], 0, 0
+    lines, bad_required = [], 0
     lines.append('%-17s %6s %6s %6s   %s' % ('group', 'OK', 'WRONG', 'MISSING', 'source to supply'))
     for g in sorted(by):
         items = by[g]
         n_ok = sum(1 for _r, s in items if s == 'ok')
         n_w = sum(1 for _r, s in items if s == 'wrong')
         n_m = sum(1 for _r, s in items if s == 'missing')
-        hint, producible = GROUPS.get(g, ('?', True))
+        hint = GROUPS.get(g, '?')
         lines.append('%-17s %6d %6d %6d   %s' % (g, n_ok, n_w, n_m, '' if n_w + n_m == 0 else hint))
-        if g != 'stale':
-            if producible:
-                bad_required += n_w + n_m
-            else:
-                bad_manual += n_w + n_m
+        bad_required += n_w + n_m
     lines.append('')
     detail = []
     for g in sorted(by):
         for r, s in by[g]:
-            if s == 'ok' or g == 'stale':
+            if s == 'ok':
                 continue
             if r.path in ctx.refused:
                 detail.insert(0, '[REFUSED] %-15s %s (your source file has hash %s..., expected %s...; '
@@ -664,8 +407,8 @@ def report(ctx, rows, producing):
             tag = 'WRONG  ' if s == 'wrong' else 'MISSING'
             extra = ' (file on disk has another hash; expected %s...)' % r.sha[:12] if s == 'wrong' else ''
             detail.append('[%s] %-15s %s%s' % (tag, g, r.path, extra))
-    total = len([r for r in rows if r.group != 'stale'])
-    ok = sum(1 for g in by if g != 'stale' for _r, s in by[g] if s == 'ok')
+    total = len(rows)
+    ok = sum(1 for g in by for _r, s in by[g] if s == 'ok')
     print()
     print('=' * 72)
     print(' RESULT: %d of %d files are present with the correct hash' % (ok, total))
@@ -680,18 +423,11 @@ def report(ctx, rows, producing):
     with open(ctx.args.report, 'w') as f:
         f.write('\n'.join(lines) + '\n\n' + '\n'.join(detail) + '\n')
     print()
-    if bad_required == 0 and bad_manual == 0:
-        print('All files OK. You can build the ROM.')
-        return 0
     if bad_required == 0:
-        print('Everything this script can produce is OK.')
-        print('%d file(s) still need work that is not automated (marked unknown).' % bad_manual)
-        print('See extract/sources.md "Known gaps".')
-        return 3
-    need = sorted({GROUPS.get(r.group, ('?',))[0] for r in rows if r.group in GROUPS and GROUPS[r.group][1]
-                   and status_of(r, out) != 'ok'})
+        print('All files OK. Build with TALKMAN_CAMERA_FAMILY=clark.')
+        return 0
     print('Not finished. Run again with the missing source(s):')
-    for n in need:
+    for n in sorted({GROUPS.get(r.group, '?') for r in rows if status_of(r, out) != 'ok'}):
         print('   ' + n)
     return 2
 
@@ -701,23 +437,18 @@ def report(ctx, rows, producing):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--bullhead', metavar='ZIP', help='Nexus 5X factory image zip (bullhead-opm3.171019.014)')
     ap.add_argument('--clark', metavar='DIR', help='checkout of TheMuppets/proprietary_vendor_motorola (lineage-17.1, e7d7ee73)')
     ap.add_argument('--lumia', metavar='PATH', action='append', default=[],
                     help='folder with files copied from your Lumia 950, or an NTFS/FAT image (can be repeated)')
-    ap.add_argument('--community', metavar='DIR', help='checkout of Android4Lumia950/android_vendor_msft_talkman (lineage-18.1-julian)')
-    ap.add_argument('--fwrepo', metavar='DIR', help='checkout of Android4Lumia950/firmware-microsoft-talkman (optional extra place to look)')
-    ap.add_argument('--wifi', metavar='FILE', help='linux-firmware ath10k/QCA6174/hw3.0/firmware-6.bin (pinned revision; '
-                    'default: wifi/firmware-reference/firmware-6.bin of this device tree)')
-    ap.add_argument('--device-dir', metavar='DIR', help='device/msft/talkman folder that receives the @device/ files '
+    ap.add_argument('--talkman19', metavar='DIR', help='your lineage-19.1 android_device_msft_talkman checkout')
+    ap.add_argument('--device-dir', metavar='DIR', help='camera-clark folder that receives the @device/ files '
                     '(default: the folder this script belongs to)')
-    ap.add_argument('--out', default=DEFAULT_OUT, help='destination (default: vendor/msft/talkman/proprietary)')
+    ap.add_argument('--out', default=DEFAULT_OUT, help='destination (default: vendor/msft/talkman-camera-clark/proprietary)')
     ap.add_argument('--manifest', default=os.path.join(HERE, 'sha256-manifest.txt'))
     ap.add_argument('--verify-only', action='store_true', help='do not extract, only check the files in --out')
     ap.add_argument('--allow-mismatch', action='store_true', help='install files even if the hash differs (unsafe)')
-    ap.add_argument('--work', default=os.path.join(HERE, '.work'), help='scratch folder (needs about 4 GB for --bullhead)')
+    ap.add_argument('--work', default=os.path.join(HERE, '.work'), help='scratch folder')
     ap.add_argument('--keep-work', action='store_true')
-    ap.add_argument('--skip-zip-hash', action='store_true')
     ap.add_argument('--report', default=os.path.join(HERE, 'last-report.txt'))
     args = ap.parse_args(argv)
 
@@ -727,32 +458,20 @@ def main(argv=None):
     ctx = Ctx(args, rows)
     print('Target folder: %s' % ctx.out)
     if not args.verify_only:
-        if not (args.bullhead or args.clark or args.lumia or args.community or args.wifi or args.fwrepo):
+        if not (args.clark or args.lumia or args.talkman19):
             print('No source given. Use --verify-only to only check, or see --help.')
         os.makedirs(ctx.out, exist_ok=True)
         os.makedirs(args.work, exist_ok=True)
         try:
-            if args.bullhead:
-                stage_bullhead(ctx, args.bullhead)
             if args.clark:
                 stage_clark(ctx, args.clark)
                 stage_camera_modified(ctx, args.clark)
-            if args.community:
-                stage_community(ctx, args.community)
-            if args.lumia or args.fwrepo:
-                stage_lumia(ctx, args.lumia, args.fwrepo)
-            wifi_pkg = args.wifi
-            default_pkg = os.path.join(DEVICE_DIR[0], 'wifi', 'firmware-reference', 'firmware-6.bin')
-            if not wifi_pkg and os.path.isfile(default_pkg):
-                wifi_pkg = default_pkg
-            if wifi_pkg:
-                stage_wifi(ctx, wifi_pkg)
+            if args.talkman19:
+                stage_talkman19(ctx, args.talkman19)
+            if args.lumia:
+                stage_lumia(ctx, args.lumia)
             stage_lcm(ctx)
-            stage_bundled(ctx)
             stage_vendor_tree(ctx)
-            stage_widevine(ctx)
-            stage_device(ctx)
-            stage_ims(ctx)
         finally:
             if not args.keep_work:
                 shutil.rmtree(args.work, ignore_errors=True)
