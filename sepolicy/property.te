@@ -19,6 +19,9 @@ vendor_restricted_prop(vendor_talkman_perf_prop)
 vendor_internal_prop(vendor_talkman_qcril_prop)
 vendor_restricted_prop(vendor_talkman_video_prop)
 
+# Motion sensor step counter switch, read by the passthrough sensors HAL.
+vendor_restricted_prop(vendor_talkman_sensors_prop)
+
 vendor_internal_prop(vendor_talkman_wifi_version_prop)
 
 # Userdebug boot recorder switch.

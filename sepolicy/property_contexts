@@ -65,3 +65,6 @@ vendor.wlan.firmware.version                  u:object_r:vendor_talkman_wifi_ver
 persist.vendor.talkman.bootlog                 u:object_r:vendor_talkman_bootlog_prop:s0 exact bool
 vendor.camera.talkman.streaming               u:object_r:vendor_talkman_camera_stream_prop:s0 exact bool
 vendor.camera.talkman.arcboost                u:object_r:vendor_talkman_camera_boost_prop:s0 exact bool
+
+# Motion sensor step counter switch.
+persist.vendor.sensors.talkman.steps          u:object_r:vendor_talkman_sensors_prop:s0 exact bool

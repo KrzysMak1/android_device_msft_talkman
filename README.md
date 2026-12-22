@@ -71,7 +71,7 @@ phone at run time and checks its structure.
 | Front camera | preview works; image quality work continues |
 | Iris scanner | not supported |
 | Sensors (accelerometer, light, proximity, magnetometer, gyroscope, barometer) | work; calibration of several not verified |
-| Step counter (SensorCore on the DSP) | not working |
+| Step counter | code is there but off by default and **not tested on a phone**; it runs in the motion sensor itself, see `sensors/README.md` |
 | NFC (PN547) | enables; tags and HCE not verified |
 | GPS | GNSS engine runs; a fix outdoors is not verified |
 | Encryption (FBE) | not enabled |
