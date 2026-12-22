@@ -1,7 +1,7 @@
-# Cityman sensors HAL
+# Talkman sensors HAL
 
 Userspace I²C HAL for the buses enabled in
-`android_kernel_mmo_msm8994` (`lineage-18.1-cityman`).
+`android_kernel_mmo_msm8994` (`lineage-24.0-experimental`, compatibility DTB).
 
 | Sensor | Chip | Path |
 |---|---|---|
@@ -9,31 +9,99 @@ Userspace I²C HAL for the buses enabled in
 | Magnetometer | AK09912 @ `0x0c` | `/dev/i2c-4` |
 | Pressure / die temp | ZPA2326 @ `0x5c` | `/dev/i2c-4` |
 | Proximity / light | QPDS-T900 (APDS-9930) @ `0x39` | `/dev/i2c-7` |
-| Hall (front / back) | GPIO 42 / 75 | sysfs |
+| Hall (front / back) | GPIO 42 / 75, active-low | kernel EV_SW input |
 
-`ro.hardware=cityman`, so this builds as `sensors.cityman.so`.
+`ro.hardware=talkman`, so this builds as `sensors.talkman.so`.
 VINTF already lists `android.hardware.sensors@1.0` as passthrough;
 `android.hardware.sensors@1.0-impl` wraps this module in-process.
 
-HAL 1.11 subtracts still-detected gyro bias and a magnetometer
-calibration (least-squares sphere hard-iron, then a symmetric 3×3
-soft-iron ellipsoid). Cal file is `/data/misc/cityman-sensors/cal.txt`
-(`v4`). Mag accuracy is field quality only, not motion.
-
-Do not enable `sensors.qcom` or the leftover `sensorhal/` tree.
-Those are bullhead ADSP / nanohub leftovers and do not match this
-hardware.
+`sensors.talkman`, not `sensors.qcom`, `sensors.ssc`, or the legacy
+`sensorhal/` inventory, is the AP-side HAL packaged by this product.
 
 Gravity, linear acceleration, rotation vector, and the other
 fusion types are produced by Android from accel + gyro + mag.
 They are not extra chips.
 
-Proximity thresholds: raw PDATA is 88-125 with the sensor uncovered (cover
-glass crosstalk) and 1023 when covered, measured on a cityman. The HAL reports
-near above 400 and far again below 250.
+## Evidence from the 19.1 Talkman baseline (2026-11-01)
 
-Ambient light: the APDS-9930 datasheet formula with the cityman cover glass
-coefficients from the Windows driver (`cityman_alsprxalphamon.inf`,
-`AlsPrxAlphamon` CoeffB 1.872, CoeffC 0.1476, CoeffD 0.2219, CoeffGA 11.2,
-stored scaled by 10000), DF 52, ALS integration 101 ms. The gain switches
-between 8x in dim light and 1x in bright light.
+The handset results below refer to 19.1 (`f076a41`), not to a tested 24.0 ROM.
+This port uses the same HAL source. Recheck all paths on an actual 24.0 boot.
+
+The selected compatibility DTB previously omitted both AP sensor controllers,
+despite this HAL being installed. The verified compatibility snapshot now
+includes BLSP1 QUP5 (alias i2c4, GPIO23/24), BLSP2 QUP1 (alias i2c7,
+GPIO43/44), the corresponding pinctrl, and the existing LVS2 rail's always-on
+vote. No camera, SDHC, modem, memory reservation or unrelated property changes
+are part of this import. Reproduction and semantic manifest are preserved in
+`<workspace>/archiwum/sprzet/accelerometer-fix-20261101` relative to the main workspace. Do not replace
+the working compatibility snapshot with the full source-built DTB.
+
+IMU detection requires this phone's actual WHO=0xAB, configuration readback and
+a real sample transfer. A power-on register value or a gravity-sized vector
+alone cannot identify the part. The exact commercial subvariant is not proven
+by that ID; the ICM-20648 datasheet's production WHO value is different. No
+MPU6500 register map is used for this measured banked part.
+
+The +/-2g configuration is reported with a matching maximum range. Optional
+per-device static-bias calibration is read from
+`/data/misc/sensors/talkman-accel-offset-v1.txt`:
+
+```
+1 offset_x_m_s2 offset_y_m_s2 offset_z_m_s2
+```
+
+Offsets must come from real stationary samples in multiple orientations. The
+file belongs to the particular handset, remains outside the ROM, and must be
+backed up separately before any intentional userdata reset. Missing/invalid
+calibration leaves real raw measurements available with UNRELIABLE accuracy;
+it never substitutes a constant gravity vector. The driver subtracts a fixed
+measured bias, without per-sample normalization, gain fitting or writes to
+factory trim/NVM. Valid calibration has MEDIUM accuracy, not a claim of a
+complete factory or temperature calibration.
+
+## Hall switches and internal temperature (2026-11-01)
+
+Physical magnet tests on this handset verified both GPIO42 and GPIO75: raw 1
+without a magnet, 0 when triggered, 1 after removal. The compatibility DTB adds
+only a gpio-keys node named `Talkman Hall switches`, with debounced EV_SW events:
+GPIO42 = SW_LID (wakeup enabled), GPIO75 = SW_MACHINE_COVER (no automatic sleep).
+The old GPIO sysfs exports must not compete with that kernel driver. The 24.0
+port leaves the existing Android lid policy and settings untouched.
+
+HAL OEM ABI v1 exposes `com.microsoft.sensor.hall_front_magnet` (65537) and
+`com.microsoft.sensor.hall_rear_magnet` (65538) as binary ON_CHANGE sensors:
+data[0] is 0 for magnet absent, 1 for magnet detected. These are not azimuth or
+TYPE_ORIENTATION. State comes from EVIOCGSW on the real input device (verified
+name, capabilities and readable state); a real active-low sysfs fallback is
+kept for older boot images but cannot provide kernel lid wakeup.
+
+`com.murata.sensor.zpa2326_die_temperature` (65539) is a CONTINUOUS OEM sensor,
+not ambient air temperature. data[0] is degrees C; data[1] is the unsigned
+16-bit raw code, with C = raw * 0.00649 - 176.83, matching mainline ZPA2326 IIO.
+No ambient_temperature feature is declared. WHOAMI must match, one-shot
+completion is polled without blocking the IMU, and payload is read only after
+the device clears the busy bit. Values outside the documented -40..85 C range
+are rejected, never substituted. Absolute accuracy and thermal response still
+require reference measurements. Pressure remains standard TYPE_PRESSURE.
+
+## Verifying the 24.0 port
+
+The default `TALKMAN_COMPAT_DTBS=1` image selects `talkman-camera-duke.dtb`.
+At kernel `8acdafb525f3`, its SHA-256 is
+`937a740d154c3cd53364e075cb6635dbf5ce7e8e5785f01dca35f2f1a2a21c26`.
+It contains enabled `i2c4` and `i2c7` aliases and an active-low gpio-keys
+input with both switch codes. These are build inputs, not runtime results.
+
+From the device tree, run `python3 sensors/check-product.py /path/to/selected.dtb`
+with `fdtget` from the device-tree-compiler package available on PATH. It
+checks the actual compiled DTB, Android init ownership and product metadata.
+
+On a running 24.0 image, `adb shell dumpsys sensorservice` should list the
+Talkman sensors and their types. Record actual changes in a sensor logger
+while rotating the phone, changing ambient light and covering the proximity
+sensor. `adb shell getevent -pl` can identify the named Hall event device;
+where readable, `adb shell getevent -lt /dev/input/eventN` shows transitions
+when applying/removing a magnet at each switch. Check both the input codes
+and OEM sensor values. Use a manometer/thermometer before claiming pressure
+or die-temperature accuracy. No write to a GPIO, I2C bus, calibration or
+Android setting is needed for these checks.

@@ -1,5 +1,5 @@
 // Cityman copy of hardware/interfaces/gnss/1.0/default.
-// nmeaCb ignores CAF's off-by-one length so hidl_string does not abort.
+// nmeaCb adapts the legacy counted callback to an owned HIDL string.
 cc_library_shared {
     name: "android.hardware.gnss@1.0-impl.cityman",
     stem: "android.hardware.gnss@1.0-impl-cityman",
@@ -29,4 +29,10 @@ cc_library_shared {
         "android.hardware.gnss@1.0",
         "libhardware",
     ],
+}
+
+cc_test_host {
+    name: "talkman_gnss_nmea_test",
+    srcs: ["tests/NmeaSentenceTest.cpp"],
+    local_include_dirs: ["."],
 }

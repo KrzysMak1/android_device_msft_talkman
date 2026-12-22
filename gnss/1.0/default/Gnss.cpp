@@ -17,6 +17,7 @@
 #define LOG_TAG "GnssHAL_GnssInterface"
 
 #include "Gnss.h"
+#include "NmeaSentence.h"
 #include <GnssUtils.h>
 
 namespace android {
@@ -260,14 +261,11 @@ void Gnss::nmeaCb(GpsUtcTime timestamp, const char* nmea, int length) {
         return;
     }
 
-    // CAF loc_eng_nmea_put_checksum on this MPSS returns a length that omits
-    // the leading '$'. hidl_string::setToExternal CHECKs data[length] == NUL
-    // and SIGABRTs the GNSS HAL. CAF already NUL-terminates the buffer.
-    if (nmea == nullptr) {
+    const std::string sentence = talkman_gnss::copyNmea(nmea, length);
+    if (sentence.empty()) {
         return;
     }
-    (void)length;
-    android::hardware::hidl_string nmeaString = nmea;
+    const android::hardware::hidl_string nmeaString(sentence);
     auto ret = sGnssCbIface->gnssNmeaCb(timestamp, nmeaString);
     if (!ret.isOk()) {
         ALOGE("%s: Unable to invoke callback", __func__);

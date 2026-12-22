@@ -13,7 +13,7 @@
 # limitations under the License.
 
 #
-# Input Device Calibration File for the Cityman touch screen.
+# Talkman Synaptics RMI4 contact geometry from the lineage-19.1 device tree.
 #
 
 device.internal = 1
@@ -22,8 +22,8 @@ touch.deviceType = touchScreen
 touch.orientationAware = 1
 
 touch.size.calibration = diameter
-touch.size.scale = 12.653
-touch.size.bias = 7.396
+touch.size.scale = 10
+touch.size.bias = 0
 touch.size.isSummed = 0
 
 touch.pressure.calibration = amplitude

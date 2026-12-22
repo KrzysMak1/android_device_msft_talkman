@@ -45,15 +45,13 @@
         <device name="SND_DEVICE_IN_UNPROCESSED_THREE_MIC" acdb_id="145"/>
         <device name="SND_DEVICE_IN_UNPROCESSED_QUAD_MIC" acdb_id="146"/>
     </acdb_ids>
-    <!-- Cityman: the loudspeaker is the TAS2553 on Quaternary MI2S; the
-         earpiece (WCD9330, SLIMBUS_0_RX) plays the other stereo channel.
-         Headphones and line out have no entry and stay on SLIMBUS_0_RX:
-         this kernel has no SLIMBUS_5_RX backend. Routing from
-         shadowofleaf96's android_device_msft_cityman. -->
+    <!-- Talkman: the loudspeaker alone uses QUAT MI2S. Wired combinations
+         also need the WCD9330's SLIMBUS_0_RX path; standalone headphones
+         keep the HAL default. -->
     <backend_names>
-        <device name="SND_DEVICE_OUT_SPEAKER" backend="speaker" interface="QUAT_MI2S_RX-and-SLIMBUS_0_RX"/>
-        <device name="SND_DEVICE_OUT_SPEAKER_REVERSE" backend="speaker" interface="QUAT_MI2S_RX-and-SLIMBUS_0_RX"/>
-        <device name="SND_DEVICE_OUT_SPEAKER_SAFE" backend="speaker" interface="QUAT_MI2S_RX-and-SLIMBUS_0_RX"/>
+        <device name="SND_DEVICE_OUT_SPEAKER" backend="speaker" interface="QUAT_MI2S_RX"/>
+        <device name="SND_DEVICE_OUT_SPEAKER_REVERSE" backend="speaker" interface="QUAT_MI2S_RX"/>
+        <device name="SND_DEVICE_OUT_SPEAKER_SAFE" backend="speaker" interface="QUAT_MI2S_RX"/>
         <device name="SND_DEVICE_OUT_SPEAKER_PROTECTED" backend="speaker" interface="QUAT_MI2S_RX"/>
         <device name="SND_DEVICE_OUT_VOICE_SPEAKER" backend="speaker" interface="QUAT_MI2S_RX"/>
         <device name="SND_DEVICE_OUT_VOICE_SPEAKER_PROTECTED" backend="speaker" interface="QUAT_MI2S_RX"/>
