@@ -52,6 +52,11 @@ alone cannot identify the part. The exact commercial subvariant is not proven
 by that ID; the ICM-20648 datasheet's production WHO value is different. No
 MPU6500 register map is used for this measured banked part.
 
+The gyroscope runs at +/-2000 dps (16.4 counts per dps), matching its reported
+range; `TS_GYRO_CONFIG_1` and `TS_GYRO_LSB_PER_DPS` in `talkman_steps.h` are
+used by the HAL and the step counter. No gyroscope bias or calibration is
+stored; a future one in raw counts would depend on this range.
+
 The +/-2g configuration is reported with a matching maximum range. Optional
 per-device static-bias calibration is read from
 `/data/misc/sensors/talkman-accel-offset-v1.txt`:
@@ -124,3 +129,62 @@ when applying/removing a magnet at each switch. Check both the input codes
 and OEM sensor values. Use a manometer/thermometer before claiming pressure
 or die-temperature accuracy. No write to a GPIO, I2C bus, calibration or
 Android setting is needed for these checks.
+
+## Step counter (off by default, not yet tested on a phone)
+
+The motion sensor has its own small processor (DMP) that can count steps. With
+it the HAL lists a standard `TYPE_STEP_COUNTER` sensor, which needs the
+activity recognition permission. Counting is expected to continue while the
+phone is suspended; this has not been measured. The count is read once a second
+while the phone is awake and nothing wakes the phone for it.
+
+The step counter and step detector features are not declared until a phone has
+confirmed it (`check-feature-xml.py` enforces this).
+
+To enable it, set the property and reboot:
+
+```
+adb shell su -c 'setprop persist.vendor.sensors.talkman.steps true'
+adb reboot
+```
+
+The DMP program is not in this repository. `tools/extract-talkman-dmp.py` cuts
+it from your own Windows file and the build installs it as
+`/vendor/etc/sensors/talkman-icm-dmp3.bin` (see `docs/port/step-counter.md`). Without the property or without a
+valid file the sensor is not listed and the HAL behaves as before.
+
+The count starts from zero after a phone reboot: a counter found running at the
+first HAL start of a boot is reset, not reported. The total of this boot is kept
+in the volatile property `vendor.sensors.talkman.steps_total`, written when the
+counter is switched or stopped and at most once a minute while counting, so a
+framework restart continues from it.
+
+Limits:
+
+- While the accelerometer or gyroscope is in use it shares the chip with the
+  counter, and the chip's accelerometer then runs at 225 Hz.
+- Steps made during a mode switch (accelerometer or gyroscope turning on or
+  off) are lost.
+- If the counter fails to start or to be read, the HAL retries after 1, 2, 4
+  seconds and so on, up to once a minute, and at once when the step counter is
+  switched on again. The accelerometer and gyroscope work without it meanwhile.
+
+`talkman-steps-probe` is a manual test tool. It is not part of the ROM image;
+build it with `m talkman-steps-probe` and push it to the phone. Run it as root
+with the framework stopped (`stop`), so that nothing else drives the chip:
+
+```
+talkman-steps-probe info           # chip registers, reads only
+talkman-steps-probe start [image]  # load, verify and count
+talkman-steps-probe read           # current count
+talkman-steps-probe watch          # count every second, with both clocks
+talkman-steps-probe stop
+talkman-steps-probe sleep
+```
+
+`read` and `watch` take over a running counter and start one if none runs.
+During suspend CLOCK_BOOTTIME goes on and CLOCK_MONOTONIC stops, so a gap
+between the two shows that the phone slept. Everything except `info` is refused
+if the chip is not the expected one, or while Android is running unless
+`--force` is the first argument. Exit codes: 0 ok, 1 usage, 2 I2C error,
+3 wrong chip, 4 Android running, 5 bad program file, 6 counter error.

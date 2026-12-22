@@ -503,6 +503,14 @@ PRODUCT_PACKAGES += \
     sensors.talkman \
     android.hardware.sensors@1.0-impl
 
+# Step counter program, cut from the user's own file by
+# tools/extract-talkman-dmp.py. Without it the sensor is not listed.
+TALKMAN_DMP_IMAGE := vendor/msft/talkman/proprietary/vendor/etc/sensors/talkman-icm-dmp3.bin
+ifneq ($(wildcard $(TALKMAN_DMP_IMAGE)),)
+PRODUCT_COPY_FILES += \
+    $(TALKMAN_DMP_IMAGE):$(TARGET_COPY_OUT_VENDOR)/etc/sensors/talkman-icm-dmp3.bin
+endif
+
 # Shims: libcutils_shim comes from hardware/lineage/compat.
 PRODUCT_PACKAGES += \
     libcutils_shim
