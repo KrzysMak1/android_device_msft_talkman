@@ -275,6 +275,10 @@ struct Radio : public V1_4::IRadio {
 
     sp<V1_0::IRadio> mRealRadio;
     sp<RadioResponse> mRadioResponse = new RadioResponse();
+    // Answers a request rild has no method for with REQUEST_NOT_SUPPORTED.
+    void replyNotSupported(
+            int32_t serial,
+            Return<void> (V1_4::IRadioResponse::*reply)(const V1_0::RadioResponseInfo&));
     sp<RadioIndication> mRadioIndication = new RadioIndication();
 
     sp<V1_1::IRadio> getRealRadio_V1_1();

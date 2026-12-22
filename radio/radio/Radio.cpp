@@ -89,6 +89,24 @@ Radio::Radio(sp<V1_0::IRadio> realRadio) : mRealRadio(realRadio) {
     };
 }
 
+// rild implements IRadio 1.1. Every request it cannot take must still be
+// answered, or telephony keeps it pending for ever.
+static V1_0::RadioResponseInfo solicited(int32_t serial, V1_0::RadioError error) {
+    V1_0::RadioResponseInfo info = {};
+    info.type = V1_0::RadioResponseType::SOLICITED;
+    info.serial = serial;
+    info.error = error;
+    return info;
+}
+
+void Radio::replyNotSupported(
+        int32_t serial,
+        Return<void> (V1_4::IRadioResponse::*reply)(const V1_0::RadioResponseInfo&)) {
+    auto response = mRadioResponse->mRealRadioResponse;
+    if (response != nullptr)
+        (response.get()->*reply)(solicited(serial, V1_0::RadioError::REQUEST_NOT_SUPPORTED));
+}
+
 // Methods from ::android::hardware::radio::V1_0::IRadio follow.
 Return<void> Radio::setResponseFunctions(const sp<V1_0::IRadioResponse>& radioResponse,
                                          const sp<V1_0::IRadioIndication>& radioIndication) {
@@ -745,6 +763,7 @@ Return<void> Radio::setSimCardPower_1_1(int32_t serial, V1_1::CardPowerState pow
     if(powerUp != V1_1::CardPowerState::POWER_UP_PASS_THROUGH)
         WRAP_V1_0_CALL(setSimCardPower, serial, (bool) powerUp);
 
+    replyNotSupported(serial, &V1_4::IRadioResponse::setSimCardPowerResponse_1_1);
     return Void();
 }
 
@@ -780,7 +799,7 @@ Return<void> Radio::stopKeepalive(int32_t serial, int32_t sessionHandle) {
 Return<void> Radio::startNetworkScan_1_2(int32_t serial, const V1_2::NetworkScanRequest& request) {
     MAYBE_WRAP_V1_2_CALL(startNetworkScan_1_2, serial, request);
 
-    // TODO implement
+    replyNotSupported(serial, &V1_4::IRadioResponse::startNetworkScanResponse);
     return Void();
 }
 
@@ -797,7 +816,7 @@ Return<void> Radio::setSignalStrengthReportingCriteria(int32_t serial, int32_t h
     MAYBE_WRAP_V1_2_CALL(setSignalStrengthReportingCriteria, serial, hysteresisMs, hysteresisDb,
                          thresholdsDbm, accessNetwork);
 
-    // TODO implement
+    replyNotSupported(serial, &V1_4::IRadioResponse::setSignalStrengthReportingCriteriaResponse);
     return Void();
 }
 
@@ -809,7 +828,7 @@ Return<void> Radio::setLinkCapacityReportingCriteria(
                          hysteresisUlKbps, thresholdsDownlinkKbps, thresholdsUplinkKbps,
                          accessNetwork);
 
-    // TODO implement
+    replyNotSupported(serial, &V1_4::IRadioResponse::setLinkCapacityReportingCriteriaResponse);
     return Void();
 }
 
@@ -838,21 +857,24 @@ Return<void> Radio::setSystemSelectionChannels(
         const hidl_vec<V1_1::RadioAccessSpecifier>& specifiers) {
     MAYBE_WRAP_V1_3_CALL(setSystemSelectionChannels, serial, specifyChannels, specifiers);
 
-    // TODO implement
+    replyNotSupported(serial, &V1_4::IRadioResponse::setSystemSelectionChannelsResponse);
     return Void();
 }
 
 Return<void> Radio::enableModem(int32_t serial, bool on) {
     MAYBE_WRAP_V1_3_CALL(enableModem, serial, on);
 
-    // TODO implement
+    replyNotSupported(serial, &V1_4::IRadioResponse::enableModemResponse);
     return Void();
 }
 
 Return<void> Radio::getModemStackStatus(int32_t serial) {
     MAYBE_WRAP_V1_3_CALL(getModemStackStatus, serial);
 
-    // TODO implement
+    auto response = mRadioResponse->mRealRadioResponse;
+    if (response != nullptr)
+        response->getModemStackStatusResponse(
+                solicited(serial, V1_0::RadioError::REQUEST_NOT_SUPPORTED), true);
     return Void();
 }
 
@@ -925,6 +947,10 @@ Return<void> Radio::setDataProfile_1_4(int32_t serial,
     if(legacyProfiles.size())
         WRAP_V1_0_CALL(setDataProfile, serial, hidl_vec(legacyProfiles), mRadioResponse->mDataRoaming);
 
+    // No modem-cognitive profile to send: finished, as RILJ expects.
+    auto response = mRadioResponse->mRealRadioResponse;
+    if (response != nullptr)
+        response->setDataProfileResponse(solicited(serial, V1_0::RadioError::NONE));
     return Void();
 }
 
@@ -1068,6 +1094,7 @@ Return<void> Radio::setAllowedCarriers_1_4(int32_t serial,
         WRAP_V1_0_CALL(setAllowedCarriers, serial, isAllCarriersAllowed, legacyCarriers);
     }
 
+    replyNotSupported(serial, &V1_4::IRadioResponse::setAllowedCarriersResponse_1_4);
     return Void();
 }
 
