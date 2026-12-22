@@ -26,28 +26,35 @@ android_device_msft_talkman/manifests/setup.sh ~/lineage-24 --latest   # today's
 
 To test the integration changes rather than silently syncing the baseline device
 tree, use the same integration checkout for the setup scripts and its exact
-device commit. Use a fresh build directory:
+device commit. The example also pins the kernel to the revision tested in the
+standalone kernel build (not a verified ROM or phone boot). Use a fresh build directory:
 
 ```sh
 git clone --branch experiment/talkman-24-integration \
   https://github.com/KrzysMak1/android_device_msft_talkman.git talkman-bootstrap
 device_sha=$(git -C talkman-bootstrap rev-parse --verify HEAD)
-talkman-bootstrap/manifests/setup.sh "$HOME/lineage-24-integration" --device-ref "$device_sha"
+kernel_sha=8acdafb525f38e5f7d60f9faf6bdc116049c174f
+talkman-bootstrap/manifests/setup.sh "$HOME/lineage-24-integration" \
+  --device-ref "$device_sha" --kernel-ref "$kernel_sha"
 cd "$HOME/lineage-24-integration"
 source build/envsetup.sh
 lunch lineage_talkman-cp2a-userdebug
 m
 ```
 
-Alternatively, `--device-ref experiment/talkman-24-integration` tracks that
-remote branch at sync time. Named branches (short or `refs/heads/...`) and full
-40-digit commit IDs are accepted; the commit must be fetchable from the device
-repository. With this option setup checks the synced device HEAD before applying
-patches and reports its full SHA. `--latest` still only controls the Lineage
-platform snapshot. The kernel remains on `lineage-24.0-experimental`; selecting a
-device commit does **not** freeze the whole build or change the kernel. Without
-`--device-ref`, setup retains the original device selection, `lineage-24.0`.
-No-sync mode only writes the manifest; it cannot verify a checkout.
+Either override can be used alone. For example,
+`--device-ref experiment/talkman-24-integration` tracks that device branch at sync time;
+`--kernel-ref lineage-24.0-experimental` tracks the kernel branch instead of a
+fixed commit. Short branch names, full `refs/heads/...` names, or full 40-hex
+commits are accepted. Each commit must be fetchable from its own repository.
+
+After sync and before patches, setup checks that each explicitly selected
+checkout is clean and its HEAD matches the requested SHA (or the fetched branch
+tip). The verified SHAs are printed. Without the corresponding option the
+original device branch (`lineage-24.0`) or kernel branch
+(`lineage-24.0-experimental`) is left as declared. `--latest` only changes the
+Lineage platform snapshot. No-sync mode only writes the manifest; it cannot
+verify a checkout. Selecting a kernel revision does not change its configuration.
 
 The build target is `lineage_talkman-cp2a-userdebug`.
 
