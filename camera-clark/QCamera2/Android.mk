@@ -40,10 +40,9 @@ ifeq ($(TARGET_USES_AOSP),true)
 LOCAL_CFLAGS += -DVANILLA_HAL
 endif
 
-#use media extension
-ifeq ($(TARGET_USES_MEDIA_EXTENSIONS), true)
+# Media extensions: lineage-19.1 builds with TARGET_USES_MEDIA_EXTENSIONS, this
+# tree does not set it, and HAL1 QCameraMem.cpp does not compile without them.
 LOCAL_CFLAGS += -DUSE_MEDIA_EXTENSIONS
-endif
 
 #HAL 1.0 Flags
 LOCAL_CFLAGS += -DDEFAULT_DENOISE_MODE_ON -DHAL3
