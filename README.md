@@ -24,6 +24,31 @@ android_device_msft_talkman/manifests/setup.sh ~/lineage-24            # pinned 
 android_device_msft_talkman/manifests/setup.sh ~/lineage-24 --latest   # today's lineage-24.0
 ```
 
+To test the integration changes rather than silently syncing the baseline device
+tree, use the same integration checkout for the setup scripts and its exact
+device commit. Use a fresh build directory:
+
+```sh
+git clone --branch experiment/talkman-24-integration \
+  https://github.com/KrzysMak1/android_device_msft_talkman.git talkman-bootstrap
+device_sha=$(git -C talkman-bootstrap rev-parse --verify HEAD)
+talkman-bootstrap/manifests/setup.sh "$HOME/lineage-24-integration" --device-ref "$device_sha"
+cd "$HOME/lineage-24-integration"
+source build/envsetup.sh
+lunch lineage_talkman-cp2a-userdebug
+m
+```
+
+Alternatively, `--device-ref experiment/talkman-24-integration` tracks that
+remote branch at sync time. Named branches (short or `refs/heads/...`) and full
+40-digit commit IDs are accepted; the commit must be fetchable from the device
+repository. With this option setup checks the synced device HEAD before applying
+patches and reports its full SHA. `--latest` still only controls the Lineage
+platform snapshot. The kernel remains on `lineage-24.0-experimental`; selecting a
+device commit does **not** freeze the whole build or change the kernel. Without
+`--device-ref`, setup retains the original device selection, `lineage-24.0`.
+No-sync mode only writes the manifest; it cannot verify a checkout.
+
 The build target is `lineage_talkman-cp2a-userdebug`.
 
 ## To move from lineage-19.1

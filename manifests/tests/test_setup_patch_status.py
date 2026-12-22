@@ -15,6 +15,10 @@ set -eu
 case "$1" in
     init) mkdir -p .repo/manifests ;;
     sync)
+        if [[ -n ${TALKMAN_TEST_DEVICE_GIT:-} ]]; then
+            git clone -q --no-hardlinks --no-checkout -o gh "$TALKMAN_TEST_DEVICE_GIT" device/msft/talkman
+            git -C device/msft/talkman checkout -q --detach "${TALKMAN_TEST_DEVICE_AT:?}"
+        fi
         display=hardware/qcom-caf/msm8994/display
         if [[ -n ${TALKMAN_TEST_DISPLAY_GIT:-} ]]; then
             git clone -q --shared --no-checkout "$TALKMAN_TEST_DISPLAY_GIT" "$display"
