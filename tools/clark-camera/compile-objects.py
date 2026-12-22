@@ -21,11 +21,13 @@ parser.add_argument("--resource-dir", type=Path, help="compiler resource directo
 parser.add_argument("--relocatable-linker", help="optional ld.lld for separate -r module groups, not shared libraries")
 parser.add_argument("--platform-companions", action="store_true",
                     help="also check the three pinned R1 framework sources used by the 24 vendor camera build")
+parser.add_argument("--jpeg-core", action="store_true",
+                    help="also compile the matching Qualcomm OMX core and compare its exports with JPEG's imports")
 parser.add_argument("--owner-include", type=Path, help="private generated header directory (never copied)")
 parser.add_argument("--out", required=True, type=Path, help="new directory for objects, diagnostics and hashes")
 a = parser.parse_args()
-if a.platform_companions and not a.relocatable_linker:
-    parser.error("--platform-companions requires --relocatable-linker")
+if (a.platform_companions or a.jpeg_core) and not a.relocatable_linker:
+    parser.error("--platform-companions and --jpeg-core require --relocatable-linker")
 stage, android, kernel = (path.resolve() for path in (a.stage, a.android, a.kernel_include))
 if a.stage.absolute() != stage or not stage.is_dir():
     parser.error("use a real staged source directory")
@@ -107,6 +109,14 @@ families = [(q/"stack/mm-camera-interface", ["-DVENUS_PRESENT"], "c", 6,
             (stage/"camera/sensor_ack", ["-Os", "-Werror", "-fvisibility=hidden",
              "-D__ANDROID_VNDK__", "-D__ANDROID_VENDOR__"], "c", 1, "libtalkman_sensor_ack",
              {"talkman_sensor_ack_latest_v1"})]
+omx_exports = {"OMX_Init", "OMX_Deinit", "OMX_GetHandle", "OMX_FreeHandle"}
+if a.jpeg_core:
+    # Its own Android.mk lists this C source and deliberately uses -O0.
+    families.append((stage/"camera/mm-image-codec/qomx_core",
+                     ["-Werror", "-g", "-O0", "-D__ANDROID_VNDK__", "-D__ANDROID_VENDOR__"],
+                     "c", 1, "libqomx_core", omx_exports))
+
+
 def compile_one(path, label, cpp, flags, prefix=""):
     cmd = basic + common_flags + (cpp_flags if cpp else []) + target_flags
     if platform and cpp:
@@ -156,6 +166,7 @@ try:
     plans = {d: source_list(stage, d, k, n, used) for d, _, k, n, _, _ in families}
 except (OSError, ValueError) as exc:
     parser.error(str(exc))
+jpeg_imports = None
 for directory, flags, kind, count, module, expected in families:
     sources = plans[directory]
     objects = []
@@ -170,6 +181,16 @@ for directory, flags, kind, count, module, expected in families:
         rel = a.out / (module + ".rel.o")
         subprocess.run([a.relocatable_linker, "-m", "armelf_linux_eabi", "-r", *objects, "-o", str(rel)], check=True)
         defined, unresolved = symbols(rel)
+        if module == "libmmjpeg_interface":
+            jpeg_imports = unresolved
+        if module == "libqomx_core":
+            if jpeg_imports is None:
+                print("BLOCKED JPEG/OMX export check: incomplete JPEG module")
+                all_ok = False
+            elif (defined & jpeg_imports) != omx_exports:
+                raise SystemExit("unexpected JPEG/OMX symbol contract; do not combine donor families")
+            else:
+                print("JPEG/OMX import match (separate modules): " + ", ".join(sorted(omx_exports)))
         if not expected <= defined:
             raise SystemExit(f"{module}: missing expected definitions {expected - defined}")
         print(f"REL {module}: defines {', '.join(sorted(expected))}; {len(unresolved)} distinct unresolved names")

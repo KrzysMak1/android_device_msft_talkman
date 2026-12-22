@@ -16,7 +16,7 @@ python3 "$TOOL/compile-objects.py" --stage "$WORK/staged" --android "$ANDROID_BU
   --clang "$ANDROID_BUILD_TOP/prebuilts/clang/host/linux-x86/clang-r596125/bin/clang" \
   --owner-include "$OWNER_GENERATED_INCLUDES" \
   --relocatable-linker "$ANDROID_BUILD_TOP/prebuilts/clang/host/linux-x86/clang-r596125/bin/ld.lld" \
-  --platform-companions \
+  --platform-companions --jpeg-core \
   --out "$WORK/objects"
 ```
 
@@ -59,6 +59,11 @@ python3 "$TOOL/compile-objects.py" --stage "$WORK/staged" --android "$ANDROID_BU
   build fragment: CameraMetadata, CameraParameters and VendorTagDescriptor.
   Their source pins are checked before compiling. They are added **only**
   to a second HAL relocatable group, not to the camera or JPEG interface modules.
+* `--jpeg-core` additionally compiles the original `libqomx_core` C source
+  with its own local `-Werror -g -O0` flags. It is not linked into the
+  JPEG module. The verifier compares the two *separate* relocatable symbol
+  tables: all four `OMX_*` entries must be imported by the actual JPEG group
+  and defined by the matching QOMX core. This does not load an OMX component.
 * The Clark sensor loader also requires `libtalkman_sensor_ack`. The stage
   includes its source unchanged and compiles it as a separate module. It
   observes completed sensor calls; failures are not reported as successful.
@@ -109,6 +114,7 @@ reviewed module defines, not generated Soong commands or a product link.
 | `libmmjpeg_interface` | 7/7 C | 7/7 | `jpeg_open`; 48 |
 | `camera.msm8992` | 21/22 C++ | 22/22 | `HMI`; 336 |
 | Additional `libtalkman_sensor_ack` | 1/1 C | 1/1 | `talkman_sensor_ack_latest_v1`; 41 |
+| Optional `libqomx_core` | 1/1 C | 1/1 | `OMX_Init`, `OMX_Deinit`, `OMX_GetHandle`, `OMX_FreeHandle`; 12 |
 
 With public inputs only, the missing header stops `HAL3/QCamera3Channel.cpp`.
 All resulting objects reported ARMv8, Thumb-2 and ARMv8 NEON ELF attributes.
@@ -128,5 +134,5 @@ actual shared-library and vendor-namespace linking (in
 particular the CameraMetadata/CameraParameters integration), verified Clark
 daemon/sensor/OEM packaging, a 24 product build, provider startup, and RM-1104
 tests of images, autofocus, DNG, video and flash. Passing the 35 core object
-compilations, the four additional objects or the five relocatable links does
+compilations, the five additional objects or the six relocatable links does
 not establish hardware parity.
