@@ -27,6 +27,11 @@ case "$1" in
             # No real pinned donor available. The local stage must reject this fixture.
             mkdir -p "$display"
         fi
+        lineage_interfaces=hardware/lineage/interfaces
+        if [[ -n ${TALKMAN_TEST_VIBRATOR_GIT:-} ]]; then
+            git clone -q --shared --no-checkout "$TALKMAN_TEST_VIBRATOR_GIT" "$lineage_interfaces"
+            git -C "$lineage_interfaces" checkout -q --detach 17defbdde35213d2fe2cb64815b128b0b690b10f
+        fi
         mkdir -p talkman-manifests/lineageos-24
         cp "$PATCH_STUB" talkman-manifests/lineageos-24/apply-patches.sh
         ;;
@@ -62,8 +67,13 @@ class SetupPatchStatusTest(unittest.TestCase):
                 report = "SKIP  prj/0001.patch\n" + status + "prj/0002.patch"
                 result = self.run_setup(report)
                 if os.environ.get("TALKMAN_TEST_DISPLAY_GIT"):
-                    self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertIn("vsync-poll: applied", result.stdout)
+                    if os.environ.get("TALKMAN_TEST_VIBRATOR_GIT"):
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertIn("vibrator-effect-list: applied", result.stdout)
+                    else:
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn("vibrator-effect-list:", result.stderr)
                 else:
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn("vsync-poll:", result.stderr)
