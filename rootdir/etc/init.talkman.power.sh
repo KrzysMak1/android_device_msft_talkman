@@ -41,13 +41,12 @@ restorecon -R /sys/devices/system/cpu
 # restorecon of /sys/. These files receive the default label "sysfs".
 restorecon -R /sys/module/msm_performance/parameters
 
-# Enable CPU retention (as OnePlus 2)
-get-set-forall "/sys/module/lpm_levels/system/a53/cpu*/retention/idle_enabled" 1
-get-set-forall "/sys/module/lpm_levels/system/a57/cpu*/retention/idle_enabled" 1
-
-# Enable L2 retention
-write /sys/module/lpm_levels/system/a53/a53-l2-retention/idle_enabled 1
-write /sys/module/lpm_levels/system/a57/a57-l2-retention/idle_enabled 1
+# Disable CPU and L2 retention, as on the MSM8992 Nexus 5X and as the Lumia
+# 950 runs on 19.1 (the cityman enables it on its MSM8994)
+get-set-forall "/sys/module/lpm_levels/system/a53/cpu*/retention/idle_enabled" 0
+get-set-forall "/sys/module/lpm_levels/system/a57/cpu*/retention/idle_enabled" 0
+write /sys/module/lpm_levels/system/a53/a53-l2-retention/idle_enabled 0
+write /sys/module/lpm_levels/system/a57/a57-l2-retention/idle_enabled 0
 
 # Best effort limiting for first time boot if msm_performance module is absent
 write /sys/devices/system/cpu/cpu4/cpufreq/scaling_max_freq 960000
@@ -123,10 +122,15 @@ write /sys/devices/system/cpu/cpu0/core_ctl/is_big_cluster 0
 chown system:system /sys/devices/system/cpu/cpu4/core_ctl/min_cpus
 chown system:system /sys/devices/system/cpu/cpu4/core_ctl/max_cpus
 
-# input boost configuration
-# 1.248 GHz: the MSM8992 A53 table has no 1.344 GHz step (the cityman value)
-write /sys/module/cpu_boost/parameters/input_boost_freq "0:1248000"
-write /sys/module/cpu_boost/parameters/input_boost_ms 100
+# Input boost (kernel cpu-boost, every input event), from the Lumia 950
+# measurements on 19.1: 1.5 s with HMP sched boost, so UI threads move to the
+# A57s. 19.1 measured an A57 floor of 1248000; it is 960000 here because the
+# kernel boost lifts scaling_max_freq, and 960000 is the lowest step of
+# thermal-engine-talkman.conf (docs/port/hardware.md). The power HAL turns
+# this off with the screen (vendor.power.touchboost, init.talkman.rc).
+write /sys/module/cpu_boost/parameters/input_boost_freq "0:960000 4:960000 5:960000"
+write /sys/module/cpu_boost/parameters/input_boost_ms 1500
+write /sys/module/cpu_boost/parameters/sched_boost_on_input Y
 
 # Setting B.L scheduler parameters
 write /proc/sys/kernel/sched_migration_fixup 1
