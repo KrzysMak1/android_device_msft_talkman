@@ -1,0 +1,82 @@
+"""Offline integration checks for manifests/setup.sh's patch status contract."""
+
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+
+SETUP = Path(__file__).resolve().parents[1] / "setup.sh"
+
+# Never sync a real tree, run third-party patches, or access the network.
+REPO_STUB = """#!/usr/bin/env bash
+set -eu
+case "$1" in
+    init) mkdir -p .repo/manifests ;;
+    sync)
+        mkdir -p talkman-manifests/lineageos-24
+        cp "$PATCH_STUB" talkman-manifests/lineageos-24/apply-patches.sh
+        ;;
+    *) exit 77 ;;
+esac
+"""
+PATCH_STUB = """#!/usr/bin/env bash
+set -eu
+[[ "$PWD" == "$1" ]] || exit 78
+printf '%s\\n' "$PATCH_OUT"
+printf '%s\\n' "$PATCH_ERR" >&2
+exit "$PATCH_RC"
+"""
+
+
+class SetupPatchStatusTest(unittest.TestCase):
+    def run_setup(self, stdout="", stderr="", code=0):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            repo, patcher = root / "repo", root / "patcher-stub"
+            for name, script in ((repo, REPO_STUB), (patcher, PATCH_STUB)):
+                name.write_text(script)
+                name.chmod(0o755)
+            env = dict(os.environ, PATH=d + os.pathsep + os.environ["PATH"],
+                       PATCH_STUB=str(patcher), PATCH_OUT=stdout, PATCH_ERR=stderr,
+                       PATCH_RC=str(code), TALKMAN_NO_SYNC="")
+            return subprocess.run([str(SETUP), str(root / "tree with spaces")],
+                                  env=env, text=True, capture_output=True, timeout=10)
+
+    def test_pinned_success_and_intentional_skip(self):
+        for status in ("OK    ", "DONE  "):
+            with self.subTest(status=status):
+                report = "SKIP  prj/0001.patch\n" + status + "prj/0002.patch"
+                result = self.run_setup(report)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(report, result.stdout)
+
+    def test_failure_even_if_followed_by_ok(self):
+        report = "FAIL  prj/0001.patch\nOK    prj/0002.patch"
+        result = self.run_setup(report)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(report, result.stdout)
+        self.assertIn("patcher reported FAIL", result.stderr)
+
+    def test_submodule_failure_even_on_stderr(self):
+        result = self.run_setup("DONE  prj/0001.patch", "FAIL  packages/apps/PhhIms submodules")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("PhhIms submodules", result.stdout)
+
+    def test_nonzero_process_status_is_preserved(self):
+        result = self.run_setup("OK    prj/0001.patch", code=19)
+        self.assertEqual(result.returncode, 19)
+        self.assertIn("OK    prj/0001.patch", result.stdout)
+
+    def test_empty_unknown_and_skip_only_reports_are_not_success(self):
+        for report in ("", "noise", "SKIP  prj/0001.patch",
+                       "OK    packages/apps/PhhIms submodules"):
+            with self.subTest(report=report):
+                result = self.run_setup(report)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("no successful or already-applied patch", result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
