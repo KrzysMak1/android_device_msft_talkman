@@ -46,7 +46,15 @@ the kernel (`Image.gz-dtb` has both DTBs) and the blobs. What changes on the Lum
   MSM8992 one of bullhead.
 - Camera: rear module tuning, DCC and front sensor of the Lumia 950; flash and AF.
 - Sensors: check I2C buses and addresses against the Lumia 950 DT (the HAL comes from the talkman one).
-- Display: brightness curve (now the Sergej panel table), density 564 is right for 5.2".
+- Display and touch: verify auto-brightness on the Duke panel, multitouch contact
+  size, rotation and wake on a real phone. The framework lux/backlight curve and
+  Synaptics contact calibration are ported from the [19.1 Talkman baseline](https://github.com/KrzysMak1/android_device_msft_talkman/tree/f076a41f20280b1245ff5394fb38c4a926066720).
+  The pinned Android 17 [brightness loader](https://github.com/LineageOS/android_frameworks_base/blob/a13cf5bff16adc794aabde96c1855f2851fcbd4f/services/core/java/com/android/server/display/config/DisplayBrightnessMappingConfig.java)
+  reads these framework arrays when no display-specific curve overrides them.
+  The [kernel driver](https://github.com/KrzysMak1/android_kernel_mmo_msm8994/blob/8acdafb525f38e5f7d60f9faf6bdc116049c174f/drivers/input/touchscreen/synaptics_i2c_rmi4.c)
+  advertises the name used by the installed IDC. Run `python3 tools/test-talkman-panel.py`
+  for a host-side packaging and settings check; it does not measure panel luminance
+  or simulate the touch controller.
 - Measure thermal steps, pop_mem and GPU sensor ids.
 - LK and TWRP for the Lumia 950 with Android 16/17 support, then the `bootchain/` step and an Updater list.
 
