@@ -618,6 +618,12 @@ PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/rootdir/etc/init.talkman.chargingcontrol.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/init.talkman.chargingcontrol.rc
 endif
 
+# Bring-up: TALKMAN_BOOTLOG=true starts init.talkman.bootlog.sh from the first
+# boot, before there is an adb shell to set the property from.
+ifeq ($(TALKMAN_BOOTLOG),true)
+PRODUCT_VENDOR_PROPERTIES += persist.vendor.cityman.bootlog=1
+endif
+
 $(call inherit-product-if-exists, hardware/qcom/msm8994/msm8992.mk)
 $(call inherit-product-if-exists, vendor/qcom/gpu/msm8994/msm8994-gpu-vendor.mk)
 
