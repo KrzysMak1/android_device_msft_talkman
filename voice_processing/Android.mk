@@ -27,6 +27,8 @@ LOCAL_C_INCLUDES += \
 LOCAL_MULTILIB := $(AUDIOSERVER_MULTILIB)
 
 LOCAL_MODULE := libqcomvoiceprocessingdescriptors
+# The vendor audio service loads these descriptors from /vendor/lib/soundfx.
+LOCAL_VENDOR_MODULE := true
 LOCAL_HEADER_LIBRARIES += libhardware_headers
 
 LOCAL_MODULE_RELATIVE_PATH := soundfx
