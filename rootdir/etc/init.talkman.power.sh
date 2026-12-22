@@ -41,13 +41,12 @@ restorecon -R /sys/devices/system/cpu
 # restorecon of /sys/. These files receive the default label "sysfs".
 restorecon -R /sys/module/msm_performance/parameters
 
-# Enable CPU retention (as OnePlus 2)
-get-set-forall "/sys/module/lpm_levels/system/a53/cpu*/retention/idle_enabled" 1
-get-set-forall "/sys/module/lpm_levels/system/a57/cpu*/retention/idle_enabled" 1
-
-# Enable L2 retention
-write /sys/module/lpm_levels/system/a53/a53-l2-retention/idle_enabled 1
-write /sys/module/lpm_levels/system/a57/a57-l2-retention/idle_enabled 1
+# Disable CPU and L2 retention, as on the MSM8992 Nexus 5X and as the Lumia
+# 950 runs on 19.1 (the cityman enables it on its MSM8994)
+get-set-forall "/sys/module/lpm_levels/system/a53/cpu*/retention/idle_enabled" 0
+get-set-forall "/sys/module/lpm_levels/system/a57/cpu*/retention/idle_enabled" 0
+write /sys/module/lpm_levels/system/a53/a53-l2-retention/idle_enabled 0
+write /sys/module/lpm_levels/system/a57/a57-l2-retention/idle_enabled 0
 
 # Best effort limiting for first time boot if msm_performance module is absent
 write /sys/devices/system/cpu/cpu4/cpufreq/scaling_max_freq 960000
