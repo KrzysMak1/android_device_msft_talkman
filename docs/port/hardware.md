@@ -75,10 +75,10 @@ can undo the 960 MHz step) or through the kernel's `msm_thermal` limit (which wi
 | Light HAL (backlight, RGB) | already | `android.hardware.light-service.lineage`. |
 | LiveDisplay RGB through MDSS PCC (`rgb`, `pcc_matrix`, `pcc_format`) | open | 19.1 uses the HIDL sysfs service. Needs the 24 kernel to have the nodes, the AIDL LiveDisplay service and sepolicy; package name not verifiable here. |
 | Windows colour profile (`ro.talkman.color_profile`, `colour_hw`, per-unit calibration) | framework | The properties alone do nothing. |
-| Bootlog black box on `/cache` (pstore, logcat) | open | 24 has its own, smaller `init.talkman.bootlog.sh` (off by default, `/data`). The 19.1 one needs a new domain for `/cache` and pstore. |
+| Bootlog black box on `/cache` (pstore, logcat) | open | 24 has its own, smaller `init.talkman.bootlog.sh` (off by default, `/data`; `TALKMAN_BOOTLOG=true` enables it from the first boot). The 19.1 one needs a new domain for `/cache` and pstore. |
 | Dumpstate HIDL 1.0 board dump | open | Android 17 has no HIDL dumpstate; an AIDL service would be new code. |
 | Health design capacity | already | `health/`. |
-| LineageOS charging control on `battery_charging_enabled` | open | 24 ships no `vendor.lineage.health` service. Needs the lineage-24 build variables, sepolicy and a charging test. Never use `charging_enabled` (suspends the inputs). |
+| LineageOS charging control on `battery_charging_enabled` | ported, off, phone | `TALKMAN_CHARGING_CONTROL=true`; see `platform.md`. Never use `charging_enabled` (suspends the inputs). |
 | `init.talkman.charger.sh`, charger animation | n/a, phone | It re-enables charging paths that the kernel enables by default; input limits are left to the kernel. Check off-mode charging. |
 | USB gadget scripts | already | `init.talkman.usb.rc`. |
 | `cgroups.json`, `task_profiles.json` (3.10 freezer) | n/a | 24 handles this in its own port. |

@@ -69,9 +69,9 @@ The build target is `lineage_talkman-cp2a-userdebug`.
 - [ ] Telephony, IMS and data services fixes
 - [ ] Sensors, GNSS, NFC, vibrator, lights
 - [ ] Display colour, brightness curve, Vulkan
-- [ ] `patches/` for frameworks and HALs that still apply to Android 17
+- [x] `patches/` for frameworks and HALs that still apply to Android 17: audited in [`docs/port/platform.md`](docs/port/platform.md) (not built; app freezer and camera, display patches are listed there)
 - [ ] SELinux rules
-- [ ] Extraction scripts for proprietary files
+- [ ] Extraction scripts for proprietary files: vendor files are prebuilt; `tools/talkman-vendor-files.py` checks them and adds Wi-Fi and NFC (camera and sensor files not covered)
 
 `README-talkman.md` lists what the community base already changed for the Lumia 950 and what it still lacks.
 
