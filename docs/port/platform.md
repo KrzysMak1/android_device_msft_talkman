@@ -82,6 +82,8 @@ python3 tools/check-copy-sources.py --vendor ../../../vendor/msft/talkman
 
 Doubtful, not changed (no proof that 24 is wrong):
 
+- `manifest.xml` has `target-level="5"`, while the oldest compatibility matrix in the pinned
+  `hardware/interfaces` is level 7. The VINTF check of the build may complain.
 - `boot_cpus=0-3` (19.1: `0-5`); the power script brings cpu4-5 up.
 - No `androidboot.usbconfigfs=0`; the USB script uses `android_usb`. Check if adb does not appear.
 - `write /sys/bus/i2c/devices/2-0020/check_fw` in init is a bullhead leftover; the 950 touch is on `i2c-1`.
