@@ -1,0 +1,159 @@
+--- a/camera/QCamera2/HAL/QCamera2HWI.cpp
++++ b/camera/QCamera2/HAL/QCamera2HWI.cpp
+@@ -2854 +2854 @@
+-    if( !tmp.isEmpty() &&
++    if( !tmp.empty() &&
+@@ -2858 +2858 @@
+-        memcpy(aeBracket.values, tmp.string(), tmp.length() - 1);
++        memcpy(aeBracket.values, tmp.c_str(), tmp.length() - 1);
+@@ -4323 +4323 @@
+-        strlcpy(strParams, str.string(), str.length()+1);
++        strlcpy(strParams, str.c_str(), str.length()+1);
+@@ -4589,2 +4589,2 @@
+-    dprintf(fd, "\n Configuration: %s", mParameters.dump().string());
+-    dprintf(fd, "\n State Information: %s", m_stateMachine.dump().string());
++    dprintf(fd, "\n Configuration: %s", mParameters.dump().c_str());
++    dprintf(fd, "\n State Information: %s", m_stateMachine.dump().c_str());
+@@ -7608 +7608 @@
+-                (uint32_t)(dateTime.length() + 1), (void *)dateTime.string());
++                (uint32_t)(dateTime.length() + 1), (void *)dateTime.c_str());
+@@ -7610 +7610 @@
+-                (uint32_t)(dateTime.length() + 1), (void *)dateTime.string());
++                (uint32_t)(dateTime.length() + 1), (void *)dateTime.c_str());
+@@ -7612 +7612 @@
+-                (uint32_t)(dateTime.length() + 1), (void *)dateTime.string());
++                (uint32_t)(dateTime.length() + 1), (void *)dateTime.c_str());
+@@ -7614 +7614 @@
+-                (uint32_t)(subSecTime.length() + 1), (void *)subSecTime.string());
++                (uint32_t)(subSecTime.length() + 1), (void *)subSecTime.c_str());
+@@ -7616 +7616 @@
+-                (uint32_t)(subSecTime.length() + 1), (void *)subSecTime.string());
++                (uint32_t)(subSecTime.length() + 1), (void *)subSecTime.c_str());
+@@ -7618 +7618 @@
+-                (uint32_t)(subSecTime.length() + 1), (void *)subSecTime.string());
++                (uint32_t)(subSecTime.length() + 1), (void *)subSecTime.c_str());
+--- a/camera/QCamera2/HAL/QCamera2HWICallbacks.cpp
++++ b/camera/QCamera2/HAL/QCamera2HWICallbacks.cpp
+@@ -2067 +2067 @@
+-            int file_fd = open(filePath.string(), O_RDWR | O_CREAT, 0777);
++            int file_fd = open(filePath.c_str(), O_RDWR | O_CREAT, 0777);
+@@ -2237 +2237 @@
+-                    int file_fd = open(filePath.string(), O_RDWR | O_CREAT, 0777);
++                    int file_fd = open(filePath.c_str(), O_RDWR | O_CREAT, 0777);
+@@ -2263 +2263 @@
+-                        strlcpy(m_BackendFileName, filePath.string(), QCAMERA_MAX_FILEPATH_LENGTH);
++                        strlcpy(m_BackendFileName, filePath.c_str(), QCAMERA_MAX_FILEPATH_LENGTH);
+--- a/camera/QCamera2/HAL/QCameraParameters.cpp
++++ b/camera/QCamera2/HAL/QCameraParameters.cpp
+@@ -4671,2 +4671,2 @@
+-        set(KEY_SUPPORTED_PREVIEW_SIZES, previewSizeValues.string());
+-        CDBG_HIGH("%s: supported preview sizes: %s", __func__, previewSizeValues.string());
++        set(KEY_SUPPORTED_PREVIEW_SIZES, previewSizeValues.c_str());
++        CDBG_HIGH("%s: supported preview sizes: %s", __func__, previewSizeValues.c_str());
+@@ -4685,2 +4685,2 @@
+-        set(KEY_SUPPORTED_VIDEO_SIZES, videoSizeValues.string());
+-        CDBG_HIGH("%s: supported video sizes: %s", __func__, videoSizeValues.string());
++        set(KEY_SUPPORTED_VIDEO_SIZES, videoSizeValues.c_str());
++        CDBG_HIGH("%s: supported video sizes: %s", __func__, videoSizeValues.c_str());
+@@ -4693 +4693 @@
+-        set(KEY_PREFERRED_PREVIEW_SIZE_FOR_VIDEO, vSize.string());
++        set(KEY_PREFERRED_PREVIEW_SIZE_FOR_VIDEO, vSize.c_str());
+@@ -4703,2 +4703,2 @@
+-        set(KEY_SUPPORTED_PICTURE_SIZES, pictureSizeValues.string());
+-        CDBG_HIGH("%s: supported pic sizes: %s", __func__, pictureSizeValues.string());
++        set(KEY_SUPPORTED_PICTURE_SIZES, pictureSizeValues.c_str());
++        CDBG_HIGH("%s: supported pic sizes: %s", __func__, pictureSizeValues.c_str());
+@@ -4725,2 +4725,2 @@
+-            set(KEY_SUPPORTED_PICTURE_SIZES, pictureSizeValues.string());
+-            CDBG_HIGH("%s: scaled supported pic sizes: %s", __func__, pictureSizeValues.string());
++            set(KEY_SUPPORTED_PICTURE_SIZES, pictureSizeValues.c_str());
++            CDBG_HIGH("%s: scaled supported pic sizes: %s", __func__, pictureSizeValues.c_str());
+@@ -4739 +4739 @@
+-    set(KEY_SUPPORTED_JPEG_THUMBNAIL_SIZES, thumbnailSizeValues.string());
++    set(KEY_SUPPORTED_JPEG_THUMBNAIL_SIZES, thumbnailSizeValues.c_str());
+@@ -4750,2 +4750,2 @@
+-        set(KEY_QC_SUPPORTED_LIVESNAPSHOT_SIZES, liveSnpashotSizeValues.string());
+-        CDBG("%s: supported live snapshot sizes: %s", __func__, liveSnpashotSizeValues.string());
++        set(KEY_QC_SUPPORTED_LIVESNAPSHOT_SIZES, liveSnpashotSizeValues.c_str());
++        CDBG("%s: supported live snapshot sizes: %s", __func__, liveSnpashotSizeValues.c_str());
+@@ -4762 +4762 @@
+-    set(KEY_SUPPORTED_PREVIEW_FORMATS, previewFormatValues.string());
++    set(KEY_SUPPORTED_PREVIEW_FORMATS, previewFormatValues.c_str());
+@@ -4776 +4776 @@
+-    if (str.string() != NULL) {
++    if (str.c_str() != NULL) {
+@@ -4781 +4781 @@
+-    set(KEY_SUPPORTED_PICTURE_FORMATS, pictureTypeValues.string());
++    set(KEY_SUPPORTED_PICTURE_FORMATS, pictureTypeValues.c_str());
+@@ -4803 +4803 @@
+-        set(KEY_SUPPORTED_PREVIEW_FPS_RANGE, fpsRangeValues.string());
++        set(KEY_SUPPORTED_PREVIEW_FPS_RANGE, fpsRangeValues.c_str());
+@@ -4815,2 +4815,2 @@
+-        set(KEY_SUPPORTED_PREVIEW_FRAME_RATES, fpsValues.string());
+-        CDBG_HIGH("%s: supported fps rates: %s", __func__, fpsValues.string());
++        set(KEY_SUPPORTED_PREVIEW_FRAME_RATES, fpsValues.c_str());
++        CDBG_HIGH("%s: supported fps rates: %s", __func__, fpsValues.c_str());
+@@ -4905 +4905 @@
+-    set(KEY_QC_SUPPORTED_MANUAL_FOCUS_MODES, manualFocusModes.string());
++    set(KEY_QC_SUPPORTED_MANUAL_FOCUS_MODES, manualFocusModes.c_str());
+@@ -4943 +4943 @@
+-    set(KEY_QC_SUPPORTED_AUTO_EXPOSURE, autoExposureValues.string());
++    set(KEY_QC_SUPPORTED_AUTO_EXPOSURE, autoExposureValues.c_str());
+@@ -5004 +5004 @@
+-    set(KEY_QC_SUPPORTED_MANUAL_WB_MODES, manualWBModes.string());
++    set(KEY_QC_SUPPORTED_MANUAL_WB_MODES, manualWBModes.c_str());
+@@ -5037 +5037 @@
+-                __func__, flashValues.string());
++                __func__, flashValues.c_str());
+@@ -5122 +5122 @@
+-    set(KEY_QC_SUPPORTED_MANUAL_EXPOSURE_MODES, manualExpModes.string());
++    set(KEY_QC_SUPPORTED_MANUAL_EXPOSURE_MODES, manualExpModes.c_str());
+@@ -5130 +5130 @@
+-    set(KEY_QC_SUPPORTED_VIDEO_HIGH_FRAME_RATE_MODES, hfrValues.string());
++    set(KEY_QC_SUPPORTED_VIDEO_HIGH_FRAME_RATE_MODES, hfrValues.c_str());
+@@ -5136,2 +5136,2 @@
+-    set(KEY_QC_SUPPORTED_HFR_SIZES, hfrSizeValues.string());
+-    CDBG("HFR values %s HFR Sizes = %s", hfrValues.string(), hfrSizeValues.string());
++    set(KEY_QC_SUPPORTED_HFR_SIZES, hfrSizeValues.c_str());
++    CDBG("HFR values %s HFR Sizes = %s", hfrValues.c_str(), hfrSizeValues.c_str());
+@@ -5269 +5269 @@
+-    set(KEY_QC_SUPPORTED_DENOISE, denoiseValues.string());
++    set(KEY_QC_SUPPORTED_DENOISE, denoiseValues.c_str());
+@@ -5464 +5464 @@
+-    set(KEY_QC_SUPPORTED_VIDEO_ROTATION_VALUES, videoRotationValues.string());
++    set(KEY_QC_SUPPORTED_VIDEO_ROTATION_VALUES, videoRotationValues.c_str());
+@@ -9996,2 +9996,2 @@
+-    CDBG_HIGH("%s: setting KEY_FOCUS_DISTANCES as %s", __FUNCTION__, str.string());
+-    set(QCameraParameters::KEY_FOCUS_DISTANCES, str.string());
++    CDBG_HIGH("%s: setting KEY_FOCUS_DISTANCES as %s", __FUNCTION__, str.c_str());
++    set(QCameraParameters::KEY_FOCUS_DISTANCES, str.c_str());
+--- a/camera/QCamera2/HAL/QCameraPostProc.cpp
++++ b/camera/QCamera2/HAL/QCameraPostProc.cpp
+@@ -1360 +1360 @@
+-            int rc = unlink(unlinkPath.string());
++            int rc = unlink(unlinkPath.c_str());
+--- a/camera/QCamera2/HAL3/QCamera3HWI.cpp
++++ b/camera/QCamera2/HAL3/QCamera3HWI.cpp
+@@ -4850 +4850 @@
+-        int file_fd = open(filePath.string(), O_RDWR | O_CREAT, 0777);
++        int file_fd = open(filePath.c_str(), O_RDWR | O_CREAT, 0777);
+--- a/camera/QCamera2/HAL3/QCamera3Channel.cpp
++++ b/camera/QCamera2/HAL3/QCamera3Channel.cpp
+@@ -2660 +2660 @@
+-                (uint32_t)(dateTime.length() + 1), (void *)dateTime.string());
++                (uint32_t)(dateTime.length() + 1), (void *)dateTime.c_str());
+@@ -2662 +2662 @@
+-                (uint32_t)(dateTime.length() + 1), (void *)dateTime.string());
++                (uint32_t)(dateTime.length() + 1), (void *)dateTime.c_str());
+@@ -2664 +2664 @@
+-                (uint32_t)(dateTime.length() + 1), (void *)dateTime.string());
++                (uint32_t)(dateTime.length() + 1), (void *)dateTime.c_str());
+@@ -2666 +2666 @@
+-                (uint32_t)(subsecTime.length() + 1), (void *)subsecTime.string());
++                (uint32_t)(subsecTime.length() + 1), (void *)subsecTime.c_str());
+@@ -2668 +2668 @@
+-                (uint32_t)(subsecTime.length() + 1), (void *)subsecTime.string());
++                (uint32_t)(subsecTime.length() + 1), (void *)subsecTime.c_str());
+@@ -2670 +2670 @@
+-                (uint32_t)(subsecTime.length() + 1), (void *)subsecTime.string());
++                (uint32_t)(subsecTime.length() + 1), (void *)subsecTime.c_str());

@@ -1,0 +1,96 @@
+# Stage the 19.1 Clark camera sources for an R1 object check
+
+This is **not** a camera backend switch. The stock 24 product, its Angler
+vendor, split camera app and manifest are unchanged. Stage in a new scratch
+directory, not over the device tree. No vendor firmware, APK, generated table
+or object belongs in Git.
+
+```sh
+TOOL="$DEVICE24/tools/clark-camera"
+python3 "$TOOL/prepare.py" --repo "$LOCAL_DEVICE_REPO" \
+  --vendor-mk "$CLARK_VENDOR/talkman-camera-xml.mk" --out "$WORK/staged" \
+  --owner-include "$OWNER_GENERATED_INCLUDES"
+
+python3 "$TOOL/compile-objects.py" --stage "$WORK/staged" --android "$ANDROID_BUILD_TOP" \
+  --kernel-include "$KERNEL_OUT/usr/include" --clang "$CLANG" \
+  --owner-include "$OWNER_GENERATED_INCLUDES" --relocatable-linker "$LD_LLD" --platform-companions \
+  --out "$WORK/objects"
+```
+
+* The local Git repository must already contain
+  `f076a41f20280b1245ff5394fb38c4a926066720`. The stage reads only tracked
+  source/build text from that commit, applies a commit-specific patch in
+  isolation, and checks the declared camera family against the supplied
+  vendor makefile(s). Repeat `--vendor-mk` for additional selected fragments.
+  Angler, two producers of the same core file, or unknown camera declarations
+  are rejected. This does **not** validate names against the installed ELF bytes.
+* All donor makefiles are inert `*.mk.source` files. The staged code cannot
+  register competing modules. No proprietary inputs are copied. The prerequisite
+  `talkman_yboost_curve.h` is generated locally by the baseline extractor.
+  Without `--owner-include`, the stage returns **3** after writing the public
+  candidate; the object check reports the blocked translation unit without
+  substituting a made-up curve. For an owner-assisted compilation put only
+  the real generated header in a dedicated directory (no symlinks). The
+  compiler verifies it against the baseline public manifest, makes it
+  visible only to QCamera3Channel and prints no object hashes in this mode.
+  The verifier first checks the exact public staging inventory and bytes,
+  rejecting modified includes, traversing, symlinked or colliding source entries.
+  Nothing overwrites an existing output tree.
+* The compatibility patch changes the obsolete `android::String8::string()` and
+  `isEmpty()` calls to `c_str()` and `empty()`. It does not change the Clark
+  metadata protocol, register settings, tuning, flash, or Android security rules.
+* The object check uses the *actual* source lists for the three modules, the
+  selected kernel's exported CAF/V4L2/ION UAPIs and R1 platform headers.
+  It rejects non-ARM32 objects, writes its output privately and keeps going
+  after a compiler error so missing dependencies are visible. `--relocatable-linker`
+  is optional; when set it additionally runs `ld.lld -r` once per complete
+  module and checks its expected symbols using `readelf`. It never links a
+  fabricated shared library or supplies stub symbols.
+* `--platform-companions` is a second, explicit check. It compiles the three
+  reviewed R1 `frameworks/av/camera` sources already selected by the 24 HAL's
+  build fragment: CameraMetadata, CameraParameters and VendorTagDescriptor.
+  Their source pins are checked before compiling. They are added **only**
+  to a second HAL relocatable group, not to the camera or JPEG interface modules.
+* The Clark sensor loader also requires `libtalkman_sensor_ack`. The stage
+  includes its source unchanged and compiles it as a separate module. It
+  observes completed sensor calls; failures are not reported as successful.
+  The legacy daemon separately requires `libtalkman_camera_compat`; no
+  supported implementation of that runtime dependency has been qualified.
+  It is not staged, and an empty library with the right name is not a fix.
+
+## What was measured
+
+Source pins: device 24 `7315bed` (its R1 manifest), kernel `8acdafb`,
+Bionic `ff3bb04`, system/core `65d661b`, system/logging `336e170`,
+libhardware `d7f1327`, frameworks/av `a4cbc7e`, frameworks/native
+`2366c0f`, system/media `f150131`, CAF display `547dcd0` and media
+`e76c745`. The ARM C++ headers and configuration are the platform variant of
+`clang-r584948` from `android-17.0.0_r1`. The isolated cross-compiler/linker
+used for these counts were Clang/LLD 19.1.7, target
+`armv7a-linux-androideabi37`, not a full Soong invocation.
+
+| Independent module | Public inputs only | With verified local tuning header | Relocatable group's definitions; unresolved external names |
+|---|---:|---:|---|
+| `libmmcamera_interface` | 6/6 C | 6/6 | `camera_open`, `get_num_of_cameras`; 45 |
+| `libmmjpeg_interface` | 7/7 C | 7/7 | `jpeg_open`; 47 |
+| `camera.msm8992` | 21/22 C++ | 22/22 | `HMI`; 342 |
+| Additional `libtalkman_sensor_ack` | 1/1 C | 1/1 | `talkman_sensor_ack_latest_v1`; 34 |
+
+With public inputs only, the missing header stops `HAL3/QCamera3Channel.cpp`.
+The local run validated the generated header against the baseline extractor's
+public manifest. No tuning material is included here.
+
+All three R1 platform companion objects compiled separately. The second HAL
+group retained `HMI`: their actual definitions satisfied 155 of the original
+342 unresolved symbol names (17 metadata and 138 camera parameters). They
+introduced 72 other unresolved names, leaving **259**. VendorTagDescriptor
+is a companion, not a direct provider of one of those 155 names. This is not a
+valid reason to add the system `libcamera_client` to a vendor process.
+
+**The product link is not ready.** A compatible implementation of the
+daemon's remaining runtime dependency is needed. Also still required:
+actual shared-library and vendor-namespace linking (in
+particular the CameraMetadata/CameraParameters integration), verified Clark
+daemon/sensor/OEM packaging, a 24 product build, provider startup, and RM-1104
+tests of images, autofocus, DNG, video and flash. Passing all 35 object
+compilations or all three relocatable links does not establish hardware parity.
