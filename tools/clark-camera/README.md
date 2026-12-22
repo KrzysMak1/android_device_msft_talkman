@@ -136,3 +136,33 @@ daemon/sensor/OEM packaging, a 24 product build, provider startup, and RM-1104
 tests of images, autofocus, DNG, video and flash. Passing the 35 core object
 compilations, the five additional objects or the six relocatable links does
 not establish hardware parity.
+
+## Separate Talkman sensor source check
+
+`qualify-sensors.py` checks the **selected 19.1 Clark** sensor source, not
+24's optional Angler sensor stack. It reads pinned Git source files and the
+real Android.mk source lists/flags. The two rear source-selection variables
+are on in 19.1 BoardConfig. It first rejects non-Clark vendor declarations
+and cross-compiles a public, ARM32 descriptor-layout witness: the two
+families' descriptor sizes, tuning field offsets and exposure field offsets
+differ. The Angler header is used only for that witness, not by any Clark TU.
+
+```sh
+python3 "$TOOL/qualify-sensors.py" --repo "$LOCAL_DEVICE_REPO" \
+  --vendor-mk "$CLARK_VENDOR/talkman-camera-xml.mk" --android "$ANDROID_BUILD_TOP" \
+  --kernel-include "$KERNEL_OUT/usr/include" \
+  --toolchain "$ANDROID_BUILD_TOP/prebuilts/clang/host/linux-x86/clang-r596125" \
+  --rear-header "$LOCAL_GENERATED/pdaf_dcc_regs.h" \
+  --front-header "$LOCAL_GENERATED/ducati_dcc_tables.h" --out "$PRIVATE_WORK/sensor-objects"
+```
+
+The optional front and rear headers must match the donor's public extraction
+manifest. Only the matching TU(s) see one dedicated include directory.
+Neither header is copied. Do not share the private output directory:
+objects may incorporate local data. The summary emits no object hashes.
+With no owner headers 3/6 compile (rear geometry, BU24210 actuator driver and
+camcorder profile); adding only the rear enables two more and adding only
+the front enables one more. With both, **6/6 passed**. The still-camera
+actuator profile is selected as a prebuilt, so it is excluded; optional
+Hill flash is not a default and is not included in this count. These checks
+do not validate a final DSO or the phone's focus, image output or flash.
