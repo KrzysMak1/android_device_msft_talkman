@@ -12,6 +12,7 @@
 #include <mutex>
 #include <thread>
 #include "RadioConfig.h"
+#include "SlotConfig.h"
 #include <android/hardware/radio/1.0/types.h>
 #include <cutils/properties.h>
 
@@ -81,8 +82,12 @@ Return<void> RadioConfig::getSimSlotsStatus(int32_t serial) {
 }
 
 Return<void> RadioConfig::setSimSlotsMapping(int32_t serial,
-                                             const hidl_vec<uint32_t>& /* slotMap */) {
-    mRadioConfigResponse->setSimSlotsMappingResponse(responseInfo(serial));
+                                             const hidl_vec<uint32_t>& slotMap) {
+    // This backend reports fixed logical-to-physical slots in getSimSlotsStatus.
+    // A permutation may be valid on other devices, but cannot be applied here.
+    const auto error = talkman::hasFixedSlotMapping(simSlotCount(), slotMap)
+            ? RadioError::NONE : RadioError::INVALID_ARGUMENTS;
+    mRadioConfigResponse->setSimSlotsMappingResponse(responseInfo(serial, error));
     return Void();
 }
 
@@ -186,7 +191,13 @@ static void watchPendingDataSlot() {
 }
 
 Return<void> RadioConfig::setPreferredDataModem(int32_t serial, uint8_t modemId) {
-    if (simSlotCount() > 1) {
+    const uint32_t slots = simSlotCount();
+    if (!talkman::isAdvertisedModem(slots, modemId)) {
+        mRadioConfigResponse->setPreferredDataModemResponse(
+                responseInfo(serial, RadioError::INVALID_ARGUMENTS));
+        return Void();
+    }
+    if (slots > 1) {
         std::unique_lock<std::mutex> lock(gPendingLock);
         if (callInProgress()) {
             gPendingModem = modemId;
@@ -205,8 +216,11 @@ Return<void> RadioConfig::setPreferredDataModem(int32_t serial, uint8_t modemId)
 }
 
 Return<void> RadioConfig::setModemsConfig(int32_t serial,
-                                          const V1_1::ModemsConfig& /* modemsConfig */) {
-    mRadioConfigResponse->setModemsConfigResponse(responseInfo(serial));
+                                          const V1_1::ModemsConfig& modemsConfig) {
+    // The device configuration fixes the live modem count; no resize takes place.
+    const auto error = talkman::hasLiveModemCount(simSlotCount(), modemsConfig.numOfLiveModems)
+            ? RadioError::NONE : RadioError::REQUEST_NOT_SUPPORTED;
+    mRadioConfigResponse->setModemsConfigResponse(responseInfo(serial, error));
     return Void();
 }
 

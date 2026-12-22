@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: Apache-2.0
+// The stock 2.1 service loads a 2.0-prefixed passthrough implementation.
+cc_library_shared {
+    name: "android.hardware.health@2.1-impl-talkman",
+    stem: "android.hardware.health@2.0-impl-2.1-talkman",
+    overrides: ["android.hardware.health@2.1-impl"],
+    vendor: true,
+    recovery_available: true,
+    defaults: ["android.hardware.health@2.1-impl-defaults"],
+    srcs: ["DesignCapacity.cpp", "HealthImpl.cpp"],
+}
