@@ -13,3 +13,6 @@ vendor.power.                      u:object_r:vendor_power_prop:s0
 
 # USB OTG switch (CitymanParts): host role on the USB-C port
 vendor.cityman.otg                 u:object_r:vendor_otg_prop:s0 exact bool
+
+# Motion sensor step counter switch (sensors/README.md)
+persist.vendor.sensors.talkman.steps  u:object_r:vendor_talkman_sensors_prop:s0 exact bool

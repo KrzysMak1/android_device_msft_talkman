@@ -51,3 +51,6 @@ allow system_server crash_dump:process getpgid;
 allow system_server sysfs_leds:file write;
 
 binder_call(system_server, hal_camera_default)
+
+# The passthrough sensors HAL reads its step counter switch.
+get_prop(system_server, vendor_talkman_sensors_prop)
