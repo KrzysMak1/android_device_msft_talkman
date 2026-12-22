@@ -16,6 +16,19 @@ on post-fs-data
     mkdir /data/vendor/camera 0770 camera camera
 
 on boot
+    # Flash and torch nodes written by the HAL in the camera provider.
+    chown system camera /sys/class/leds/led:flash_0/brightness
+    chown system camera /sys/class/leds/led:flash_1/brightness
+    chown system camera /sys/class/leds/led:flash_torch/brightness
+    chown system camera /sys/class/leds/led:torch_0/brightness
+    chown system camera /sys/class/leds/led:torch_1/brightness
+    chown system camera /sys/class/leds/flash-torch/brightness
+    chmod 0660 /sys/class/leds/led:flash_0/brightness
+    chmod 0660 /sys/class/leds/led:flash_1/brightness
+    chmod 0660 /sys/class/leds/led:flash_torch/brightness
+    chmod 0660 /sys/class/leds/led:torch_0/brightness
+    chmod 0660 /sys/class/leds/led:torch_1/brightness
+    chmod 0660 /sys/class/leds/flash-torch/brightness
     # The ARC temperature worker owns IMX230 sampling. The legacy kernel
     # sampler stays at its module default (off).
     start qcamerasvr
@@ -68,22 +81,3 @@ on property:persist.vendor.camera.talkman.re16.arcworker=0 && property:vendor.ca
     write /sys/devices/system/cpu/cpu4/cpufreq/scaling_min_freq 384000
     write /sys/class/kgsl/kgsl-3d0/min_pwrlevel 5
     setprop vendor.camera.talkman.arcboost 0
-
-# Crash/stop recovery only when boost was actually active (arcboost=1).
-on property:vendor.camera.talkman.arcboost=1 && property:init.svc.talkman-icarosd=restarting
-    write /sys/devices/system/cpu/cpu0/cpufreq/scaling_min_freq 384000
-    write /sys/devices/system/cpu/cpu4/cpufreq/scaling_min_freq 384000
-    write /sys/class/kgsl/kgsl-3d0/min_pwrlevel 5
-    setprop vendor.camera.talkman.arcboost 0
-
-on property:vendor.camera.talkman.arcboost=1 && property:init.svc.talkman-icarosd=stopped
-    write /sys/devices/system/cpu/cpu0/cpufreq/scaling_min_freq 384000
-    write /sys/devices/system/cpu/cpu4/cpufreq/scaling_min_freq 384000
-    write /sys/class/kgsl/kgsl-3d0/min_pwrlevel 5
-    setprop vendor.camera.talkman.arcboost 0
-
-on property:init.svc.media=restarting
-    restart qcamerasvr
-
-on property:init.svc.servicemanager=restarting
-    restart qcamerasvr

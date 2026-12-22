@@ -172,6 +172,27 @@ PRODUCT_PACKAGES += \
 PRODUCT_PACKAGES += \
     Arco
 
+# Camera. One family only (camera-family.mk, docs/port/camera.md); everything
+# down to the endif after vendor.qti.hardware.camera.device is the angler one.
+include $(LOCAL_PATH)/camera-family.mk
+ifeq ($(TALKMAN_CAMERA_FAMILY),clark)
+include $(LOCAL_PATH)/camera-clark/device-camera.mk
+else
+PRODUCT_PACKAGES += init.talkman.camera.rc
+# Angler camera defaults (moved from system.prop; the clark ones differ).
+# CDS=Off: no chroma downsampling; with it, low-light front camera photos came
+# out green except one quarter (6-7/11/2026, ISO above ~1000 in auto).
+# disablehaf=7: no hybrid AF source on this module; left on, continuous AF never
+# leaves its init state and the lens stays at the far end (15/11/2026).
+PRODUCT_SYSTEM_PROPERTIES += \
+    persist.camera.eis.enable=0 \
+    persist.camera.is_type=4 \
+    persist.camera.tnr.preview=0 \
+    persist.camera.tnr.video=0 \
+    persist.camera.HAL3.enabled=1 \
+    persist.camera.CDS=Off \
+    persist.camera.stats.disablehaf=7
+
 # Camera
 # Enable in a dedicated camera image after offline ABI checks and phone-test
 # coordination. The module can always be built explicitly with m.
@@ -256,6 +277,7 @@ PRODUCT_PACKAGES += \
 
 PRODUCT_PACKAGES += \
     vendor.qti.hardware.camera.device@1.0
+endif
 
 # Display
 PRODUCT_PACKAGES += \

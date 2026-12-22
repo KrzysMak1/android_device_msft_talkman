@@ -138,8 +138,13 @@ WCNSS_FILTER_USES_SIBS := true
 
 # Camera
 BOARD_QTI_CAMERA_32BIT_ONLY := true
+include $(DEVICE_PATH)/camera-family.mk
+ifeq ($(TALKMAN_CAMERA_FAMILY),clark)
+include $(DEVICE_PATH)/camera-clark/BoardConfigCamera.mk
+else
 TARGET_PROCESS_SDK_VERSION_OVERRIDE += \
     /vendor/bin/mm-qcamera-daemon=27
+endif
 # Camera module tuning files (DCC) in the vendor tree, read at build time by
 # camera-sensors/*/generate-*.py. The environment can point them elsewhere.
 CITYMAN_CAMERA_DCC_DIR ?= vendor/msft/talkman/camera-dcc

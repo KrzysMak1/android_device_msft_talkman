@@ -33,23 +33,7 @@ bluetooth.enable_timeout_ms=12000
 bluetooth.hfp.wbs.supported=false
 
 # Camera
-persist.camera.eis.enable=0
-persist.camera.is_type=4
-persist.camera.tnr.preview=0
-persist.camera.tnr.video=0
-persist.camera.HAL3.enabled=1
-# No chroma downsampling (CDS). In low light the ISP halves the chroma in both
-# directions and the snapshot path does not scale it back: front camera photos
-# came out green except one quarter (6-7/11/2026, ISO above ~1000 in auto).
-persist.camera.CDS=Off
-# Rear autofocus: with the hybrid AF algorithms (laser, phase detect, depth)
-# left on, the continuous AF never leaves its init state ("CAF Init. Use Algo 7
-# to find peak first!" on every frame), the lens stays at the far end of its
-# travel and a tap never starts a search ("AF Inactive. Initialize first!").
-# This module has no hybrid source, so switch them all off (bit mask 1|2|4,
-# read by the 3A library at AF start; measured 15/11/2026: with it off a tap
-# moves the lens and the shot is sharp, with it on the lens stays at 268).
-persist.camera.stats.disablehaf=7
+# Camera family defaults are set in device.mk and camera-clark/device-camera.mk.
 ro.camera.notify_nfc=1
 
 # Configstore
