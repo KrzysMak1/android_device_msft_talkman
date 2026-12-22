@@ -36,15 +36,17 @@ the kernel (`Image.gz-dtb` has both DTBs) and the blobs. What changes on the Lum
 
 ## To do before a first build and boot
 
-- Kernel DT (`msm8992-mmo-talkman.dts`, `msm8992-chi.dtsi`): the camera nodes are still the Qualcomm MTP ones
-  (`msm8992-camera-sensor-mtp.dtsi`), not the Lumia IMX230, front and iris sensors of `camera-cityman.dtsi`. The
+- Kernel DT (`msm8992-mmo-talkman.dts`, `msm8992-chi.dtsi`): the
   TAS2553 speaker amplifier is in `common/audio.dtsi`, but the Q6 Quaternary MI2S speaker DAI that the cityman adds
-  in `cityman-audio.dtsi` is missing. Check Wi-Fi on RC0 (`&pcie0`) and the Duke panel.
+  in `cityman-audio.dtsi` is missing. Check Wi-Fi on RC0 (`&pcie0`) and the Duke panel. The camera nodes are no longer
+  the Qualcomm MTP ones: `msm8992-chi.dtsi` includes `common/talkman-camera.dtsi` and the compat DTB carries the Lumia
+  sensors.
 - Audio: mixer paths and `audio_platform_info.xml` are the cityman ones (TAS2553 on Quaternary MI2S); the ACDB files
   are the Cityman ones. Talkman ACDB files and the speaker wiring are needed.
 - perfd: the vendor ships the MSM8994 perfd of the OnePlus 2; check that it handles two A57s, else go back to the
   MSM8992 one of bullhead.
-- Camera: rear module tuning, DCC and front sensor of the Lumia 950; flash and AF.
+- Camera: the Lumia 950 stack is in `camera-clark/` (`TALKMAN_CAMERA_FAMILY=clark`), not built or tested; see
+  [`docs/port/camera.md`](docs/port/camera.md).
 - Sensors: check I2C buses and addresses against the Lumia 950 DT (the HAL comes from the talkman one).
 - Display and touch: verify auto-brightness on the Duke panel, multitouch contact
   size, rotation and wake on a real phone. The framework lux/backlight curve and

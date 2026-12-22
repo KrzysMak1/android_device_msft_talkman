@@ -8,6 +8,14 @@ parameter count is 213 vs 192, and sensor exposure time is entry 143 vs 139.
 The vendor daemon and HAL exchange these identifiers; changing an enum to make
 the numbers agree is **not** a port.
 
+## State (2026-12-22)
+
+Steps 1 to 4 below are done in source: `camera-clark/`, selected with
+`TALKMAN_CAMERA_FAMILY=clark`, next to the unchanged Angler stack. Not built,
+not booted: step 2's build and link against a real tree, the check of the
+produced image and all of step 5 are open. Details, platform patches and the
+phone test order: [`docs/port/camera.md`](docs/port/camera.md).
+
 ## Early source check (no Android SDK or phone)
 
 From the Android source root, for the current 24 configuration:
