@@ -15,6 +15,14 @@ set -eu
 case "$1" in
     init) mkdir -p .repo/manifests ;;
     sync)
+        display=hardware/qcom-caf/msm8994/display
+        if [[ -n ${TALKMAN_TEST_DISPLAY_GIT:-} ]]; then
+            git clone -q --shared --no-checkout "$TALKMAN_TEST_DISPLAY_GIT" "$display"
+            git -C "$display" checkout -q --detach 547dcd0bbe974a3f7540f134de592e6687674bec
+        else
+            # No real pinned donor available. The local stage must reject this fixture.
+            mkdir -p "$display"
+        fi
         mkdir -p talkman-manifests/lineageos-24
         cp "$PATCH_STUB" talkman-manifests/lineageos-24/apply-patches.sh
         ;;
@@ -49,7 +57,12 @@ class SetupPatchStatusTest(unittest.TestCase):
             with self.subTest(status=status):
                 report = "SKIP  prj/0001.patch\n" + status + "prj/0002.patch"
                 result = self.run_setup(report)
-                self.assertEqual(result.returncode, 0, result.stderr)
+                if os.environ.get("TALKMAN_TEST_DISPLAY_GIT"):
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn("vsync-poll: applied", result.stdout)
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("vsync-poll:", result.stderr)
                 self.assertIn(report, result.stdout)
 
     def test_failure_even_if_followed_by_ok(self):

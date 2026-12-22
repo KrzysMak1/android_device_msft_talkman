@@ -1,0 +1,20 @@
+# Local msm8994 display fix
+
+`setup.sh` applies the VSync poll-table patch after the pinned external patch phase reports success. The only modified project is `hardware/qcom-caf/msm8994/display`; its history must include [`547dcd0`](https://github.com/dvg987/hardware_qcom_display/tree/547dcd0bbe974a3f7540f134de592e6687674bec). Exact contents of the old source (and absence of the new header) or exact contents of the already-updated pair are required. Unrelated upstream patches may remain in place. Unexpected source changes stop setup; do not overwrite them or refresh hashes without reviewing the display source.
+
+The [19.1 first-boot report, 2026-11-26](https://github.com/KrzysMak1/talkman-port-notes/blob/c886b756f8826f287242146bcd917c48a3765181/android-19-port/first-boot-20261126/README.md) records HWC aborting before the lock screen: Bionic saw one row of three `pollfd`s while the count covered 24 entries. This same two-dimensional table occurs in the selected 24 HAL. The patch passes a single flat table with the same display/event order, timeout and callback selection. Unopened entries have `fd=-1` and clear event bits; descriptor 0 remains valid. No compiler checks are disabled.
+
+## Offline regression tests
+
+From the device tree, point the fixtures at an existing local checkout of the public display project containing the pinned commit. Only disposable clones are modified. A host C++ compiler, Git and Python 3 are needed.
+
+```sh
+export TALKMAN_TEST_DISPLAY_GIT=/absolute/path/to/hardware_qcom_display
+python3 -B -m unittest discover -s manifests/tests -p 'test_*.py'
+```
+
+This runs the actual setup entry point with stubbed sync/third-party patch reporting, the real local HWC patch, rerun and conflict gates, and a 24-slot poll test on an ordinary pipe. Without a local donor, the setup test checks that an empty project is rejected and the donor tests are skipped.
+
+## Verification scope
+
+The complete changed `hwc_vsync.cpp` was compiled as ARM32 and ARM64 objects for API 37 using the Android 17 R1 `r596125` Clang 22.0.2 (build 15071444), its Android libc++ headers, Bionic, the device kernel UAPI and the selected display HAL headers, with `-O2 -D_FORTIFY_SOURCE=3`. The compiled call on both ABIs uses 24 entries (8 display slots × 3 events). This is not a full Soong HAL link or a boot/display test. The 19.1 observation is historical; a failure or a successful display on 24 has not been observed on a phone.
