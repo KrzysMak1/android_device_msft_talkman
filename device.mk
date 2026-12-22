@@ -447,6 +447,11 @@ PRODUCT_PACKAGES += \
     Tag \
     NfcNci
 
+include $(LOCAL_PATH)/nfc/owner-source.mk
+ifneq ($(_talkman_pn547_abi),)
+PRODUCT_PACKAGES += libpn547_fw
+endif
+
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/nfc/libnfc-nci.conf:$(TARGET_COPY_OUT_VENDOR)/etc/libnfc-nci.conf \
     $(LOCAL_PATH)/nfc/libnfc-nxp.conf:$(TARGET_COPY_OUT_VENDOR)/etc/libnfc-nxp.conf \

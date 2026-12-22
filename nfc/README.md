@@ -1,5 +1,7 @@
 # Cityman NFC configs
 
+For the optional Talkman build input and its host-only selector check, see [OWNER-BUILD.md](OWNER-BUILD.md).
+
 Kernel side lives in `android_kernel_mmo_msm8994` (`lineage-18.1-cityman`):
 `nq-nci` binds the PN547 on I²C6 as `/dev/pn547`.
 

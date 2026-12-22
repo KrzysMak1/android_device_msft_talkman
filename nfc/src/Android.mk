@@ -19,7 +19,15 @@ LOCAL_PATH := $(call my-dir)
 
 include $(CLEAR_VARS)
 
+include $(LOCAL_PATH)/../owner-source.mk
+ifneq ($(_talkman_pn547_abi),)
+LOCAL_SRC_FILES := owner-local/libpn547_fw.c
+# The legacy HAL opens one fixed filename, so install just its selected ABI.
+LOCAL_MULTILIB := $(_talkman_pn547_abi)
+LOCAL_VENDOR_MODULE := true
+else
 LOCAL_SRC_FILES := libpn547_fw.c
+endif
 LOCAL_MODULE := libpn547_fw
 LOCAL_MODULE_OWNER := nxp
 LOCAL_MODULE_PATH_32 := $(TARGET_OUT_VENDOR)/firmware
