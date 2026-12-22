@@ -52,7 +52,8 @@
          LIGHTS_ADJUSTABLE_BATTERY_LED_BRIGHTNESS = 128
          For example, a device with notification and battery lights that supports
          pulsating and RGB control would set this config to 75. -->
-    <integer name="config_deviceLightCapabilities">0</integer>
+    <!-- Talkman PMI8994 RGB notification (1), RGB battery (2), and battery indicator (64). -->
+    <integer name="config_deviceLightCapabilities">67</integer>
 
     <!-- Offer the proximity check on wake (against double taps in a pocket). -->
     <bool name="config_proximityCheckOnWake">true</bool>
