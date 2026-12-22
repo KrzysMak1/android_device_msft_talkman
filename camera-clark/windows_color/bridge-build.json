@@ -1,0 +1,24 @@
+{
+  "original_sha256": "a493231343ec0f132b8a4274b2310fd4698c21c45a58e6d3716557c42c0d658c",
+  "patched_sha256": "627bf8f060bcaacc93f5bcf945f2679c4b568b415f178a1adbb2fff4ae465c0f",
+  "helper_sha256": "4ecf27a1a861643f36e33bee58013203adf72638cf021c85e4071b18116bda1a",
+  "actual_entry": "0x3600",
+  "stub": "0xb000",
+  "got": "0xa000",
+  "symbols": {
+    "": 0,
+    "$d.1": 20,
+    "$t.0": 0,
+    "$t.2": 24,
+    "bridge_add_pc": 12,
+    "bridge_got_delta": 20,
+    "bridge_original": 24,
+    "bridge_return": 30,
+    "bridge_start": 0
+  },
+  "original_prologue": "f0b50f4685b0",
+  "trampoline": "0ff2140343f00103dff808c0fc44dcf800c06047f0effffff0b50f4685b0f8f7f2ba",
+  "branch_target_verified": "#0xb000",
+  "return_target_verified": "#0x3606",
+  "patch_after_final_layout": true
+}

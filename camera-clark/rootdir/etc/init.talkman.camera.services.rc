@@ -1,0 +1,16 @@
+# Clark camera actions that need system init (TALKMAN_CAMERA_FAMILY=clark).
+# The qcamerasvr restart on media/servicemanager restarts is in
+# init.cityman.services.rc for both families.
+
+# Crash/stop recovery only when boost was actually active (arcboost=1).
+on property:vendor.camera.talkman.arcboost=1 && property:init.svc.talkman-icarosd=restarting
+    write /sys/devices/system/cpu/cpu0/cpufreq/scaling_min_freq 384000
+    write /sys/devices/system/cpu/cpu4/cpufreq/scaling_min_freq 384000
+    write /sys/class/kgsl/kgsl-3d0/min_pwrlevel 5
+    setprop vendor.camera.talkman.arcboost 0
+
+on property:vendor.camera.talkman.arcboost=1 && property:init.svc.talkman-icarosd=stopped
+    write /sys/devices/system/cpu/cpu0/cpufreq/scaling_min_freq 384000
+    write /sys/devices/system/cpu/cpu4/cpufreq/scaling_min_freq 384000
+    write /sys/class/kgsl/kgsl-3d0/min_pwrlevel 5
+    setprop vendor.camera.talkman.arcboost 0

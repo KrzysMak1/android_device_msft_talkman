@@ -1,0 +1,1 @@
+#define TALKMAN_LSC_SCALE_OFFSET 0x6c78u

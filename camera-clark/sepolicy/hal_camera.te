@@ -1,0 +1,29 @@
+# TALKMAN_CAMERA_FAMILY=clark only (camera-clark/BoardConfigCamera.mk).
+# The HAL runs in the binderized provider (hal_camera_default). lineage-19.1
+# granted these to cameraserver, where its passthrough provider ran.
+unix_socket_connect(hal_camera_default, thermal, thermal-engine)
+
+allow hal_camera_default vendor_camera_data_file:dir create_dir_perms;
+allow hal_camera_default vendor_camera_data_file:file create_file_perms;
+
+allow hal_camera_default persist_file:dir search;
+allow hal_camera_default persist_camera_file:dir r_dir_perms;
+allow hal_camera_default persist_camera_file:file r_file_perms;
+
+allow hal_camera_default sysfs_camera:dir r_dir_perms;
+allow hal_camera_default sysfs_camera:file r_file_perms;
+allow hal_camera_default sysfs_leds:dir r_dir_perms;
+allow hal_camera_default sysfs_leds:file rw_file_perms;
+allow hal_camera_default sysfs_leds:lnk_file r_file_perms;
+
+# F4 GLES preview (HAL3) and the /proc/meminfo guard of the ZSL ring.
+allow hal_camera_default gpu_device:chr_file rw_file_perms;
+allow hal_camera_default proc_meminfo:file r_file_perms;
+
+# persist.camera.talkman.wineis / windowsaf: HIDL SensorService client with a
+# callback from system_server.
+allow hal_camera_default fwk_sensor_hwservice:hwservice_manager find;
+binder_call(hal_camera_default, system_server)
+
+allow hal_camera_default camera_config_file:dir r_dir_perms;
+allow hal_camera_default camera_config_file:file r_file_perms;

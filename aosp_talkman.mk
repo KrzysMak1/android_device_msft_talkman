@@ -39,7 +39,12 @@ PRODUCT_RESTRICT_VENDOR_FILES := false
 #PRODUCT_COPY_FILES += device/msft/talkman/fstab.aosp_talkman:root/fstab.talkman
 
 $(call inherit-product, device/msft/talkman/device.mk)
+include device/msft/talkman/camera-family.mk
+ifeq ($(TALKMAN_CAMERA_FAMILY),clark)
+$(call inherit-product, device/msft/talkman/camera-clark/clark-vendor.mk)
+else
 $(call inherit-product, vendor/msft/talkman/talkman-vendor.mk)
+endif
 
 # Device Fingerprint
 PRODUCT_BUILD_PROP_OVERRIDES += \

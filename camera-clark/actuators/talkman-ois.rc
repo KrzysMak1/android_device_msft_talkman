@@ -1,0 +1,23 @@
+# R05: Windows keeps the rear BU24210 OIS active for the viewfinder and stills
+# (DCC 0AEACA05 blocks 21/23: 0x0520=1, 0x0525=0xE0, 0x0521=0x02, 0x0520=2;
+# block 22 video uses 0x0521=0x06). talkman_eaca_ois_mode is applied by the
+# kernel actuator at the next camera open: 0 standby, 1 still/VF, 2 video.
+# persist.camera.talkman.ois overrides (0 disables).
+on boot
+    write /sys/module/msm_actuator/parameters/talkman_eaca_ois_mode 1
+    # Live run mode (1 viewfinder/still, 2 video) written by the camera
+    # daemon's original-AF bridge.
+    chown camera camera /sys/module/msm_actuator/parameters/talkman_eaca_ois_runtime
+    chmod 0664 /sys/module/msm_actuator/parameters/talkman_eaca_ois_runtime
+
+on property:persist.camera.talkman.ois=*
+    write /sys/module/msm_actuator/parameters/talkman_eaca_ois_mode ${persist.camera.talkman.ois}
+
+# F9 (H2): opt-in standby (0x0520=1 + poll 0x0524) on actuator power-down before
+# VAF L23 rail cut (matches Windows cam_drv_SMIApp_off 0x40C378..0x40C39a;
+# requires F9/pending/kernel-ois-powerdown-standby.patch, harmless no-op if absent).
+on property:persist.vendor.camera.talkman.re16.ois=1
+    write /sys/module/msm_actuator/parameters/talkman_eaca_ois_powerdown_standby 1
+
+on property:persist.vendor.camera.talkman.re16.ois=0
+    write /sys/module/msm_actuator/parameters/talkman_eaca_ois_powerdown_standby 0

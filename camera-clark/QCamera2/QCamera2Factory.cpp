@@ -1,0 +1,601 @@
+/* Copyright (c) 2012-2015, The Linux Foundataion. All rights reserved.
+*
+* Redistribution and use in source and binary forms, with or without
+* modification, are permitted provided that the following conditions are
+* met:
+*     * Redistributions of source code must retain the above copyright
+*       notice, this list of conditions and the following disclaimer.
+*     * Redistributions in binary form must reproduce the above
+*       copyright notice, this list of conditions and the following
+*       disclaimer in the documentation and/or other materials provided
+*       with the distribution.
+*     * Neither the name of The Linux Foundation nor the names of its
+*       contributors may be used to endorse or promote products derived
+*       from this software without specific prior written permission.
+*
+* THIS SOFTWARE IS PROVIDED "AS IS" AND ANY EXPRESS OR IMPLIED
+* WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF
+* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NON-INFRINGEMENT
+* ARE DISCLAIMED.  IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS
+* BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+* CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+* SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR
+* BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY,
+* WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE
+* OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN
+* IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+*
+*/
+
+#define LOG_TAG "QCamera2Factory"
+//#define LOG_NDEBUG 0
+
+#include <signal.h>
+#include <stdlib.h>
+#include <utils/Log.h>
+#include <utils/Errors.h>
+#include <hardware/camera.h>
+#include <hardware/camera3.h>
+
+#include "HAL/QCamera2HWI.h"
+#include "HAL3/QCamera3HWI.h"
+#include "HAL3/QCamera3VendorTags.h"
+#include "QCamera2Factory.h"
+#include "QCameraTorch.h"
+
+using namespace android;
+
+namespace qcamera {
+
+QCamera2Factory *gQCamera2Factory = NULL;
+
+/*===========================================================================
+ * FUNCTION   : QCamera2Factory
+ *
+ * DESCRIPTION: default constructor of QCamera2Factory
+ *
+ * PARAMETERS : none
+ *
+ * RETURN     : None
+ *==========================================================================*/
+QCamera2Factory::QCamera2Factory()
+{
+    /* The binderized provider talks to mm-qcamera-daemon over sockets and
+     * pipes. When the daemon closes a session first, a write must fail with
+     * EPIPE instead of killing the whole camera provider with SIGPIPE. */
+    signal(SIGPIPE, SIG_IGN);
+
+    // Static metadata is queried before provider publication. Only initialize
+    // HAL-local typed callbacks here; provider owns the high-level descriptor.
+    if (QCamera3VendorTags::Ops == nullptr) {
+        static vendor_tag_ops_t localVendorOps = {};
+        QCamera3VendorTags::get_vendor_tag_ops(&localVendorOps);
+    }
+    camera_info info;
+    mHalDescriptors = NULL;
+    mCallbacks = NULL;
+    mTorchOn = false;
+    mOpenCameras = 0;
+    pthread_mutex_init(&mTorchLock, NULL);
+    mNumOfCameras = get_num_of_cameras();
+    char prop[PROPERTY_VALUE_MAX];
+    property_get("persist.camera.HAL3.enabled", prop, "1");
+    int isHAL3Enabled = atoi(prop);
+
+    if ((mNumOfCameras > 0) && (mNumOfCameras <= MM_CAMERA_MAX_NUM_SENSORS)) {
+        mHalDescriptors = new hal_desc[mNumOfCameras];
+        if ( NULL != mHalDescriptors) {
+            uint32_t cameraId = 0;
+
+            for (int i = 0; i < mNumOfCameras ; i++, cameraId++) {
+                mHalDescriptors[i].cameraId = cameraId;
+                if (isHAL3Enabled) {
+                    mHalDescriptors[i].device_version = CAMERA_DEVICE_API_VERSION_3_0;
+                } else {
+                    mHalDescriptors[i].device_version = CAMERA_DEVICE_API_VERSION_1_0;
+                }
+                //Query camera at this point in order
+                //to avoid any delays during subsequent
+                //calls to 'getCameraInfo()'
+                getCameraInfo(i, &info);
+            }
+        } else {
+            ALOGE("%s: Not enough resources to allocate HAL descriptor table!",
+                  __func__);
+        }
+    } else {
+        ALOGE("%s: %d camera devices detected!", __func__, mNumOfCameras);
+    }
+}
+
+/*===========================================================================
+ * FUNCTION   : ~QCamera2Factory
+ *
+ * DESCRIPTION: deconstructor of QCamera2Factory
+ *
+ * PARAMETERS : none
+ *
+ * RETURN     : None
+ *==========================================================================*/
+QCamera2Factory::~QCamera2Factory()
+{
+    if ( NULL != mHalDescriptors ) {
+        delete [] mHalDescriptors;
+    }
+    pthread_mutex_destroy(&mTorchLock);
+}
+
+/*===========================================================================
+ * FUNCTION   : get_number_of_cameras
+ *
+ * DESCRIPTION: static function to query number of cameras detected
+ *
+ * PARAMETERS : none
+ *
+ * RETURN     : number of cameras detected
+ *==========================================================================*/
+int QCamera2Factory::get_number_of_cameras()
+{
+    if (!gQCamera2Factory) {
+        gQCamera2Factory = new QCamera2Factory();
+        if (!gQCamera2Factory) {
+            ALOGE("%s: Failed to allocate Camera2Factory object", __func__);
+            return 0;
+        }
+    }
+    return gQCamera2Factory->getNumberOfCameras();
+}
+
+/*===========================================================================
+ * FUNCTION   : get_camera_info
+ *
+ * DESCRIPTION: static function to query camera information with its ID
+ *
+ * PARAMETERS :
+ *   @camera_id : camera ID
+ *   @info      : ptr to camera info struct
+ *
+ * RETURN     : int32_t type of status
+ *              NO_ERROR  -- success
+ *              none-zero failure code
+ *==========================================================================*/
+int QCamera2Factory::get_camera_info(int camera_id, struct camera_info *info)
+{
+    return gQCamera2Factory->getCameraInfo(camera_id, info);
+}
+
+/*===========================================================================
+ * FUNCTION   : set_callbacks
+ *
+ * DESCRIPTION: static function to set callbacks function to camera module
+ *
+ * PARAMETERS :
+ *   @callbacks : ptr to callback functions
+ *
+ * RETURN     : NO_ERROR  -- success
+ *              none-zero failure code
+ *==========================================================================*/
+int QCamera2Factory::set_callbacks(const camera_module_callbacks_t *callbacks)
+{
+    return gQCamera2Factory->setCallbacks(callbacks);
+}
+
+/*===========================================================================
+ * FUNCTION   : open_legacy
+ *
+ * DESCRIPTION: Function to open older hal version implementation
+ *
+ * PARAMETERS :
+ *   @hw_device : ptr to struct storing camera hardware device info
+ *   @camera_id : camera ID
+ *   @halVersion: Based on camera_module_t.common.module_api_version
+ *
+ * RETURN     : 0  -- success
+ *              none-zero failure code
+ *==========================================================================*/
+int QCamera2Factory::open_legacy(const struct hw_module_t* module,
+            const char* id, uint32_t halVersion, struct hw_device_t** device)
+{
+    if (module != &HAL_MODULE_INFO_SYM.common) {
+        ALOGE("Invalid module. Trying to open %p, expect %p",
+            module, &HAL_MODULE_INFO_SYM.common);
+        return INVALID_OPERATION;
+    }
+    if (!id) {
+        ALOGE("Invalid camera id");
+        return BAD_VALUE;
+    }
+    return gQCamera2Factory->openLegacy(atoi(id), halVersion, device);
+}
+
+/*===========================================================================
+ * FUNCTION   : set_torch_mode
+ *
+ * DESCRIPTION: camera_module_t::set_torch_mode (module API 2.4). Drives the
+ *              led:flash_torch GPIO LED without opening the camera.
+ *
+ * PARAMETERS :
+ *   @camera_id : camera ID string
+ *   @enabled   : torch on/off
+ *
+ * RETURN     : 0        -- success
+ *              -ENOSYS  -- no torch LED on this board
+ *              -EBUSY   -- a camera device is open
+ *              -EINVAL  -- bad camera id
+ *==========================================================================*/
+int QCamera2Factory::set_torch_mode(const char* camera_id, bool enabled)
+{
+    if (!camera_id) {
+        ALOGE("%s: Invalid camera id", __func__);
+        return -EINVAL;
+    }
+    if (!gQCamera2Factory) {
+        ALOGE("%s: module not initialized", __func__);
+        return -ENODEV;
+    }
+    return gQCamera2Factory->setTorchMode(atoi(camera_id), enabled);
+}
+
+/*===========================================================================
+ * FUNCTION   : camera_device_closed
+ *
+ * DESCRIPTION: static hook called from the device close() implementations
+ *
+ * PARAMETERS :
+ *   @camera_id : camera ID
+ *
+ * RETURN     : none
+ *==========================================================================*/
+void QCamera2Factory::camera_device_closed(int camera_id)
+{
+    if (gQCamera2Factory) {
+        gQCamera2Factory->onCameraClosed(camera_id);
+    }
+}
+
+/*===========================================================================
+ * FUNCTION   : getNumberOfCameras
+ *
+ * DESCRIPTION: query number of cameras detected
+ *
+ * PARAMETERS : none
+ *
+ * RETURN     : number of cameras detected
+ *==========================================================================*/
+int QCamera2Factory::getNumberOfCameras()
+{
+    return mNumOfCameras;
+}
+
+/*===========================================================================
+ * FUNCTION   : getCameraInfo
+ *
+ * DESCRIPTION: query camera information with its ID
+ *
+ * PARAMETERS :
+ *   @camera_id : camera ID
+ *   @info      : ptr to camera info struct
+ *
+ * RETURN     : int32_t type of status
+ *              NO_ERROR  -- success
+ *              none-zero failure code
+ *==========================================================================*/
+int QCamera2Factory::getCameraInfo(int camera_id, struct camera_info *info)
+{
+    int rc;
+    ALOGV("%s: E, camera_id = %d", __func__, camera_id);
+
+    if (!mNumOfCameras || camera_id >= mNumOfCameras || !info ||
+        (camera_id < 0)) {
+        return -ENODEV;
+    }
+
+    if ( NULL == mHalDescriptors ) {
+        ALOGE("%s : Hal descriptor table is not initialized!", __func__);
+        return NO_INIT;
+    }
+
+    if ( mHalDescriptors[camera_id].device_version == CAMERA_DEVICE_API_VERSION_3_0 ) {
+        rc = QCamera3HardwareInterface::getCamInfo(mHalDescriptors[camera_id].cameraId, info);
+    } else if (mHalDescriptors[camera_id].device_version == CAMERA_DEVICE_API_VERSION_1_0) {
+        rc = QCamera2HardwareInterface::getCapabilities(mHalDescriptors[camera_id].cameraId, info);
+    } else {
+        ALOGE("%s: Device version for camera id %d invalid %d",
+              __func__,
+              camera_id,
+              mHalDescriptors[camera_id].device_version);
+        return BAD_VALUE;
+    }
+
+    /* Module API 2.4 makes these HAL-owned; the 2.3 defaults were 100/none. */
+    info->resource_cost = 100;
+    info->conflicting_devices = NULL;
+    info->conflicting_devices_length = 0;
+
+    ALOGV("%s: X", __func__);
+    return rc;
+}
+
+/*===========================================================================
+ * FUNCTION   : setCallbacks
+ *
+ * DESCRIPTION: set callback functions to send asynchronous notifications to
+ *              frameworks.
+ *
+ * PARAMETERS :
+ *   @callbacks : callback function pointer
+ *
+ * RETURN     :
+ *              NO_ERROR  -- success
+ *              none-zero failure code
+ *==========================================================================*/
+int QCamera2Factory::setCallbacks(const camera_module_callbacks_t *callbacks)
+{
+    int rc = NO_ERROR;
+    mCallbacks = callbacks;
+    return rc;
+}
+
+/*===========================================================================
+ * FUNCTION   : cameraDeviceOpen
+ *
+ * DESCRIPTION: open a camera device with its ID
+ *
+ * PARAMETERS :
+ *   @camera_id : camera ID
+ *   @hw_device : ptr to struct storing camera hardware device info
+ *
+ * RETURN     : int32_t type of status
+ *              NO_ERROR  -- success
+ *              none-zero failure code
+ *==========================================================================*/
+int QCamera2Factory::cameraDeviceOpen(int camera_id,
+                    struct hw_device_t **hw_device)
+{
+    int rc = NO_ERROR;
+    if (camera_id < 0 || camera_id >= mNumOfCameras)
+        return -ENODEV;
+
+    if ( NULL == mHalDescriptors ) {
+        ALOGE("%s : Hal descriptor table is not initialized!", __func__);
+        return NO_INIT;
+    }
+
+    if ( mHalDescriptors[camera_id].device_version == CAMERA_DEVICE_API_VERSION_3_0 ) {
+        QCamera3HardwareInterface *hw = new QCamera3HardwareInterface(mHalDescriptors[camera_id].cameraId,
+                mCallbacks);
+        if (!hw) {
+            ALOGE("Allocation of hardware interface failed");
+            return NO_MEMORY;
+        }
+        rc = hw->openCamera(hw_device);
+        if (rc != 0) {
+            delete hw;
+        }
+    } else if (mHalDescriptors[camera_id].device_version == CAMERA_DEVICE_API_VERSION_1_0) {
+        QCamera2HardwareInterface *hw = new QCamera2HardwareInterface((uint32_t)camera_id);
+        if (!hw) {
+            ALOGE("Allocation of hardware interface failed");
+            return NO_MEMORY;
+        }
+        rc = hw->openCamera(hw_device);
+        if (rc != NO_ERROR) {
+            delete hw;
+        }
+    } else {
+        ALOGE("%s: Device version for camera id %d invalid %d",
+              __func__,
+              camera_id,
+              mHalDescriptors[camera_id].device_version);
+        return BAD_VALUE;
+    }
+
+    if (rc == NO_ERROR) {
+        onCameraOpened(camera_id);
+    }
+    return rc;
+}
+
+/*===========================================================================
+ * FUNCTION   : setTorchMode
+ *
+ * DESCRIPTION: turn the torch LED on/off while no camera device is open and
+ *              report the new torch_mode_status_t to the framework.
+ *
+ * PARAMETERS :
+ *   @camera_id : camera ID
+ *   @enabled   : torch on/off
+ *
+ * RETURN     : 0 -- success, -errno otherwise
+ *==========================================================================*/
+int QCamera2Factory::setTorchMode(int camera_id, bool enabled)
+{
+    if (camera_id < 0 || camera_id >= mNumOfCameras) {
+        ALOGE("%s: invalid camera id %d", __func__, camera_id);
+        return -EINVAL;
+    }
+    // Talkman's GPIO torch belongs to rear camera 0 only.
+    if (camera_id != 0 || !QCameraTorch::hasTorch()) {
+        ALOGE("%s: no led:flash_torch on this board", __func__);
+        return -ENOSYS;
+    }
+
+    pthread_mutex_lock(&mTorchLock);
+    if (mOpenCameras > 0) {
+        pthread_mutex_unlock(&mTorchLock);
+        ALOGW("%s: camera %d busy (%d open), torch unavailable",
+                __func__, camera_id, mOpenCameras);
+        return -EBUSY;
+    }
+    int32_t rc = QCameraTorch::setTorch(enabled);
+    if (rc == 0) {
+        mTorchOn = enabled;
+    }
+    pthread_mutex_unlock(&mTorchLock);
+
+    if (rc != 0) {
+        return rc;
+    }
+    ALOGI("%s: camera %d torch %s", __func__, camera_id,
+            enabled ? "ON" : "OFF");
+    notifyTorchStatus(camera_id, enabled ? TORCH_MODE_STATUS_AVAILABLE_ON
+                                         : TORCH_MODE_STATUS_AVAILABLE_OFF);
+    return 0;
+}
+
+/*===========================================================================
+ * FUNCTION   : onCameraOpened
+ *
+ * DESCRIPTION: a camera device was opened: the torch LED now belongs to the
+ *              capture session (flash-mode parameter), so switch it off and
+ *              tell the framework the standalone torch is unavailable.
+ *==========================================================================*/
+void QCamera2Factory::onCameraOpened(int camera_id)
+{
+    bool wasOn;
+    int open;
+    pthread_mutex_lock(&mTorchLock);
+    open = ++mOpenCameras;
+    wasOn = mTorchOn;
+    if (mTorchOn) {
+        QCameraTorch::setTorch(false);
+        mTorchOn = false;
+    }
+    pthread_mutex_unlock(&mTorchLock);
+
+    if (QCameraTorch::hasTorch()) {
+        ALOGI("%s: camera %d open (%d), torch %s -> NOT_AVAILABLE", __func__,
+                camera_id, open, wasOn ? "was on" : "off");
+        notifyTorchStatus(0, TORCH_MODE_STATUS_NOT_AVAILABLE);
+    }
+}
+
+/*===========================================================================
+ * FUNCTION   : onCameraClosed
+ *
+ * DESCRIPTION: a camera device was closed: make sure the LED is off and
+ *              hand the torch back to set_torch_mode.
+ *==========================================================================*/
+void QCamera2Factory::onCameraClosed(int camera_id)
+{
+    bool torchPresent = QCameraTorch::hasTorch();
+    pthread_mutex_lock(&mTorchLock);
+    if (mOpenCameras > 0) {
+        mOpenCameras--;
+    }
+    if (torchPresent) {
+        QCameraTorch::setTorch(false);
+    }
+    mTorchOn = false;
+    bool available = (mOpenCameras == 0);
+    pthread_mutex_unlock(&mTorchLock);
+
+    if (torchPresent && available) {
+        ALOGI("%s: camera %d closed, torch -> AVAILABLE_OFF", __func__,
+                camera_id);
+        notifyTorchStatus(0, TORCH_MODE_STATUS_AVAILABLE_OFF);
+    }
+}
+
+/*===========================================================================
+ * FUNCTION   : notifyTorchStatus
+ *
+ * DESCRIPTION: forward torch_mode_status_change to the framework callbacks
+ *==========================================================================*/
+void QCamera2Factory::notifyTorchStatus(int camera_id,
+        torch_mode_status_t status)
+{
+    if (mCallbacks == NULL || mCallbacks->torch_mode_status_change == NULL) {
+        return;
+    }
+    char id[16];
+    snprintf(id, sizeof(id), "%d", camera_id);
+    mCallbacks->torch_mode_status_change(mCallbacks, id, status);
+}
+
+/*===========================================================================
+ * FUNCTION   : camera_device_open
+ *
+ * DESCRIPTION: static function to open a camera device by its ID
+ *
+ * PARAMETERS :
+ *   @camera_id : camera ID
+ *   @hw_device : ptr to struct storing camera hardware device info
+ *
+ * RETURN     : int32_t type of status
+ *              NO_ERROR  -- success
+ *              none-zero failure code
+ *==========================================================================*/
+int QCamera2Factory::camera_device_open(
+    const struct hw_module_t *module, const char *id,
+    struct hw_device_t **hw_device)
+{
+    if (module != &HAL_MODULE_INFO_SYM.common) {
+        ALOGE("Invalid module. Trying to open %p, expect %p",
+            module, &HAL_MODULE_INFO_SYM.common);
+        return INVALID_OPERATION;
+    }
+    if (!id) {
+        ALOGE("Invalid camera id");
+        return BAD_VALUE;
+    }
+    return gQCamera2Factory->cameraDeviceOpen(atoi(id), hw_device);
+}
+
+struct hw_module_methods_t QCamera2Factory::mModuleMethods = {
+    .open = QCamera2Factory::camera_device_open,
+};
+
+/*===========================================================================
+ * FUNCTION   : openLegacy
+ *
+ * DESCRIPTION: Function to open older hal version implementation
+ *
+ * PARAMETERS :
+ *   @camera_id : camera ID
+ *   @halVersion: Based on camera_module_t.common.module_api_version
+ *   @hw_device : ptr to struct storing camera hardware device info
+ *
+ * RETURN     : 0  -- success
+ *              none-zero failure code
+ *==========================================================================*/
+int QCamera2Factory::openLegacy(
+        int32_t cameraId, uint32_t halVersion, struct hw_device_t** hw_device)
+{
+    int rc = NO_ERROR;
+
+    ALOGI(":%s openLegacy halVersion: %d", __func__, halVersion);
+    //Assumption: all cameras can support legacy API version
+    if (cameraId < 0 || cameraId >= gQCamera2Factory->getNumberOfCameras())
+        return -ENODEV;
+
+    switch(halVersion)
+    {
+        case CAMERA_DEVICE_API_VERSION_1_0:
+        {
+            QCamera2HardwareInterface *hw =
+                new QCamera2HardwareInterface((uint32_t)cameraId);
+            if (!hw) {
+                ALOGE("%s: Allocation of hardware interface failed", __func__);
+                return NO_MEMORY;
+            }
+            rc = hw->openCamera(hw_device);
+            if (rc != NO_ERROR) {
+                delete hw;
+            }
+            break;
+        }
+        default:
+            ALOGE("%s: Device API version: %d for camera id %d invalid",
+                __func__, halVersion, cameraId);
+            return BAD_VALUE;
+    }
+
+    if (rc == NO_ERROR) {
+        gQCamera2Factory->onCameraOpened(cameraId);
+    }
+    return rc;
+}
+
+}; // namespace qcamera
+

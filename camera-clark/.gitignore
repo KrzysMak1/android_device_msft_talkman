@@ -1,0 +1,21 @@
+# Written by extract/extract-all.sh from the user's own sources; never commit.
+# Camera binaries and Motorola-derived tables of the lineage-19.1 device tree:
+rom/
+actuators/talkman_bu24210/libactuator_talkman_bu24210_camera.c
+actuators/talkman_bu24210/libactuator_talkman_bu24210_camcorder.c
+# Tables generated from the user's Windows files:
+windows_color/*.lcm
+sensors/ducati/ducati_dcc_tables.h
+windows_gamma/windows_base_gamma_data.h
+windows_gamma/windows_ltm_luts.h
+windows_aec/tone_axis.h
+sensors/imx230_long_exposure/pdaf_dcc_regs.h
+QCamera2/HAL3/talkman_yboost_curve.h
+# Extraction scratch.
+extract/.work/
+extract/.pylib/
+extract/last-report.txt
+# Per-unit data.
+reference/
+actuators/talkman_bu24210/stock-af-calibration.json
+__pycache__/

@@ -1,0 +1,83 @@
+# Talkman mm-qcamera-daemon. class main matches AOSP cameraserver.
+# persist/camera is the CAF EEPROM dump dir (not on stock WP).
+# Never write talkman-cci-scan/scan — slave-id is unknown.
+
+on post-fs
+    mkdir /persist/camera 0770 camera camera
+
+on post-fs-data
+    # Private to qcamerasvr. Match system-background at rest, including
+    # before persistent properties are loaded. MSM8992 has one memory node.
+    mkdir /dev/cpuset/talkman-camera
+    write /dev/cpuset/talkman-camera/mems 0
+    write /dev/cpuset/talkman-camera/cpus 0-2
+    mkdir /persist/camera 0770 camera camera
+    mkdir /data/misc/camera 0770 camera camera
+    mkdir /data/vendor/camera 0770 camera camera
+
+on boot
+    # Flash and torch nodes written by the HAL in the camera provider.
+    chown system camera /sys/class/leds/led:flash_0/brightness
+    chown system camera /sys/class/leds/led:flash_1/brightness
+    chown system camera /sys/class/leds/led:flash_torch/brightness
+    chown system camera /sys/class/leds/led:torch_0/brightness
+    chown system camera /sys/class/leds/led:torch_1/brightness
+    chown system camera /sys/class/leds/flash-torch/brightness
+    chmod 0660 /sys/class/leds/led:flash_0/brightness
+    chmod 0660 /sys/class/leds/led:flash_1/brightness
+    chmod 0660 /sys/class/leds/led:flash_torch/brightness
+    chmod 0660 /sys/class/leds/led:torch_0/brightness
+    chmod 0660 /sys/class/leds/led:torch_1/brightness
+    chmod 0660 /sys/class/leds/flash-torch/brightness
+    # The ARC temperature worker owns IMX230 sampling. The legacy kernel
+    # sampler stays at its module default (off).
+    start qcamerasvr
+
+# No 'restart cameraserver' on boot_completed (see init.talkman.rc): the
+# boot-time cameraserver already has camera 0; the restart only created a
+# window with no ICameraService that crashed Snap on an empty camera list.
+on property:sys.boot_completed=1
+    start qcamerasvr
+
+service qcamerasvr /vendor/bin/mm-qcamera-daemon
+    setenv LD_PRELOAD libtalkman_wineis_warp.so
+    class main
+    user camera
+    group camera system inet input graphics
+    # WritePidToFiles visits these in order. Keep the old mask if the private group is unavailable.
+    writepid /dev/cpuset/system-background/tasks /dev/cpuset/talkman-camera/tasks
+    onrestart setprop vendor.camera.talkman.streaming 0
+
+# Reset on disable (including malformed values) and after the last stream.
+# The more specific action runs last when both properties are 1.
+on property:persist.vendor.camera.talkman.re16.camcpu=*
+    write /dev/cpuset/talkman-camera/cpus 0-2
+
+on property:vendor.camera.talkman.streaming=0
+    write /dev/cpuset/talkman-camera/cpus 0-2
+
+on property:persist.vendor.camera.talkman.re16.camcpu=1 && property:vendor.camera.talkman.streaming=1
+    write /dev/cpuset/talkman-camera/cpus 0-2,4-5
+
+# N5/N5b (pkt 24): transient CPU/GPU clock floor during ARC still processing only.
+# Zero-impact guarantee when re16.arcworker=0: none of these triggers fire unless
+# arcworker=1 or arcboost=1 (never written when arcworker=0), so powerhint HAL's
+# min_pwrlevel / scaling_min_freq are untouched on the default prop=0 path.
+# Coordinates with re16.camcpu: never alters talkman-camera cpuset and never
+# raises scaling_max_freq or kgsl max_pwrlevel (thermal-engine caps stay intact).
+on property:persist.vendor.camera.talkman.re16.arcworker=1 && property:vendor.camera.talkman.arcboost=1
+    write /sys/devices/system/cpu/cpu0/cpufreq/scaling_min_freq 1248000
+    write /sys/devices/system/cpu/cpu4/cpufreq/scaling_min_freq 1248000
+    write /sys/class/kgsl/kgsl-3d0/min_pwrlevel 2
+
+on property:persist.vendor.camera.talkman.re16.arcworker=1 && property:vendor.camera.talkman.arcboost=0
+    write /sys/devices/system/cpu/cpu0/cpufreq/scaling_min_freq 384000
+    write /sys/devices/system/cpu/cpu4/cpufreq/scaling_min_freq 384000
+    write /sys/class/kgsl/kgsl-3d0/min_pwrlevel 5
+
+# One-shot reset if arcworker transitions 1->0 while a boost was active.
+on property:persist.vendor.camera.talkman.re16.arcworker=0 && property:vendor.camera.talkman.arcboost=1
+    write /sys/devices/system/cpu/cpu0/cpufreq/scaling_min_freq 384000
+    write /sys/devices/system/cpu/cpu4/cpufreq/scaling_min_freq 384000
+    write /sys/class/kgsl/kgsl-3d0/min_pwrlevel 5
+    setprop vendor.camera.talkman.arcboost 0

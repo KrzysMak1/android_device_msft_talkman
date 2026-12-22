@@ -16,6 +16,8 @@ HAL = {
 }
 VENDOR = {
     "f1a25a83d0977856d5577ee3d80e8770bd9df9a0b75c161a5451ac452c044237": "clark",
+    # camera-clark/extract/vendor-tree/talkman-camera-xml.mk (clark-vendor.mk)
+    "49beffcf1f00170f1a7c6451e722ca55d84bd2311f4696be2b9b356acbda9cbb": "clark",
     "21254e1a8e560052cc3528da47d141332b255a85d895b5029d07983c442c8093": "angler",
 }
 CORE = {"bin/mm-qcamera-daemon", "lib/libmmcamera2_sensor_modules.so", "lib/liboemcamera.so"}

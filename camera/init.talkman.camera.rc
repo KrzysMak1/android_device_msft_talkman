@@ -1,0 +1,10 @@
+# Angler camera daemon (TALKMAN_CAMERA_FAMILY=angler).
+# libcamera_delayfree keeps freed blocks mapped for a while: the angler AF port
+# reads a message after the AF thread may have freed it (fatal with scudo).
+# LD_PRELOAD needs the daemon without file capabilities (see config.fs).
+service qcamerasvr /vendor/bin/mm-qcamera-daemon
+    setenv LD_PRELOAD libcamera_delayfree.so
+    class late_start
+    user camera
+    group camera system inet input graphics
+    writepid /dev/cpuset/camera-daemon/tasks

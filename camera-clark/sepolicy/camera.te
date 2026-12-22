@@ -1,0 +1,34 @@
+# TALKMAN_CAMERA_FAMILY=clark only (camera-clark/BoardConfigCamera.mk).
+# What the lineage-19.1 daemon needs on top of ../../sepolicy/camera.te.
+allow camera video_device:dir r_dir_perms;
+allow camera camera_data_file:sock_file { setattr write };
+
+# /data/vendor/camera: worker sockets and lock files.
+allow camera vendor_camera_data_file:dir rw_dir_perms;
+allow camera vendor_camera_data_file:{ file sock_file } create_file_perms;
+
+# /persist/camera: EEPROM dumps of the sensor modules.
+allow camera persist_camera_file:dir rw_dir_perms;
+allow camera persist_camera_file:file create_file_perms;
+
+allow camera sysfs_camera:dir r_dir_perms;
+allow camera sysfs_camera:lnk_file r_file_perms;
+allow camera sysfs_leds:dir r_dir_perms;
+allow camera sysfs_leds:file rw_file_perms;
+allow camera sysfs_leds:lnk_file r_file_perms;
+
+allow camera { proc_cpuinfo proc_meminfo }:file r_file_perms;
+r_dir_file(camera, firmware_file)
+allow camera vendor_file:dir r_dir_perms;
+allow camera vendor_file:file { r_file_perms execute };
+allow camera vendor_file:lnk_file r_file_perms;
+allow camera vendor_configs_file:dir r_dir_perms;
+r_dir_file(camera, camera_config_file)
+
+# AF posture and EIS observer: HIDL SensorService client.
+allow camera fwk_sensor_hwservice:hwservice_manager find;
+
+get_prop(camera, vendor_talkman_camera_prop)
+set_prop(camera, vendor_talkman_camera_pdaf_prop)
+set_prop(camera, vendor_talkman_camera_stream_prop)
+set_prop(camera, vendor_talkman_camera_boost_prop)
