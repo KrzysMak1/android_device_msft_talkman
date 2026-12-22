@@ -1,0 +1,15 @@
+# TALKMAN_CAMERA_FAMILY=clark only (camera-clark/BoardConfigCamera.mk).
+# init.talkman.camera.rc: /persist/camera, /data/vendor/camera and the defaults.
+allow vendor_init persist_file:dir { search write add_name relabelfrom };
+allow vendor_init persist_camera_file:dir create_dir_perms;
+allow vendor_init vendor_camera_data_file:dir create_dir_perms;
+set_prop(vendor_init, vendor_talkman_camera_prop)
+set_prop(vendor_init, vendor_talkman_camera_stream_prop)
+set_prop(vendor_init, vendor_talkman_camera_boost_prop)
+
+# The opt-in ARC clock floor (persist.vendor.camera.talkman.re16.arcworker=1).
+# The existing types are kept: the power HAL owns min_pwrlevel under sysfs_kgsl.
+allow vendor_init sysfs_kgsl:dir search;
+allow vendor_init sysfs_kgsl:lnk_file read;
+allow vendor_init sysfs_kgsl:file w_file_perms;
+allow vendor_init sysfs_devices_system_cpu:file w_file_perms;

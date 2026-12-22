@@ -1,0 +1,4 @@
+# TALKMAN_CAMERA_FAMILY=clark only (camera-clark/BoardConfigCamera.mk).
+# init.talkman.camera.services.rc: reset of the ARC clock floor after a crash.
+allow init sysfs_kgsl:file w_file_perms;
+allow init sysfs_devices_system_cpu:file w_file_perms;

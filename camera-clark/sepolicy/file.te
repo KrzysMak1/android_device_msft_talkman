@@ -1,0 +1,4 @@
+# TALKMAN_CAMERA_FAMILY=clark only (camera-clark/BoardConfigCamera.mk).
+# ARC socket, and the memfds of the ARC daemon.
+type talkman_arc_socket, file_type, data_file_type;
+type talkman_arc_tmpfs, file_type;
