@@ -266,7 +266,10 @@ static int cold_load(struct ts_dev *dev)
             || (rc = mem_write16(dev, DMP_OUT_CTL2, 0)) != 0
             || (rc = mem_write16(dev, DMP_EVENT_CTL, 0)) != 0)
         return rc;
-    return mem_write32(dev, DMP_STEPS, 0);
+    /* The DMP counts on from here, so that a later process which adopts the
+     * running counter does not report fewer steps than this one did.
+     */
+    return mem_write32(dev, DMP_STEPS, (uint32_t)dev->total);
 }
 
 /* Set up the rate and power of a mode and start the DMP. */
