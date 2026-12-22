@@ -1,0 +1,1281 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<manifest>
+  <remote name="github" fetch="https://github.com/" review="review.lineageos.org" />
+  <remote name="private" fetch="ssh://git@github.com" />
+  <remote name="aosp" fetch="https://android.googlesource.com" review="android-review.googlesource.com" revision="refs/tags/android-17.0.0_r1" />
+  <default revision="refs/heads/lineage-24.0" remote="github" sync-c="true" sync-j="4" />
+  <contactinfo bugurl="go/repo-bug" />
+  <project path="build/make" name="LineageOS/android_build" groups="pdk,sysui-studio" upstream="refs/heads/lineage-24.0" revision="90d006387398ae6899145e6531a304500cfa0f70">
+    <linkfile src="CleanSpec.mk" dest="build/CleanSpec.mk" />
+    <linkfile src="buildspec.mk.default" dest="build/buildspec.mk.default" />
+    <linkfile src="core" dest="build/core" />
+    <linkfile src="envsetup.sh" dest="build/envsetup.sh" />
+    <linkfile src="target" dest="build/target" />
+    <linkfile src="tools" dest="build/tools" />
+  </project>
+  <project path="build/blueprint" name="platform/build/blueprint" groups="pdk,tradefed" remote="aosp" />
+  <project path="build/pesto" name="platform/build/pesto" groups="pdk" remote="aosp" />
+  <project path="build/release" name="platform/build/release" groups="pdk,tradefed,sysui-studio" remote="aosp" />
+  <project path="build/soong" name="LineageOS/android_build_soong" groups="pdk,tradefed,sysui-studio" upstream="refs/heads/lineage-24.0" revision="e25cd8c9937ec7a739a209a310986064d4785dce" />
+  <project path="art" name="LineageOS/android_art" groups="pdk" upstream="refs/heads/lineage-24.0" revision="747707d6ce1c145f2249f120c692e0aeb2b8a257" />
+  <project path="bionic" name="LineageOS/android_bionic" groups="pdk" upstream="refs/heads/lineage-24.0" revision="ff3bb041547924ac1a7504e4b3bd3ea18169ca2f" />
+  <project path="bootable/deprecated-ota" name="LineageOS/android_bootable_deprecated-ota" groups="pdk-cw,pdk-arsp-ag-sot,pdk-arsp-common" upstream="refs/heads/lineage-24.0" revision="a60893a68b92701ff76b366c44910915c5f1fed4" />
+  <project path="bootable/recovery" name="LineageOS/android_bootable_recovery" groups="pdk" upstream="refs/heads/lineage-24.0" revision="c0d862b4094df9890755dee23f05617d5bd37132" />
+  <project path="bootable/libbootloader" name="platform/bootable/libbootloader" groups="vts,pdk" remote="aosp" />
+  <project path="cts" name="platform/cts" groups="cts,pdk-cw-fs,pdk-fs" remote="aosp" />
+  <project path="dalvik" name="platform/dalvik" groups="pdk-cw-fs,pdk-fs" remote="aosp" />
+  <project path="developers/build" name="platform/developers/build" groups="developers,pdk" remote="aosp" />
+  <project path="development" name="LineageOS/android_development" groups="developers,pdk-cw-fs,pdk-fs,sysui-studio" upstream="refs/heads/lineage-24.0" revision="9b4db301ff47a64c70f10d02e43b35b661838c98" />
+  <project path="device/common" name="device/common" groups="pdk-cw-fs,pdk" remote="aosp" />
+  <project path="device/generic/arm64" name="device/generic/arm64" groups="pdk" remote="aosp" />
+  <project path="device/generic/armv7-a-neon" name="device/generic/armv7-a-neon" groups="pdk" remote="aosp" />
+  <project path="device/generic/art" name="device/generic/art" groups="pdk" remote="aosp" />
+  <project path="device/generic/car" name="LineageOS/android_device_generic_car" groups="pdk" upstream="refs/heads/lineage-24.0" revision="ac1078dc4d5cf484503df4a1c5b607805544722c" />
+  <project path="device/generic/common" name="LineageOS/android_device_generic_common" groups="pdk" upstream="refs/heads/lineage-24.0" revision="2daf417b6d1ed7c43e45ad166343b9792a3b06f6" />
+  <project path="device/generic/goldfish" name="LineageOS/android_device_generic_goldfish" groups="pdk" upstream="refs/heads/lineage-24.0" revision="6efd5b01f89f585edd0fa1c8076f06ca731b7b0d" />
+  <project path="device/generic/trusty" name="device/generic/trusty" groups="pdk" remote="aosp" />
+  <project path="device/generic/x86" name="device/generic/x86" groups="pdk" remote="aosp" />
+  <project path="device/generic/x86_64" name="device/generic/x86_64" groups="pdk" remote="aosp" />
+  <project path="device/google_car" name="LineageOS/android_device_google_car" groups="device,pdk" upstream="refs/heads/lineage-24.0" revision="cb434f2e702d45c3942eabaa00b09eb9a9744db9" />
+  <project path="device/google/atv" name="LineageOS/android_device_google_atv" groups="device,broadcom_pdk,generic_fs,pdk" upstream="refs/heads/lineage-24.0" revision="dfc2c1e2f341d2b75abc36d4c28ac41786cf8d9d" />
+  <project path="device/google/contexthub" name="device/google/contexthub" groups="device,pdk" remote="aosp" />
+  <project path="device/google/cuttlefish" name="device/google/cuttlefish" groups="device,pdk" remote="aosp" />
+  <project path="device/google/cuttlefish_prebuilts" name="device/google/cuttlefish_prebuilts" groups="device,pdk" clone-depth="1" remote="aosp" />
+  <project path="device/google/cuttlefish_vmm" name="device/google/cuttlefish_vmm" groups="device,pdk" clone-depth="1" remote="aosp" />
+  <project path="device/google/sdv" name="device/google/sdv" groups="swcar,pdk" clone-depth="1" remote="aosp" />
+  <project path="device/google/sdv_display_safety" name="device/google/sdv_display_safety" groups="swcar,pdk" clone-depth="1" remote="aosp" />
+  <project path="device/google/trout" name="device/google/trout" groups="device,pdk" clone-depth="1" remote="aosp" />
+  <project path="device/sample" name="device/sample" groups="pdk" remote="aosp" />
+  <project path="external/aac" name="LineageOS/android_external_aac" groups="pdk" upstream="refs/heads/lineage-24.0" revision="17e6fce899d5d771b63445b587ef53e72175253a" />
+  <project path="external/abseil-cpp" name="platform/external/abseil-cpp" groups="pdk" remote="aosp" />
+  <project path="external/accessibility-test-framework" name="platform/external/accessibility-test-framework" groups="pdk" remote="aosp" />
+  <project path="external/accompanist" name="platform/external/accompanist" groups="pdk" remote="aosp" />
+  <project path="external/acpica" name="platform/external/acpica" groups="pdk" remote="aosp" />
+  <project path="external/AFLplusplus" name="platform/external/AFLplusplus" groups="pdk" remote="aosp" />
+  <project path="external/android-browser-helper" name="platform/external/android-browser-helper" groups="pdk" remote="aosp" />
+  <project path="external/android-key-attestation" name="platform/external/android-key-attestation" groups="pdk" remote="aosp" />
+  <project path="external/android-nn-driver" name="platform/external/android-nn-driver" groups="pdk-lassen,pdk-arsp-ag-sot,pdk-arsp-common" remote="aosp" />
+  <project path="external/android_onboarding" name="platform/external/android_onboarding" groups="pdk-fs" remote="aosp" />
+  <project path="external/androidplot" name="platform/external/androidplot" groups="pdk" remote="aosp" />
+  <project path="external/angle" name="platform/external/angle" groups="pdk" remote="aosp" />
+  <project path="external/animal-sniffer" name="platform/external/animal-sniffer" groups="pdk" remote="aosp" />
+  <project path="external/anonymous-counting-tokens" name="platform/external/anonymous-counting-tokens" groups="pdk" remote="aosp" />
+  <project path="external/antlr" name="platform/external/antlr" groups="pdk" remote="aosp" />
+  <project path="external/apache-commons-bcel" name="platform/external/apache-commons-bcel" groups="pdk" remote="aosp" />
+  <project path="external/apache-commons-compress" name="platform/external/apache-commons-compress" groups="pdk" remote="aosp" />
+  <project path="external/apache-commons-io" name="platform/external/apache-commons-io" groups="pdk" remote="aosp" />
+  <project path="external/apache-commons-lang" name="platform/external/apache-commons-lang" groups="pdk" remote="aosp" />
+  <project path="external/apache-commons-math" name="platform/external/apache-commons-math" groups="pdk" remote="aosp" />
+  <project path="external/apache-harmony" name="platform/external/apache-harmony" groups="pdk" remote="aosp" />
+  <project path="external/apache-http" name="platform/external/apache-http" groups="pdk" remote="aosp" />
+  <project path="external/apache-velocity-engine" name="platform/external/apache-velocity-engine" groups="pdk" remote="aosp" />
+  <project path="external/apache-xml" name="platform/external/apache-xml" groups="pdk" remote="aosp" />
+  <project path="external/arm-neon-tests" name="platform/external/arm-neon-tests" groups="vendor,pdk-arsp-ag-sot,pdk-arsp-common" remote="aosp" />
+  <project path="external/arm-optimized-routines" name="platform/external/arm-optimized-routines" groups="pdk" remote="aosp" />
+  <project path="external/arm-trusted-firmware" name="platform/external/arm-trusted-firmware" groups="pdk" remote="aosp" />
+  <project path="external/armnn" name="platform/external/armnn" groups="pdk-lassen,pdk-arsp-ag-sot,pdk-arsp-common" remote="aosp" />
+  <project path="external/auto" name="platform/external/auto" groups="pdk" remote="aosp" />
+  <project path="external/automotive-design-compose-protos" name="platform/external/automotive-design-compose-protos" groups="pdk" remote="aosp" />
+  <project path="external/avb" name="LineageOS/android_external_avb" groups="pdk" upstream="refs/heads/lineage-24.0" revision="01ecfc9c3df4fbe3e785185742f3313252e70a18" />
+  <project path="external/aws-crt-java" name="platform/external/aws-crt-java" groups="pdk,tradefed" remote="aosp" />
+  <project path="external/aws-eventstream-java" name="platform/external/aws-eventstream-java" groups="pdk,tradefed" remote="aosp" />
+  <project path="external/aws-sdk-java-v2" name="platform/external/aws-sdk-java-v2" groups="pdk,tradefed" remote="aosp" />
+  <project path="external/bazelbuild-remote-apis" name="platform/external/bazelbuild-remote-apis" groups="pdk,tradefed" remote="aosp" />
+  <project path="external/bc" name="platform/external/bc" groups="pdk" remote="aosp" />
+  <project path="external/bcc" name="platform/external/bcc" groups="pdk" remote="aosp" />
+  <project path="external/blktrace" name="platform/external/blktrace" groups="pdk" remote="aosp" />
+  <project path="external/boringssl" name="platform/external/boringssl" groups="pdk" remote="aosp" />
+  <project path="external/bouncycastle" name="platform/external/bouncycastle" groups="pdk" remote="aosp" />
+  <project path="external/bpftool" name="platform/external/bpftool" groups="pdk" remote="aosp" />
+  <project path="external/brotli" name="platform/external/brotli" groups="pdk" remote="aosp" />
+  <project path="external/bsdiff" name="platform/external/bsdiff" groups="pdk" remote="aosp" />
+  <project path="external/bzip2" name="platform/external/bzip2" groups="pdk" remote="aosp" />
+  <project path="external/cairo" name="platform/external/cairo" groups="pdk" remote="aosp" />
+  <project path="external/caliper" name="platform/external/caliper" groups="pdk" remote="aosp" />
+  <project path="external/capstone" name="platform/external/capstone" groups="pdk" remote="aosp" />
+  <project path="external/cblas" name="platform/external/cblas" groups="pdk" remote="aosp" />
+  <project path="external/cbor-java" name="platform/external/cbor-java" groups="pdk" remote="aosp" />
+  <project path="external/chromium-crossbench" name="platform/external/chromium-crossbench" groups="pdk" remote="aosp" />
+  <project path="external/chromium-trace" name="platform/external/chromium-trace" groups="pdk" remote="aosp" />
+  <project path="external/chromium-web-tests" name="platform/external/chromium-web-tests" groups="pdk" remote="aosp" />
+  <project path="external/chromiumos-config" name="platform/external/chromiumos-config" groups="pdk" clone-depth="1" remote="aosp" />
+  <project path="external/clang" name="platform/external/clang" groups="pdk" remote="aosp" />
+  <project path="external/cldr" name="LineageOS/android_external_cldr" groups="pdk" upstream="refs/heads/lineage-24.0" revision="fed3f41f799a5c865a8dd0437f4df0c2a6654cef" />
+  <project path="external/clpeak" name="platform/external/clpeak" groups="pdk" remote="aosp" />
+  <project path="external/clspv" name="platform/external/clspv" groups="pdk" remote="aosp" />
+  <project path="external/clvk" name="platform/external/clvk" groups="pdk" remote="aosp" />
+  <project path="external/cn-cbor" name="platform/external/cn-cbor" groups="pdk" remote="aosp" />
+  <project path="external/compiler-rt" name="platform/external/compiler-rt" groups="pdk" remote="aosp" />
+  <project path="external/ComputeLibrary" name="platform/external/ComputeLibrary" groups="pdk-lassen,pdk-arsp-ag-sot,pdk-arsp-common" remote="aosp" />
+  <project path="external/connectedappssdk" name="platform/external/connectedappssdk" groups="pdk" remote="aosp" />
+  <project path="external/conscrypt" name="LineageOS/android_external_conscrypt" groups="pdk" upstream="refs/heads/lineage-24.0" revision="7d70588493fa4561f3050abe41ab1c6b5fdac712" />
+  <project path="external/cpu_features" name="platform/external/cpu_features" groups="pdk" remote="aosp" />
+  <project path="external/cpuinfo" name="platform/external/cpuinfo" groups="pdk" remote="aosp" />
+  <project path="external/cronet" name="platform/external/cronet" groups="pdk" remote="aosp" />
+  <project path="external/crosvm" name="platform/external/crosvm" groups="pdk" remote="aosp" />
+  <project path="external/curl" name="platform/external/curl" groups="pdk" remote="aosp" />
+  <project path="external/dagger2" name="platform/external/dagger2" groups="pdk" remote="aosp" />
+  <project path="external/deqp" name="platform/external/deqp" groups="pdk-fs,pdk-cw-tvc" remote="aosp" />
+  <project path="external/deqp-deps/SPIRV-Headers" name="platform/external/deqp-deps/SPIRV-Headers" groups="pdk-fs,pdk-cw-tvc" remote="aosp" />
+  <project path="external/deqp-deps/SPIRV-Tools" name="platform/external/deqp-deps/SPIRV-Tools" groups="pdk-fs,pdk-cw-tvc" remote="aosp" />
+  <project path="external/deqp-deps/amber" name="platform/external/deqp-deps/amber" groups="pdk-fs,pdk-cw-tvc" remote="aosp" />
+  <project path="external/deqp-deps/glslang" name="platform/external/deqp-deps/glslang" groups="pdk-fs,pdk-cw-tvc" remote="aosp" />
+  <project path="external/dexmaker" name="platform/external/dexmaker" groups="pdk" remote="aosp" />
+  <project path="external/dlmalloc" name="platform/external/dlmalloc" groups="pdk" remote="aosp" />
+  <project path="external/dng_sdk" name="LineageOS/android_external_dng_sdk" groups="pdk" upstream="refs/heads/lineage-24.0" revision="104f789f8d920ee34ef7e5d4a374dc4b41760399" />
+  <project path="external/dnsmasq" name="platform/external/dnsmasq" groups="pdk" remote="aosp" />
+  <project path="external/doclava" name="platform/external/doclava" groups="pdk" remote="aosp" />
+  <project path="external/dokka" name="platform/external/dokka" groups="pdk" remote="aosp" />
+  <project path="external/double-conversion" name="platform/external/double-conversion" groups="pdk" remote="aosp" />
+  <project path="external/downloader" name="platform/external/downloader" groups="pdk" remote="aosp" />
+  <project path="external/drm_hwcomposer" name="platform/external/drm_hwcomposer" groups="drm_hwcomposer,pdk-fs" remote="aosp" />
+  <project path="external/dtc" name="LineageOS/android_external_dtc" groups="pdk" upstream="refs/heads/lineage-24.0" revision="c1197f56b8f468effbbf5e79feae353c4280e2ea" />
+  <project path="external/dynamic_depth" name="platform/external/dynamic_depth" groups="pdk" remote="aosp" />
+  <project path="external/e2fsprogs" name="LineageOS/android_external_e2fsprogs" groups="pdk" upstream="refs/heads/lineage-24.0" revision="347a1592a840e193b9c52674227d72c9c3cc1a69" />
+  <project path="external/easymock" name="platform/external/easymock" groups="pdk" remote="aosp" />
+  <project path="external/eigen" name="platform/external/eigen" groups="pdk" remote="aosp" />
+  <project path="external/elfutils" name="platform/external/elfutils" groups="pdk" remote="aosp" />
+  <project path="external/emboss" name="platform/external/emboss" groups="pdk" remote="aosp" />
+  <project path="external/emma" name="platform/external/emma" groups="pdk" remote="aosp" />
+  <project path="external/epson-inkjet-printer-escpr" name="platform/external/epson-inkjet-printer-escpr" groups="pdk" remote="aosp" />
+  <project path="external/erofs-utils" name="platform/external/erofs-utils" groups="pdk" remote="aosp" />
+  <project path="external/error_prone" name="platform/external/error_prone" groups="pdk" remote="aosp" />
+  <project path="external/escapevelocity" name="platform/external/escapevelocity" groups="pdk" remote="aosp" />
+  <project path="external/ethtool" name="platform/external/ethtool" groups="pdk" remote="aosp" />
+  <project path="external/exoplayer" name="platform/external/exoplayer" groups="pdk" remote="aosp" />
+  <project path="external/expat" name="platform/external/expat" groups="pdk" remote="aosp" />
+  <project path="external/f2fs-tools" name="platform/external/f2fs-tools" groups="pdk" remote="aosp" />
+  <project path="external/failsafe" name="platform/external/failsafe" groups="pdk" remote="aosp" />
+  <project path="external/fastrpc" name="platform/external/fastrpc" groups="pdk" remote="aosp" />
+  <project path="external/fdlibm" name="platform/external/fdlibm" groups="pdk" remote="aosp" />
+  <project path="external/fec" name="platform/external/fec" groups="pdk" remote="aosp" />
+  <project path="external/federated-compute" name="platform/external/federated-compute" groups="pdk" remote="aosp" />
+  <project path="external/fft2d" name="platform/external/fft2d" groups="pdk" remote="aosp" />
+  <project path="external/fhir/spec/r4" name="platform/external/fhir/spec/r4" groups="pdk" remote="aosp" />
+  <project path="external/fio" name="platform/external/fio" groups="pdk" remote="aosp" />
+  <project path="external/firebase-messaging" name="platform/external/firebase-messaging" groups="pdk" remote="aosp" />
+  <project path="external/flac" name="platform/external/flac" groups="pdk" remote="aosp" />
+  <project path="external/flashrom" name="platform/external/flashrom" groups="pdk" remote="aosp" />
+  <project path="external/flatbuffers" name="platform/external/flatbuffers" groups="pdk" remote="aosp" />
+  <project path="external/fmtlib" name="platform/external/fmtlib" groups="pdk" remote="aosp" />
+  <project path="external/fonttools" name="platform/external/fonttools" groups="pdk" remote="aosp" />
+  <project path="external/FP16" name="platform/external/FP16" groups="pdk" remote="aosp" />
+  <project path="external/freetype" name="LineageOS/android_external_freetype" groups="pdk" upstream="refs/heads/lineage-24.0" revision="698bebbc462fd7fbb9847907e3dd52a515c23160" />
+  <project path="external/fsck_msdos" name="platform/external/fsck_msdos" groups="pdk" remote="aosp" />
+  <project path="external/fsverity-utils" name="platform/external/fsverity-utils" groups="pdk" remote="aosp" />
+  <project path="external/FXdiv" name="platform/external/FXdiv" groups="pdk" remote="aosp" />
+  <project path="external/gemmlowp" name="platform/external/gemmlowp" groups="pdk" remote="aosp" />
+  <project path="external/geojson-jackson" name="platform/external/geojson-jackson" groups="pdk" remote="aosp" />
+  <project path="external/geonames" name="platform/external/geonames" groups="pdk" remote="aosp" />
+  <project path="external/gflags" name="platform/external/gflags" groups="pdk" remote="aosp" />
+  <project path="external/giflib" name="platform/external/giflib" groups="pdk,qcom_msm8x26" remote="aosp" />
+  <project path="external/glide" name="platform/external/glide" groups="pdk" remote="aosp" />
+  <project path="external/gmmlib" name="platform/external/gmmlib" groups="pdk" remote="aosp" />
+  <project path="external/go-cmp" name="platform/external/go-cmp" groups="pdk" remote="aosp" />
+  <project path="external/golang-protobuf" name="platform/external/golang-protobuf" groups="pdk" remote="aosp" />
+  <project path="external/google-auth-library-java" name="platform/external/google-auth-library-java" groups="pdk,tradefed" remote="aosp" />
+  <project path="external/google-benchmark" name="platform/external/google-benchmark" groups="pdk" remote="aosp" />
+  <project path="external/google-breakpad" name="platform/external/google-breakpad" groups="pdk-cw-fs,pdk-fs" remote="aosp" />
+  <project path="external/google-cloud-java" name="platform/external/google-cloud-java" groups="pdk,tradefed" remote="aosp" />
+  <project path="external/google-fonts/arbutus-slab" name="platform/external/google-fonts/arbutus-slab" groups="pdk" remote="aosp" />
+  <project path="external/google-fonts/arvo" name="platform/external/google-fonts/arvo" groups="pdk" remote="aosp" />
+  <project path="external/google-fonts/barlow" name="platform/external/google-fonts/barlow" groups="pdk" remote="aosp" />
+  <project path="external/google-fonts/big-shoulders-text" name="platform/external/google-fonts/big-shoulders-text" groups="pdk" remote="aosp" />
+  <project path="external/google-fonts/carrois-gothic-sc" name="platform/external/google-fonts/carrois-gothic-sc" groups="pdk" remote="aosp" />
+  <project path="external/google-fonts/coming-soon" name="platform/external/google-fonts/coming-soon" groups="pdk" remote="aosp" />
+  <project path="external/google-fonts/cutive-mono" name="platform/external/google-fonts/cutive-mono" groups="pdk" remote="aosp" />
+  <project path="external/google-fonts/dancing-script" name="platform/external/google-fonts/dancing-script" groups="pdk" remote="aosp" />
+  <project path="external/google-fonts/fraunces" name="platform/external/google-fonts/fraunces" groups="pdk" remote="aosp" />
+  <project path="external/google-fonts/karla" name="platform/external/google-fonts/karla" groups="pdk" remote="aosp" />
+  <project path="external/google-fonts/lato" name="platform/external/google-fonts/lato" groups="pdk" remote="aosp" />
+  <project path="external/google-fonts/lustria" name="platform/external/google-fonts/lustria" groups="pdk" remote="aosp" />
+  <project path="external/google-fonts/rubik" name="platform/external/google-fonts/rubik" groups="pdk" remote="aosp" />
+  <project path="external/google-fonts/source-sans-pro" name="platform/external/google-fonts/source-sans-pro" groups="pdk" remote="aosp" />
+  <project path="external/google-fonts/zilla-slab" name="platform/external/google-fonts/zilla-slab" groups="pdk" remote="aosp" />
+  <project path="external/google-fruit" name="platform/external/google-fruit" groups="pdk" remote="aosp" />
+  <project path="external/google-highway" name="platform/external/google-highway" groups="pdk" remote="aosp" />
+  <project path="external/google-java-format" name="platform/external/google-java-format" groups="pdk" remote="aosp" />
+  <project path="external/google-smali" name="platform/external/google-smali" groups="pdk" remote="aosp" />
+  <project path="external/googleapis" name="platform/external/googleapis" groups="pdk,tradefed" remote="aosp" />
+  <project path="external/googletest" name="platform/external/googletest" groups="pdk" remote="aosp" />
+  <project path="external/gptfdisk" name="LineageOS/android_external_gptfdisk" groups="pdk" upstream="refs/heads/lineage-24.0" revision="1b4c182411747173deb1a5cccdcdd3d36b87295b" />
+  <project path="external/grpc-grpc" name="platform/external/grpc-grpc" groups="pdk,tradefed" remote="aosp" />
+  <project path="external/grpc-grpc-java" name="platform/external/grpc-grpc-java" groups="pdk,tradefed" remote="aosp" />
+  <project path="external/gsc-utils" name="platform/external/gsc-utils" groups="pdk" remote="aosp" />
+  <project path="external/gson" name="platform/external/gson" groups="pdk,tradefed" remote="aosp" />
+  <project path="external/gturri-aXMLRPC" name="platform/external/gturri-aXMLRPC" groups="pdk" remote="aosp" />
+  <project path="external/gturri-jISO8601" name="platform/external/gturri-jISO8601" groups="pdk" remote="aosp" />
+  <project path="external/guava" name="platform/external/guava" groups="pdk" remote="aosp" />
+  <project path="external/guice" name="platform/external/guice" groups="pdk" remote="aosp" />
+  <project path="external/gwp_asan" name="platform/external/gwp_asan" groups="pdk" remote="aosp" />
+  <project path="external/hafnium" name="platform/external/hafnium" groups="pdk" remote="aosp" />
+  <project path="external/hamcrest" name="platform/external/hamcrest" groups="pdk" remote="aosp" />
+  <project path="external/harfbuzz_ng" name="platform/external/harfbuzz_ng" groups="pdk,qcom_msm8x26" remote="aosp" />
+  <project path="external/hplip" name="LineageOS/android_external_hplip" groups="pdk" upstream="refs/heads/lineage-24.0" revision="74b6832b22713873998559bc788f275ff90b95cd" />
+  <project path="external/hyphenation-patterns" name="platform/external/hyphenation-patterns" groups="pdk" remote="aosp" />
+  <project path="external/iamf_tools" name="platform/external/iamf_tools" groups="pdk" remote="aosp" />
+  <project path="external/icing" name="platform/external/icing" groups="pdk" remote="aosp" />
+  <project path="external/icu" name="LineageOS/android_external_icu" groups="pdk" upstream="refs/heads/lineage-24.0" revision="e4e9fb105b01b154d6db0a194808fb3c2f1eb9c4" />
+  <project path="external/igt-gpu-tools" name="platform/external/igt-gpu-tools" groups="pdk" remote="aosp" />
+  <project path="external/image_io" name="platform/external/image_io" groups="pdk" remote="aosp" />
+  <project path="external/ims" name="platform/external/ims" groups="pdk" remote="aosp" />
+  <project path="external/intel-pmt-metadata" name="platform/external/intel-pmt-metadata" groups="pdk" remote="aosp" />
+  <project path="external/iperf3" name="platform/external/iperf3" groups="pdk" remote="aosp" />
+  <project path="external/iproute2" name="platform/external/iproute2" groups="pdk" remote="aosp" />
+  <project path="external/iptables" name="platform/external/iptables" groups="pdk" remote="aosp" />
+  <project path="external/iputils" name="platform/external/iputils" groups="pdk" remote="aosp" />
+  <project path="external/iw" name="platform/external/iw" groups="pdk" remote="aosp" />
+  <project path="external/jackson-annotations" name="platform/external/jackson-annotations" groups="pdk" remote="aosp" />
+  <project path="external/jackson-core" name="platform/external/jackson-core" groups="pdk" remote="aosp" />
+  <project path="external/jackson-databind" name="platform/external/jackson-databind" groups="pdk" remote="aosp" />
+  <project path="external/jacoco" name="platform/external/jacoco" groups="pdk" remote="aosp" />
+  <project path="external/jakarta.inject" name="platform/external/jakarta.inject" groups="pdk" remote="aosp" />
+  <project path="external/jarjar" name="platform/external/jarjar" groups="pdk" remote="aosp" />
+  <project path="external/java-diff-utils" name="platform/external/java-diff-utils" groups="pdk" remote="aosp" />
+  <project path="external/javaparser" name="platform/external/javaparser" groups="pdk" remote="aosp" />
+  <project path="external/javapoet" name="platform/external/javapoet" groups="pdk" remote="aosp" />
+  <project path="external/javasqlite" name="platform/external/javasqlite" groups="pdk" remote="aosp" />
+  <project path="external/javassist" name="platform/external/javassist" groups="pdk" remote="aosp" />
+  <project path="external/jazzer-api" name="platform/external/jazzer-api" groups="pdk" remote="aosp" />
+  <project path="external/jcommander" name="platform/external/jcommander" groups="pdk" remote="aosp" />
+  <project path="external/jctools" name="platform/external/jctools" groups="pdk" remote="aosp" />
+  <project path="external/jemalloc_new" name="platform/external/jemalloc_new" groups="pdk" remote="aosp" />
+  <project path="external/jetpack-camera-app" name="platform/external/jetpack-camera-app" groups="pdk" remote="aosp" />
+  <project path="external/jimfs" name="platform/external/jimfs" groups="pdk" remote="aosp" />
+  <project path="external/jipp" name="platform/external/jipp" groups="pdk" remote="aosp" />
+  <project path="external/jline" name="platform/external/jline" groups="pdk,tradefed,pdk-fs" remote="aosp" />
+  <project path="external/jmustache" name="platform/external/jmustache" groups="pdk" remote="aosp" />
+  <project path="external/jsilver" name="platform/external/jsilver" groups="pdk" remote="aosp" />
+  <project path="external/jsmn" name="platform/external/jsmn" groups="pdk" remote="aosp" />
+  <project path="external/json-schema-validator" name="platform/external/json-schema-validator" groups="pdk" remote="aosp" />
+  <project path="external/jsoncpp" name="platform/external/jsoncpp" groups="pdk" remote="aosp" />
+  <project path="external/jsoup" name="platform/external/jsoup" groups="pdk" remote="aosp" />
+  <project path="external/jspecify" name="platform/external/jspecify" groups="pdk" remote="aosp" />
+  <project path="external/jsr305" name="platform/external/jsr305" groups="pdk" remote="aosp" />
+  <project path="external/jsr330" name="platform/external/jsr330" groups="pdk" remote="aosp" />
+  <project path="external/junit" name="platform/external/junit" groups="pdk" remote="aosp" />
+  <project path="external/junit-params" name="platform/external/junit-params" groups="pdk" remote="aosp" />
+  <project path="external/jxmpp" name="platform/external/jxmpp" groups="pdk" remote="aosp" />
+  <project path="external/kernel-headers" name="platform/external/kernel-headers" groups="pdk" remote="aosp" />
+  <project path="external/keyattestation" name="platform/external/keyattestation" groups="pdk" remote="aosp" />
+  <project path="external/kmod" name="platform/external/kmod" groups="pdk" remote="aosp" />
+  <project path="external/kotlinc" name="platform/external/kotlinc" groups="pdk" remote="aosp" />
+  <project path="external/kotlinpoet" name="platform/external/kotlinpoet" groups="pdk" remote="aosp" />
+  <project path="external/kotlinx.atomicfu" name="platform/external/kotlinx.atomicfu" groups="pdk" remote="aosp" />
+  <project path="external/kotlinx.coroutines" name="platform/external/kotlinx.coroutines" groups="pdk" remote="aosp" />
+  <project path="external/kotlinx.metadata" name="platform/external/kotlinx.metadata" groups="pdk" remote="aosp" />
+  <project path="external/kotlinx.serialization" name="platform/external/kotlinx.serialization" groups="pdk" remote="aosp" />
+  <project path="external/kotlin-compose-compiler" name="platform/external/kotlin-compose-compiler" groups="pdk" remote="aosp" />
+  <project path="external/kotlin.metadata" name="platform/external/kotlin.metadata" groups="pdk" remote="aosp" />
+  <project path="external/ktfmt" name="platform/external/ktfmt" groups="pdk,sysui-studio" remote="aosp" />
+  <project path="external/ksoap2" name="platform/external/ksoap2" groups="pdk" remote="aosp" />
+  <project path="external/ksp" name="platform/external/ksp" groups="pdk" remote="aosp" />
+  <project path="external/leakcanary2" name="platform/external/leakcanary2" groups="pdk" remote="aosp" />
+  <project path="external/leveldb" name="platform/external/leveldb" groups="pdk" remote="aosp" />
+  <project path="external/lfi/disarm" name="platform/external/lfi/disarm" groups="pdk" remote="aosp" />
+  <project path="external/lfi/fadec" name="platform/external/lfi/fadec" groups="pdk" remote="aosp" />
+  <project path="external/lfi/lfi-bind" name="platform/external/lfi/lfi-bind" groups="pdk" remote="aosp" />
+  <project path="external/lfi/lfi-runtime" name="platform/external/lfi/lfi-runtime" groups="pdk" remote="aosp" />
+  <project path="external/lfi/lfi-verifier" name="platform/external/lfi/lfi-verifier" groups="pdk" remote="aosp" />
+  <project path="external/lfi/rlbox" name="platform/external/lfi/rlbox" groups="pdk" remote="aosp" />
+  <project path="external/lfi/rlbox-lfi" name="platform/external/lfi/rlbox-lfi" groups="pdk" remote="aosp" />
+  <project path="external/libaom" name="platform/external/libaom" groups="pdk" remote="aosp" />
+  <project path="external/libavc" name="platform/external/libavc" groups="pdk" remote="aosp" />
+  <project path="external/libbackup" name="platform/external/libbackup" groups="pdk" remote="aosp" />
+  <project path="external/libbrillo" name="platform/external/libbrillo" groups="pdk" remote="aosp" />
+  <project path="external/libbpf" name="platform/external/libbpf" groups="pdk" remote="aosp" />
+  <project path="external/libburnia/libburn" name="platform/external/libburnia/libburn" groups="pdk" remote="aosp" />
+  <project path="external/libburnia/libisoburn" name="platform/external/libburnia/libisoburn" groups="pdk" remote="aosp" />
+  <project path="external/libburnia/libisofs" name="platform/external/libburnia/libisofs" groups="pdk" remote="aosp" />
+  <project path="external/libcamera" name="platform/external/libcamera" groups="pdk" remote="aosp" />
+  <project path="external/libcap" name="platform/external/libcap" groups="pdk" remote="aosp" />
+  <project path="external/libcap-ng" name="platform/external/libcap-ng" groups="pdk" remote="aosp" />
+  <project path="external/libchrome" name="platform/external/libchrome" groups="pdk" remote="aosp" />
+  <project path="external/libchrome-gestures" name="platform/external/libchrome-gestures" groups="pdk" remote="aosp" />
+  <project path="external/libconfig" name="platform/external/libconfig" groups="pdk" remote="aosp" />
+  <project path="external/libcups" name="platform/external/libcups" groups="pdk-cw-fs,pdk-fs" remote="aosp" />
+  <project path="external/libcupsfilters" name="LineageOS/android_external_libcupsfilters" groups="pdk" upstream="refs/heads/lineage-24.0" revision="69f64894c810da761c18d1c1be4465c4b650e1b5" />
+  <project path="external/libcxx" name="platform/external/libcxx" groups="pdk" remote="aosp" />
+  <project path="external/libcxxabi" name="platform/external/libcxxabi" groups="pdk" remote="aosp" />
+  <project path="external/libdav1d" name="platform/external/libdav1d" groups="pdk" remote="aosp" />
+  <project path="external/libdisplay-info" name="platform/external/libdisplay-info" groups="pdk" remote="aosp" />
+  <project path="external/libdivsufsort" name="platform/external/libdivsufsort" groups="pdk" remote="aosp" />
+  <project path="external/libdrm" name="platform/external/libdrm" groups="pdk" remote="aosp" />
+  <project path="external/libese" name="platform/external/libese" groups="pdk" remote="aosp" />
+  <project path="external/libevent" name="platform/external/libevent" groups="pdk" remote="aosp" />
+  <project path="external/libexif" name="platform/external/libexif" groups="pdk" remote="aosp" />
+  <project path="external/libffi" name="platform/external/libffi" groups="pdk" remote="aosp" />
+  <project path="external/libfuse" name="platform/external/libfuse" groups="pdk" remote="aosp" />
+  <project path="external/libgav1" name="platform/external/libgav1" groups="pdk" remote="aosp" />
+  <project path="external/libgsm" name="platform/external/libgsm" groups="pdk" remote="aosp" />
+  <project path="external/libhevc" name="LineageOS/android_external_libhevc" groups="pdk" upstream="refs/heads/lineage-24.0" revision="e0c3a0dc07174cf6b5821e12711bd5a73e70ebf6" />
+  <project path="external/libjpeg-turbo" name="platform/external/libjpeg-turbo" groups="pdk" remote="aosp" />
+  <project path="external/libjxl" name="LineageOS/android_external_libjxl" groups="pdk" upstream="refs/heads/lineage-24.0" revision="8f6c04effd294e395427e0bac642145e0fa28712" />
+  <project path="external/libkmsxx" name="platform/external/libkmsxx" groups="pdk" remote="aosp" />
+  <project path="external/liblc3" name="platform/external/liblc3" groups="pdk" remote="aosp" />
+  <project path="external/libldac" name="platform/external/libldac" groups="pdk" remote="aosp" />
+  <project path="external/libmnl" name="platform/external/libmnl" groups="pdk" remote="aosp" />
+  <project path="external/libmonet" name="platform/external/libmonet" groups="pdk,sysui-studio" remote="aosp" />
+  <project path="external/libmpeg2" name="platform/external/libmpeg2" groups="pdk" remote="aosp" />
+  <project path="external/libnetfilter_conntrack" name="platform/external/libnetfilter_conntrack" groups="pdk" remote="aosp" />
+  <project path="external/libnfnetlink" name="platform/external/libnfnetlink" groups="pdk" remote="aosp" />
+  <project path="external/libnl" name="platform/external/libnl" groups="pdk" remote="aosp" />
+  <project path="external/libogg" name="platform/external/libogg" groups="pdk" remote="aosp" />
+  <project path="external/libopenapv" name="LineageOS/android_external_libopenapv" groups="pdk" upstream="refs/heads/lineage-24.0" revision="36c17db1d86213f92ac166eb7266cea799ac75b5" />
+  <project path="external/libopus" name="platform/external/libopus" groups="pdk" remote="aosp" />
+  <project path="external/libpalmrejection" name="platform/external/libpalmrejection" groups="pdk" remote="aosp" />
+  <project path="external/libpcap" name="platform/external/libpcap" groups="pdk" remote="aosp" />
+  <project path="external/libpciaccess" name="platform/external/libpciaccess" groups="pdk" remote="aosp" />
+  <project path="external/libphonenumber" name="platform/external/libphonenumber" groups="pdk" remote="aosp" />
+  <project path="external/libpng" name="LineageOS/android_external_libpng" groups="pdk" upstream="refs/heads/lineage-24.0" revision="dd2ae15baeefb9bbe3f8d7c66dfd7951ab693ecc" />
+  <project path="external/libppd" name="LineageOS/android_external_libppd" groups="pdk" upstream="refs/heads/lineage-24.0" revision="1d50d9fda9df49e37b9d23c481643debd1664110" />
+  <project path="external/libprotobuf-mutator" name="platform/external/libprotobuf-mutator" groups="pdk" remote="aosp" />
+  <project path="external/libsrtp2" name="platform/external/libsrtp2" groups="pdk" remote="aosp" />
+  <project path="external/libtextclassifier" name="platform/external/libtextclassifier" groups="pdk" remote="aosp" />
+  <project path="external/libtraceevent" name="platform/external/libtraceevent" groups="pdk" remote="aosp" />
+  <project path="external/libtracefs" name="platform/external/libtracefs" groups="pdk" remote="aosp" />
+  <project path="external/libudev-zero" name="platform/external/libudev-zero" groups="pdk" remote="aosp" />
+  <project path="external/libultrahdr" name="platform/external/libultrahdr" groups="pdk" remote="aosp" />
+  <project path="external/liburing" name="platform/external/liburing" groups="pdk" remote="aosp" />
+  <project path="external/libusb" name="platform/external/libusb" groups="pdk" remote="aosp" />
+  <project path="external/libutf" name="platform/external/libutf" groups="pdk" remote="aosp" />
+  <project path="external/libva" name="platform/external/libva" groups="pdk" remote="aosp" />
+  <project path="external/libva-utils" name="platform/external/libva-utils" groups="pdk" remote="aosp" />
+  <project path="external/libvpx" name="platform/external/libvpx" groups="pdk" remote="aosp" />
+  <project path="external/libwebm" name="platform/external/libwebm" groups="pdk" remote="aosp" />
+  <project path="external/libwebsockets" name="platform/external/libwebsockets" groups="pdk" remote="aosp" />
+  <project path="external/libxaac" name="platform/external/libxaac" groups="pdk" remote="aosp" />
+  <project path="external/libxkbcommon" name="platform/external/libxkbcommon" groups="pdk" remote="aosp" />
+  <project path="external/libxml2" name="platform/external/libxml2" groups="pdk,libxml2" remote="aosp" />
+  <project path="external/libyaml" name="platform/external/libyaml" groups="pdk" remote="aosp" />
+  <project path="external/libyuv" name="platform/external/libyuv" groups="pdk,libyuv" remote="aosp" />
+  <project path="external/licenseclassifier" name="platform/external/licenseclassifier" groups="pdk" remote="aosp" />
+  <project path="external/linux-firmware" name="platform/external/linux-firmware" groups="pdk" remote="aosp" />
+  <project path="external/linux-kselftest" name="platform/external/linux-kselftest" groups="vts,pdk" clone-depth="1" remote="aosp" />
+  <project path="external/Little-CMS" name="platform/external/Little-CMS" groups="pdk" remote="aosp" />
+  <project path="external/llvm" name="platform/external/llvm" groups="pdk" remote="aosp" />
+  <project path="external/llvm-libc" name="platform/external/llvm-libc" groups="pdk" remote="aosp" />
+  <project path="external/lottie" name="platform/external/lottie" groups="pdk" remote="aosp" />
+  <project path="external/ltp" name="platform/external/ltp" groups="vts,pdk" remote="aosp" />
+  <project path="external/lua" name="platform/external/lua" groups="pdk" remote="aosp" />
+  <project path="external/lz4" name="platform/external/lz4" groups="pdk" remote="aosp" />
+  <project path="external/lzma" name="platform/external/lzma" groups="pdk" remote="aosp" />
+  <project path="external/marisa-trie" name="platform/external/marisa-trie" groups="pdk" remote="aosp" />
+  <project path="external/mbedtls" name="platform/external/mbedtls" groups="pdk" remote="aosp" />
+  <project path="external/mdnsresponder" name="platform/external/mdnsresponder" groups="pdk" remote="aosp" />
+  <project path="external/mesa3d" name="platform/external/mesa3d" groups="pdk-cw-fs,pdk-fs" remote="aosp" />
+  <project path="external/mime-support" name="platform/external/mime-support" groups="pdk" remote="aosp" />
+  <project path="external/minidns" name="platform/external/minidns" groups="pdk" remote="aosp" />
+  <project path="external/minigbm" name="platform/external/minigbm" groups="pdk" remote="aosp" />
+  <project path="external/minijail" name="platform/external/minijail" groups="pdk" remote="aosp" />
+  <project path="external/mksh" name="LineageOS/android_external_mksh" groups="pdk" upstream="refs/heads/lineage-24.0" revision="35d7cce387b94c2a33fd3e64a48301552fce7fd5" />
+  <project path="external/ml_dtypes" name="platform/external/ml_dtypes" groups="pdk" remote="aosp" />
+  <project path="external/mobile-data-download" name="platform/external/mobile-data-download" groups="pdk" remote="aosp" />
+  <project path="external/mobly-bundled-snippets" name="platform/external/mobly-bundled-snippets" groups="pdk" remote="aosp" />
+  <project path="external/mobly-snippet-lib" name="platform/external/mobly-snippet-lib" groups="pdk" remote="aosp" />
+  <project path="external/mockftpserver" name="platform/external/mockftpserver" groups="pdk" remote="aosp" />
+  <project path="external/mockito" name="platform/external/mockito" groups="pdk" remote="aosp" />
+  <project path="external/mockito-kotlin" name="platform/external/mockito-kotlin" groups="pdk" remote="aosp" />
+  <project path="external/mockwebserver" name="platform/external/mockwebserver" groups="pdk" remote="aosp" />
+  <project path="external/modp_b64" name="platform/external/modp_b64" groups="pdk" remote="aosp" />
+  <project path="external/moshi" name="platform/external/moshi" groups="pdk" remote="aosp" />
+  <project path="external/mp4parser" name="platform/external/mp4parser" groups="pdk" remote="aosp" />
+  <project path="external/MPAndroidChart" name="platform/external/MPAndroidChart" groups="pdk" remote="aosp" />
+  <project path="external/mpdecimal" name="platform/external/mpdecimal" groups="pdk" remote="aosp" />
+  <project path="external/ms-tpm-20-ref" name="platform/external/ms-tpm-20-ref" groups="pdk" remote="aosp" />
+  <project path="external/mtools" name="platform/external/mtools" groups="pdk" remote="aosp" />
+  <project path="external/musl" name="platform/external/musl" groups="pdk" remote="aosp" />
+  <project path="external/nanohttpd" name="platform/external/nanohttpd" groups="pdk" remote="aosp" />
+  <project path="external/nanopb-c" name="platform/external/nanopb-c" groups="pdk" remote="aosp" />
+  <project path="external/naver-fonts" name="platform/external/naver-fonts" groups="pdk" remote="aosp" />
+  <project path="external/neon_2_sse" name="platform/external/neon_2_sse" groups="pdk" remote="aosp" />
+  <project path="external/neven" name="platform/external/neven" groups="pdk" remote="aosp" />
+  <project path="external/newfs_msdos" name="platform/external/newfs_msdos" groups="pdk" remote="aosp" />
+  <project path="external/nist-pkits" name="platform/external/nist-pkits" groups="pdk" remote="aosp" />
+  <project path="external/nist-sip" name="platform/external/nist-sip" groups="pdk" remote="aosp" />
+  <project path="external/nos/host/generic" name="platform/external/nos/host/generic" groups="pdk" remote="aosp" />
+  <project path="external/noto-fonts" name="platform/external/noto-fonts" groups="pdk" remote="aosp" />
+  <project path="external/nullaway" name="platform/external/nullaway" groups="pdk" remote="aosp" />
+  <project path="external/oauth" name="platform/external/oauth" groups="pdk" remote="aosp" />
+  <project path="external/obex" name="platform/external/obex" groups="pdk" remote="aosp" />
+  <project path="external/objenesis" name="platform/external/objenesis" groups="pdk" remote="aosp" />
+  <project path="external/oboe" name="platform/external/oboe" groups="pdk" remote="aosp" />
+  <project path="external/obstack" name="platform/external/obstack" groups="pdk" remote="aosp" />
+  <project path="external/oj-libjdwp" name="platform/external/oj-libjdwp" groups="pdk" remote="aosp" />
+  <project path="external/okhttp" name="platform/external/okhttp" groups="pdk" remote="aosp" />
+  <project path="external/okio" name="platform/external/okio" groups="pdk" remote="aosp" />
+  <project path="external/one-true-awk" name="platform/external/one-true-awk" groups="pdk" remote="aosp" />
+  <project path="external/opencensus-java" name="platform/external/opencensus-java" groups="pdk,tradefed" remote="aosp" />
+  <project path="external/opencl/llvm-project" name="platform/external/opencl/llvm-project" groups="pdk" remote="aosp" />
+  <project path="external/OpenCL-CLHPP" name="platform/external/OpenCL-CLHPP" groups="pdk" remote="aosp" />
+  <project path="external/OpenCL-CTS" name="platform/external/OpenCL-CTS" groups="pdk" remote="aosp" />
+  <project path="external/OpenCL-Headers" name="platform/external/OpenCL-Headers" groups="pdk" remote="aosp" />
+  <project path="external/OpenCL-ICD-Loader" name="platform/external/OpenCL-ICD-Loader" groups="pdk" remote="aosp" />
+  <project path="external/OpenCSD" name="platform/external/OpenCSD" groups="pdk" remote="aosp" />
+  <project path="external/open-dice" name="platform/external/open-dice" groups="pdk" remote="aosp" />
+  <project path="external/openscreen" name="platform/external/openscreen" groups="pdk" remote="aosp" />
+  <project path="external/openthread" name="platform/external/openthread" groups="pdk" remote="aosp" />
+  <project path="external/openwrt-prebuilts" name="platform/external/openwrt-prebuilts" groups="pdk" clone-depth="1" remote="aosp" />
+  <project path="external/openxr-sdk" name="platform/external/openxr-sdk" groups="pdk" remote="aosp" />
+  <project path="external/opus-experimental" name="platform/external/opus-experimental" groups="pdk" remote="aosp" />
+  <project path="external/ot-br-posix" name="platform/external/ot-br-posix" groups="pdk" remote="aosp" />
+  <project path="external/ow2-asm" name="platform/external/ow2-asm" groups="pdk" remote="aosp" />
+  <project path="external/owasp/java-encoder" name="platform/external/owasp/java-encoder" groups="pdk" remote="aosp" />
+  <project path="external/owasp/sanitizer" name="platform/external/owasp/sanitizer" groups="pdk" remote="aosp" />
+  <project path="external/pandora/mmi2grpc" name="platform/external/pandora/mmi2grpc" groups="pdk" remote="aosp" />
+  <project path="external/parameter-framework" name="platform/external/parameter-framework" groups="pdk" remote="aosp" />
+  <project path="external/pcre" name="platform/external/pcre" groups="pdk" remote="aosp" />
+  <project path="external/pciutils" name="platform/external/pciutils" groups="pdk" remote="aosp" />
+  <project path="external/pcollections" name="platform/external/pcollections" groups="pdk" remote="aosp" />
+  <project path="external/pdfium" name="platform/external/pdfium" groups="pdk" remote="aosp" />
+  <project path="external/perfetto" name="platform/external/perfetto" groups="pdk,sysui-studio" remote="aosp" />
+  <project path="external/perfmark" name="platform/external/perfmark" groups="pdk" remote="aosp" />
+  <project path="external/pffft" name="platform/external/pffft" groups="pdk" remote="aosp" />
+  <project path="external/piex" name="platform/external/piex" groups="pdk" remote="aosp" />
+  <project path="external/pigweed" name="platform/external/pigweed" groups="pdk" remote="aosp" />
+  <project path="external/pixman" name="platform/external/pixman" groups="pdk" remote="aosp" />
+  <project path="external/ply" name="platform/external/ply" groups="pdk" remote="aosp" />
+  <project path="external/pogreb" name="platform/external/pogreb" groups="pdk" remote="aosp" />
+  <project path="external/private-join-and-compute" name="platform/external/private-join-and-compute" groups="pdk" remote="aosp" />
+  <project path="external/protobuf" name="platform/external/protobuf" groups="pdk,sysui-studio" remote="aosp" />
+  <project path="external/pthreadpool" name="platform/external/pthreadpool" groups="pdk" remote="aosp" />
+  <project path="external/puffin" name="platform/external/puffin" groups="pdk" remote="aosp" />
+  <project path="external/python/absl-py" name="platform/external/python/absl-py" groups="pdk" remote="aosp" />
+  <project path="external/python/apitools" name="platform/external/python/apitools" groups="pdk" remote="aosp" />
+  <project path="external/python/asn1crypto" name="platform/external/python/asn1crypto" groups="pdk" remote="aosp" />
+  <project path="external/python/bumble" name="platform/external/python/bumble" groups="pdk" remote="aosp" />
+  <project path="external/python/cachetools" name="platform/external/python/cachetools" groups="pdk" remote="aosp" />
+  <project path="external/python/cpplint" name="platform/external/python/cpplint" groups="pdk" remote="aosp" />
+  <project path="external/python/cpython3" name="platform/external/python/cpython3" groups="pdk" remote="aosp" />
+  <project path="external/python/dateutil" name="platform/external/python/dateutil" groups="pdk" remote="aosp" />
+  <project path="external/python/enum34" name="platform/external/python/enum34" groups="vts,pdk" remote="aosp" />
+  <project path="external/python/fdt" name="platform/external/python/fdt" groups="vts,pdk" remote="aosp" />
+  <project path="external/python/google-api-python-client" name="platform/external/python/google-api-python-client" groups="vts,pdk" remote="aosp" />
+  <project path="external/python/google-auth-library-python" name="platform/external/python/google-auth-library-python" groups="pdk" remote="aosp" />
+  <project path="external/python/httplib2" name="platform/external/python/httplib2" groups="vts,pdk" remote="aosp" />
+  <project path="external/python/ipaddress" name="platform/external/python/ipaddress" groups="pdk" remote="aosp" />
+  <project path="external/python/jinja" name="platform/external/python/jinja" groups="pdk" remote="aosp" />
+  <project path="external/python/mako" name="platform/external/python/mako" groups="pdk" remote="aosp" />
+  <project path="external/python/markupsafe" name="platform/external/python/markupsafe" groups="pdk" remote="aosp" />
+  <project path="external/python/mobly" name="platform/external/python/mobly" groups="pdk" remote="aosp" />
+  <project path="external/python/oauth2client" name="platform/external/python/oauth2client" groups="vts,pdk" remote="aosp" />
+  <project path="external/python/parse_type" name="platform/external/python/parse_type" groups="vts,pdk" remote="aosp" />
+  <project path="external/python/pexpect" name="platform/external/python/pexpect" groups="pdk" remote="aosp" />
+  <project path="external/python/portpicker" name="platform/external/python/portpicker" groups="pdk" remote="aosp" />
+  <project path="external/python/ptyprocess" name="platform/external/python/ptyprocess" groups="pdk" remote="aosp" />
+  <project path="external/python/pyasn1" name="platform/external/python/pyasn1" groups="vts,pdk" remote="aosp" />
+  <project path="external/python/pyasn1-modules" name="platform/external/python/pyasn1-modules" groups="vts,pdk" remote="aosp" />
+  <project path="external/python/pycparser" name="platform/external/python/pycparser" groups="pdk" remote="aosp" />
+  <project path="external/python/pyee" name="platform/external/python/pyee" groups="pdk" remote="aosp" />
+  <project path="external/python/pyfakefs" name="platform/external/python/pyfakefs" groups="pdk" remote="aosp" />
+  <project path="external/python/pyserial" name="platform/external/python/pyserial" groups="pdk" remote="aosp" />
+  <project path="external/python/python-api-core" name="platform/external/python/python-api-core" groups="pdk" remote="aosp" />
+  <project path="external/python/pyyaml" name="platform/external/python/pyyaml" groups="pdk" remote="aosp" />
+  <project path="external/python/rsa" name="platform/external/python/rsa" groups="vts,pdk" remote="aosp" />
+  <project path="external/python/six" name="platform/external/python/six" groups="vts,pdk" remote="aosp" />
+  <project path="external/python/timeout-decorator" name="platform/external/python/timeout-decorator" groups="pdk" remote="aosp" />
+  <project path="external/python/typing" name="platform/external/python/typing" groups="pdk" remote="aosp" />
+  <project path="external/python/typing_extensions" name="platform/external/python/typing_extensions" groups="pdk" remote="aosp" />
+  <project path="external/python/uritemplates" name="platform/external/python/uritemplates" groups="vts,pdk" remote="aosp" />
+  <project path="external/python/watchdog" name="platform/external/python/watchdog" groups="pdk" remote="aosp" />
+  <project path="external/qdl" name="platform/external/qdl" groups="pdk" remote="aosp" />
+  <project path="external/qpdf" name="platform/external/qpdf" groups="pdk" remote="aosp" />
+  <project path="external/rappor" name="platform/external/rappor" groups="pdk" remote="aosp" />
+  <project path="external/regex-re2" name="platform/external/regex-re2" groups="pdk" remote="aosp" />
+  <project path="external/renderscript-intrinsics-replacement-toolkit" name="platform/external/renderscript-intrinsics-replacement-toolkit" groups="pdk,sysui-studio" remote="aosp" />
+  <project path="external/replicaisland" name="platform/external/replicaisland" groups="pdk" remote="aosp" />
+  <project path="external/rmi4utils" name="platform/external/rmi4utils" groups="pdk" remote="aosp" />
+  <project path="external/robolectric" name="platform/external/robolectric" groups="pdk-cw-fs,pdk-fs,sysui-studio" remote="aosp" />
+  <project path="external/roboto-flex-fonts" name="platform/external/roboto-flex-fonts" groups="pdk" remote="aosp" />
+  <project path="external/roboto-fonts" name="platform/external/roboto-fonts" groups="pdk" remote="aosp" />
+  <project path="external/roboto-mono" name="platform/external/roboto-mono" groups="pdk" remote="aosp" />
+  <project path="external/rootdev" name="platform/external/rootdev" groups="pdk" remote="aosp" />
+  <project path="external/rnnoise" name="platform/external/rnnoise" groups="pdk" remote="aosp" />
+  <project path="external/rust/android-crates-io" name="platform/external/rust/android-crates-io" groups="pdk" remote="aosp" />
+  <project path="external/rust/crabbyavif" name="platform/external/rust/crabbyavif" groups="pdk" remote="aosp" />
+  <project path="external/rust/crates/openssl" name="platform/external/rust/crates/openssl" groups="pdk" remote="aosp" />
+  <project path="external/rust/crates/v4l2r" name="platform/external/rust/crates/v4l2r" groups="pdk" remote="aosp" />
+  <project path="external/rust/crates/vhost-device-vsock" name="platform/external/rust/crates/vhost-device-vsock" groups="pdk" remote="aosp" />
+  <project path="external/rust/autocxx" name="platform/external/rust/autocxx" groups="pdk" remote="aosp" />
+  <project path="external/rust/ninja-to-soong" name="platform/external/rust/ninja-to-soong" groups="pdk" remote="aosp" />
+  <project path="external/rust/beto-rust" name="platform/external/rust/beto-rust" groups="pdk" remote="aosp" />
+  <project path="external/rust/cros-libva" name="platform/external/rust/cros-libva" groups="pdk" remote="aosp" />
+  <project path="external/rust/cxx" name="platform/external/rust/cxx" groups="pdk" remote="aosp" />
+  <project path="external/rust/pica" name="platform/external/rust/pica" groups="pdk" remote="aosp" />
+  <project path="external/rust/rutabaga_gfx" name="platform/external/rust/rutabaga_gfx" groups="pdk" remote="aosp" />
+  <project path="external/ruy" name="platform/external/ruy" groups="pdk" remote="aosp" />
+  <project path="external/s2-geometry-library-java" name="platform/external/s2-geometry-library-java" groups="pdk" remote="aosp" />
+  <project path="external/sandboxed-api" name="platform/external/sandboxed-api" groups="pdk" remote="aosp" />
+  <project path="external/scapy" name="platform/external/scapy" groups="pdk-fs,pdk-cw-tvc" remote="aosp" />
+  <project path="external/scrypt" name="platform/external/scrypt" groups="pdk" remote="aosp" />
+  <project path="external/scudo" name="platform/external/scudo" groups="pdk" remote="aosp" />
+  <project path="external/sdk-platform-java" name="platform/external/sdk-platform-java" groups="pdk,tradefed" remote="aosp" />
+  <project path="external/sdv/vsomeip" name="platform/external/sdv/vsomeip" groups="pdk" remote="aosp" />
+  <project path="external/seccomp-tests" name="platform/external/seccomp-tests" groups="pdk" remote="aosp" />
+  <project path="external/selinux" name="LineageOS/android_external_selinux" groups="pdk" upstream="refs/heads/lineage-24.0" revision="fbd5d3e731d34bc2ad6e5cacc43efa3a14a863c4" />
+  <project path="external/setfilters" name="platform/external/setfilters" groups="pdk" remote="aosp" />
+  <project path="external/setupcompat" name="LineageOS/android_external_setupcompat" groups="pdk,sysui-studio" upstream="refs/heads/lineage-24.0" revision="15f79d6014e9cc3c70819d81ccb70687ed2dab28" />
+  <project path="external/setupdesign" name="platform/external/setupdesign" groups="pdk,sysui-studio" remote="aosp" />
+  <project path="external/sg3_utils" name="platform/external/sg3_utils" groups="pdk" remote="aosp" />
+  <project path="external/shaderc/spirv-headers" name="platform/external/shaderc/spirv-headers" groups="pdk" remote="aosp" />
+  <project path="external/shflags" name="platform/external/shflags" groups="pdk" remote="aosp" />
+  <project path="external/skia" name="platform/external/skia" groups="pdk,qcom_msm8x26" remote="aosp" />
+  <project path="external/sl4a" name="platform/external/sl4a" groups="pdk" remote="aosp" />
+  <project path="external/slf4j" name="platform/external/slf4j" groups="pdk" remote="aosp" />
+  <project path="external/smack" name="platform/external/smack" groups="pdk" remote="aosp" />
+  <project path="external/snakeyaml" name="platform/external/snakeyaml" groups="pdk" remote="aosp" />
+  <project path="external/python/snippet-uiautomator" name="platform/external/python/snippet-uiautomator" groups="pdk" remote="aosp" />
+  <project path="external/sonic" name="platform/external/sonic" groups="pdk" remote="aosp" />
+  <project path="external/sonivox" name="platform/external/sonivox" groups="pdk" remote="aosp" />
+  <project path="external/speex" name="platform/external/speex" groups="pdk" remote="aosp" />
+  <project path="external/SPIRV-Headers" name="platform/external/SPIRV-Headers" groups="pdk" remote="aosp" />
+  <project path="external/SPIRV-Tools" name="platform/external/SPIRV-Tools" groups="pdk" remote="aosp" />
+  <project path="external/sqlite" name="platform/external/sqlite" groups="pdk" remote="aosp" />
+  <project path="external/spdx-tools" name="platform/external/spdx-tools" groups="pdk" remote="aosp" />
+  <project path="external/squashfs-tools" name="platform/external/squashfs-tools" groups="pdk" remote="aosp" />
+  <project path="external/starlark-go" name="platform/external/starlark-go" groups="pdk" remote="aosp" />
+  <project path="external/stg" name="platform/external/stg" groups="pdk" remote="aosp" />
+  <project path="external/strace" name="platform/external/strace" groups="pdk" remote="aosp" />
+  <project path="external/stressapptest" name="platform/external/stressapptest" groups="pdk" remote="aosp" />
+  <project path="external/subsampling-scale-image-view" name="platform/external/subsampling-scale-image-view" groups="pdk" clone-depth="1" remote="aosp" />
+  <project path="external/swiftshader" name="platform/external/swiftshader" groups="pdk" remote="aosp" />
+  <project path="external/tagsoup" name="platform/external/tagsoup" groups="pdk" remote="aosp" />
+  <project path="external/tcpdump" name="platform/external/tcpdump" groups="pdk" remote="aosp" />
+  <project path="external/tensorflow" name="platform/external/tensorflow" groups="pdk" remote="aosp" />
+  <project path="external/TestParameterInjector" name="platform/external/TestParameterInjector" groups="pdk" remote="aosp" />
+  <project path="external/testng" name="platform/external/testng" groups="pdk" remote="aosp" />
+  <project path="external/tflite-support" name="platform/external/tflite-support" groups="pdk" remote="aosp" />
+  <project path="external/threetenbp" name="platform/external/threetenbp" groups="pdk,tradefed" remote="aosp" />
+  <project path="external/timezone-boundary-builder" name="platform/external/timezone-boundary-builder" groups="pdk" clone-depth="2" remote="aosp" />
+  <project path="external/tink" name="platform/external/tink" groups="pdk" remote="aosp" />
+  <project path="external/tink-java" name="platform/external/tink-java" groups="pdk" remote="aosp" />
+  <project path="external/tinyalsa" name="LineageOS/android_external_tinyalsa" groups="pdk" upstream="refs/heads/lineage-24.0" revision="28a6a6bff916f5c617b73dcb0fec1a9ade7b9335" />
+  <project path="external/tinyalsa_new" name="platform/external/tinyalsa_new" groups="pdk" remote="aosp" />
+  <project path="external/tinycompress" name="LineageOS/android_external_tinycompress" groups="pdk" upstream="refs/heads/lineage-24.0" revision="495893e34059fe9ed7465c8bad4a4f6a26a7dd80" />
+  <project path="external/tinyxml2" name="platform/external/tinyxml2" groups="pdk" remote="aosp" />
+  <project path="external/toolchain-utils" name="platform/external/toolchain-utils" groups="pdk-arsp-ag-sot,pdk-arsp-common" remote="aosp" />
+  <project path="external/toybox" name="platform/external/toybox" groups="pdk" remote="aosp" />
+  <project path="external/tpm2-tss" name="platform/external/tpm2-tss" groups="pdk" remote="aosp" />
+  <project path="external/trace-cmd" name="platform/external/trace-cmd" groups="pdk" remote="aosp" />
+  <project path="external/tremolo" name="LineageOS/android_external_tremolo" groups="pdk" upstream="refs/heads/lineage-24.0" revision="04f93e8026edaafcd11eff36fba76cb9cd846f16" />
+  <project path="external/trusty/arm-trusted-firmware" name="trusty/external/trusted-firmware-a" groups="trusty,pdk" remote="aosp" />
+  <project path="external/trusty/bootloader" name="trusty/external/trusty" groups="trusty,pdk" remote="aosp" />
+  <project path="external/trusty/headers" name="trusty/external/headers" groups="trusty,pdk" remote="aosp" />
+  <project path="external/trusty/lk" name="trusty/lk/common" groups="trusty,pdk" remote="aosp" />
+  <project path="external/trusty/musl" name="trusty/external/musl" groups="trusty,pdk" remote="aosp" />
+  <project path="external/truth" name="platform/external/truth" groups="pdk" remote="aosp" />
+  <project path="external/turbine" name="platform/external/turbine" groups="pdk" remote="aosp" />
+  <project path="external/ublksrv" name="platform/external/ublksrv" groups="pdk" remote="aosp" />
+  <project path="external/unicode" name="platform/external/unicode" groups="pdk" remote="aosp" />
+  <project path="external/usb-ids" name="platform/external/usb-ids" groups="pdk" remote="aosp" />
+  <project path="external/uwb" name="platform/external/uwb" groups="pdk" remote="aosp" />
+  <project path="external/v4l2_codec2" name="LineageOS/android_external_v4l2_codec2" groups="pdk" upstream="refs/heads/lineage-24.0" revision="6685af1c65467d0b550d7b904418f65059bc3cbb" />
+  <project path="external/v4l-utils" name="platform/external/v4l-utils" groups="pdk" remote="aosp" />
+  <project path="external/vboot_reference" name="platform/external/vboot_reference" groups="pdk" remote="aosp" revision="f3f0485012135cbcff3822f129f3ac5b16c345b1" />
+  <project path="external/virtio-media" name="platform/external/virtio-media" groups="pdk" remote="aosp" />
+  <project path="external/vixl" name="platform/external/vixl" groups="pdk" remote="aosp" />
+  <project path="external/vkoverhead" name="platform/external/vkoverhead" groups="pdk" remote="aosp" />
+  <project path="external/vogar" name="platform/external/vogar" groups="pdk" remote="aosp" />
+  <project path="external/volley" name="platform/external/volley" groups="pdk" remote="aosp" />
+  <project path="external/vulkan-headers" name="platform/external/vulkan-headers" groups="pdk" remote="aosp" />
+  <project path="external/vulkan-validation-layers" name="platform/external/vulkan-validation-layers" groups="pdk" remote="aosp" />
+  <project path="external/walt" name="platform/external/walt" groups="pdk" remote="aosp" />
+  <project path="external/wayland" name="platform/external/wayland" groups="pdk" remote="aosp" />
+  <project path="external/wayland-protocols" name="platform/external/wayland-protocols" groups="pdk" remote="aosp" />
+  <project path="external/webp" name="platform/external/webp" groups="pdk,qcom_msm8x26" remote="aosp" />
+  <project path="external/webrtc" name="platform/external/webrtc" groups="pdk" remote="aosp" />
+  <project path="external/wireless-regdb" name="platform/external/wireless-regdb" groups="pdk" remote="aosp" />
+  <project path="external/wpa_supplicant_8" name="LineageOS/android_external_wpa_supplicant_8" groups="pdk" upstream="refs/heads/lineage-24.0" revision="4d70ee052a9f65038a24ec7ea2f2bb3f92b17277" />
+  <project path="external/wmediumd" name="platform/external/wmediumd" groups="pdk" remote="aosp" />
+  <project path="external/wuffs-mirror-release-c" name="platform/external/wuffs-mirror-release-c" groups="pdk,qcom_msm8x26" remote="aosp" />
+  <project path="external/wycheproof" name="platform/external/wycheproof" groups="pdk" remote="aosp" />
+  <project path="external/xmp_toolkit" name="platform/external/xmp_toolkit" groups="pdk" remote="aosp" />
+  <project path="external/XMP-Toolkit-SDK" name="platform/external/XMP-Toolkit-SDK" groups="pdk" remote="aosp" />
+  <project path="external/XNNPACK" name="platform/external/XNNPACK" groups="pdk" remote="aosp" />
+  <project path="external/xz-embedded" name="platform/external/xz-embedded" groups="pdk" remote="aosp" />
+  <project path="external/xz-java" name="platform/external/xz-java" groups="pdk" remote="aosp" />
+  <project path="external/yapf" name="platform/external/yapf" groups="vts,projectarch,pdk" remote="aosp" />
+  <project path="external/zlib" name="platform/external/zlib" groups="pdk" remote="aosp" />
+  <project path="external/zopfli" name="platform/external/zopfli" groups="pdk" remote="aosp" />
+  <project path="external/zstd" name="LineageOS/android_external_zstd" upstream="refs/heads/lineage-24.0" revision="1bfdf8aef6bdec0e817c1f75aeaf382db22de668" />
+  <project path="external/zucchini" name="platform/external/zucchini" groups="pdk" remote="aosp" />
+  <project path="external/zxing" name="platform/external/zxing" groups="pdk" remote="aosp" />
+  <project path="frameworks/av" name="LineageOS/android_frameworks_av" groups="pdk,sysui-studio" upstream="refs/heads/lineage-24.0" revision="a4cbc7eac824fcf845a8115d23b76807e94fa8d3" />
+  <project path="frameworks/base" name="LineageOS/android_frameworks_base" groups="pdk-cw-fs,pdk-fs,sysui-studio" upstream="refs/heads/lineage-24.0" revision="a13cf5bff16adc794aabde96c1855f2851fcbd4f" />
+  <project path="frameworks/compile/libbcc" name="platform/frameworks/compile/libbcc" groups="pdk" remote="aosp" />
+  <project path="frameworks/compile/mclinker" name="platform/frameworks/compile/mclinker" groups="pdk" remote="aosp" />
+  <project path="frameworks/compile/slang" name="platform/frameworks/compile/slang" groups="pdk" remote="aosp" />
+  <project path="frameworks/ex" name="platform/frameworks/ex" groups="pdk-cw-fs,pdk-fs" remote="aosp" />
+  <project path="frameworks/hardware/interfaces" name="LineageOS/android_frameworks_hardware_interfaces" groups="pdk,sysui-studio" upstream="refs/heads/lineage-24.0" revision="f80da5a738798ed94d061f79ebe78edf26391424" />
+  <project path="frameworks/layoutlib" name="platform/frameworks/layoutlib" groups="pdk-cw-fs,pdk-fs" remote="aosp" />
+  <project path="frameworks/libs/binary_translation" name="platform/frameworks/libs/binary_translation" groups="pdk" remote="aosp" />
+  <project path="frameworks/libs/gsma_services" name="platform/frameworks/libs/gsma_services" groups="pdk" remote="aosp" />
+  <project path="frameworks/libs/modules-utils" name="platform/frameworks/libs/modules-utils" groups="pdk-cw-fs,pdk-fs,sysui-studio" remote="aosp" />
+  <project path="frameworks/libs/native_bridge_support" name="platform/frameworks/libs/native_bridge_support" groups="pdk" remote="aosp" />
+  <project path="frameworks/libs/service_entitlement" name="platform/frameworks/libs/service_entitlement" groups="pdk" remote="aosp" />
+  <project path="frameworks/libs/systemui" name="LineageOS/android_frameworks_libs_systemui" groups="pdk-cw-fs,pdk-fs,sysui-studio" upstream="refs/heads/lineage-24.0" revision="0e181d3d5dd8456ee158d9ac8725d9cd59fecd28" />
+  <project path="frameworks/minikin" name="platform/frameworks/minikin" groups="pdk-cw-fs,pdk-fs" remote="aosp" />
+  <project path="frameworks/multidex" name="platform/frameworks/multidex" groups="pdk-cw-fs,pdk-fs" remote="aosp" />
+  <project path="frameworks/native" name="LineageOS/android_frameworks_native" groups="pdk,sysui-studio" upstream="refs/heads/lineage-24.0" revision="2366c0f273df2d37a667e96c1c267d3459bf4568" />
+  <project path="frameworks/opt/bitmap" name="platform/frameworks/opt/bitmap" groups="pdk-fs" remote="aosp" />
+  <project path="frameworks/opt/calendar" name="platform/frameworks/opt/calendar" groups="pdk-cw-fs,pdk-fs" remote="aosp" />
+  <project path="frameworks/opt/car/services" name="LineageOS/android_frameworks_opt_car_services" groups="pdk-cw-fs,pdk-fs" upstream="refs/heads/lineage-24.0" revision="4f323bff6b3c971f98773e0b6490334fcf6a2176" />
+  <project path="frameworks/opt/car/setupwizard" name="platform/frameworks/opt/car/setupwizard" groups="pdk" remote="aosp" />
+  <project path="frameworks/opt/chips" name="platform/frameworks/opt/chips" groups="pdk-cw-fs,pdk-fs" remote="aosp" />
+  <project path="frameworks/opt/colorpicker" name="platform/frameworks/opt/colorpicker" groups="pdk-cw-fs,pdk-fs" remote="aosp" />
+  <project path="frameworks/opt/localepicker" name="platform/frameworks/opt/localepicker" groups="pdk-arsp-ag-sot,pdk-arsp-common" remote="aosp" />
+  <project path="frameworks/opt/net/ims" name="platform/frameworks/opt/net/ims" groups="frameworks_ims,pdk-cw-fs,pdk-fs" remote="aosp" />
+  <project path="frameworks/opt/net/voip" name="platform/frameworks/opt/net/voip" groups="pdk-cw-fs,pdk-fs" remote="aosp" />
+  <project path="frameworks/opt/net/wifi" name="platform/frameworks/opt/net/wifi" groups="pdk,sysui-studio" remote="aosp" />
+  <project path="frameworks/opt/photoviewer" name="platform/frameworks/opt/photoviewer" groups="pdk-cw-fs,pdk-fs" remote="aosp" />
+  <project path="frameworks/opt/setupwizard" name="platform/frameworks/opt/setupwizard" groups="pdk-cw-fs,pdk-fs" remote="aosp" />
+  <project path="frameworks/opt/telephony" name="LineageOS/android_frameworks_opt_telephony" groups="pdk,sysui-studio" upstream="refs/heads/lineage-24.0" revision="3e3411c08a55b32f42dd5d7cbcd10bc33c12f705" />
+  <project path="frameworks/opt/timezonepicker" name="platform/frameworks/opt/timezonepicker" groups="pdk-cw-fs,pdk-fs" remote="aosp" />
+  <project path="frameworks/opt/tv/tvsystem" name="platform/frameworks/opt/tv/tvsystem" groups="pdk-cw-fs,pdk-fs" remote="aosp" />
+  <project path="frameworks/opt/vcard" name="platform/frameworks/opt/vcard" groups="pdk-cw-fs,pdk-fs" remote="aosp" />
+  <project path="frameworks/proto_logging" name="platform/frameworks/proto_logging" groups="pdk-cw-fs,pdk-fs,sysui-studio" remote="aosp" />
+  <project path="frameworks/rs" name="platform/frameworks/rs" groups="pdk" remote="aosp" />
+  <project path="frameworks/wilhelm" name="platform/frameworks/wilhelm" groups="pdk-cw-fs,pdk-fs" remote="aosp" />
+  <project path="hardware/broadcom/libbt" name="LineageOS/android_hardware_broadcom_libbt" groups="pdk" upstream="refs/heads/lineage-24.0" revision="afc721cf029afcd408794d9df5e6ae0479631509" />
+  <project path="hardware/broadcom/wlan" name="LineageOS/android_hardware_broadcom_wlan" groups="pdk,broadcom_wlan" upstream="refs/heads/lineage-24.0" revision="d466962ee98f17d4ea1762aff2cb16a5d0f28006" />
+  <project path="hardware/google/apf" name="platform/hardware/google/apf" groups="pdk" remote="aosp" />
+  <project path="hardware/google/av" name="platform/hardware/google/av" groups="pdk" remote="aosp" />
+  <project path="hardware/google/camera" name="LineageOS/android_hardware_google_camera" groups="pdk" upstream="refs/heads/lineage-24.0" revision="02ce1b699c02dc02f1360bcf921992a7e0d35f37" />
+  <project path="hardware/google/gfxstream" name="platform/hardware/google/gfxstream" groups="pdk" remote="aosp" />
+  <project path="hardware/google/interfaces" name="LineageOS/android_hardware_google_interfaces" groups="pdk,sysui-studio" upstream="refs/heads/lineage-24.0" revision="17741d228def813f7a1c03003b2c87f0d0e32b93" />
+  <project path="hardware/interfaces" name="LineageOS/android_hardware_interfaces" groups="pdk,sysui-studio" upstream="refs/heads/lineage-24.0" revision="a0221f11248a924532444fc7de85d41998b9fe1e" />
+  <project path="hardware/libhardware" name="LineageOS/android_hardware_libhardware" groups="pdk" upstream="refs/heads/lineage-24.0" revision="d7f13275b6a210f56110b46609a2e83b2feccd99" />
+  <project path="hardware/libhardware_legacy" name="platform/hardware/libhardware_legacy" groups="pdk" remote="aosp" />
+  <project path="hardware/nxp/keymint" name="platform/hardware/nxp/keymint" groups="pdk" remote="aosp" />
+  <project path="hardware/nxp/nfc" name="LineageOS/android_hardware_nxp_nfc" groups="pdk" upstream="refs/heads/lineage-24.0" revision="0b8bf91ca3a41a207ccb7429a553dac771433ca2" />
+  <project path="hardware/nxp/nxp_mcu_loader" name="platform/hardware/nxp/nxp_mcu_loader" groups="pdk" remote="aosp" />
+  <project path="hardware/nxp/secure_element" name="LineageOS/android_hardware_nxp_secure_element" groups="pdk" upstream="refs/heads/lineage-24.0" revision="4b5f88a55ec8413ef08f7eae94a368630c71a0a9" />
+  <project path="hardware/nxp/uwb" name="platform/hardware/nxp/uwb" groups="pdk-arsp-ag-sot,pdk-arsp-common" remote="aosp" />
+  <project path="hardware/nxp/weaver" name="platform/hardware/nxp/weaver" groups="pdk" remote="aosp" />
+  <project path="hardware/qcom/wlan" name="LineageOS/android_hardware_qcom_wlan" groups="qcom,qcom_wlan,pdk-qcom" upstream="refs/heads/lineage-24.0" revision="4110d72de3eaee4c1091ba17af8b52449acb62a6" />
+  <project path="hardware/ril" name="platform/hardware/ril" groups="pdk" remote="aosp" />
+  <project path="hardware/samsung/nfc" name="platform/hardware/samsung/nfc" groups="pdk" remote="aosp" />
+  <project path="hardware/sdv/interfaces" name="platform/hardware/sdv/interfaces" groups="swcar,pdk" remote="aosp" />
+  <project path="hardware/st/nfc" name="LineageOS/android_hardware_st_nfc" groups="pdk" upstream="refs/heads/lineage-24.0" revision="7cf8d50bd425329cff555fe94dd64b20c89ad18a" />
+  <project path="hardware/st/secure_element" name="platform/hardware/st/secure_element" groups="pdk" remote="aosp" />
+  <project path="hardware/st/secure_element2" name="platform/hardware/st/secure_element2" groups="pdk" remote="aosp" />
+  <project path="hardware/synaptics/wlan" name="platform/hardware/synaptics/wlan" groups="pdk" remote="aosp" />
+  <project path="hardware/telink/atv/refDesignRcu" name="platform/hardware/telink/atv/refDesignRcu" groups="pdk" remote="aosp" />
+  <project path="hardware/ti/am57x" name="platform/hardware/ti/am57x" groups="pdk" remote="aosp" />
+  <project path="kernel/configs" name="LineageOS/android_kernel_configs" groups="vts,pdk" upstream="refs/heads/lineage-24.0" revision="200b3987b78fc25015bf826b281f0c3851daf146" />
+  <project path="kernel/prebuilts/6.1/arm64" name="kernel/prebuilts/6.1/arm64" groups="pdk" clone-depth="1" remote="aosp" />
+  <project path="kernel/prebuilts/6.1/x86_64" name="kernel/prebuilts/6.1/x86-64" groups="pdk" clone-depth="1" remote="aosp" />
+  <project path="kernel/prebuilts/6.6/arm64" name="kernel/prebuilts/6.6/arm64" groups="pdk" clone-depth="1" remote="aosp" />
+  <project path="kernel/prebuilts/6.6/x86_64" name="kernel/prebuilts/6.6/x86-64" groups="pdk" clone-depth="1" remote="aosp" />
+  <project path="kernel/prebuilts/6.12/arm64" name="kernel/prebuilts/6.12/arm64" groups="pdk" clone-depth="1" remote="aosp" />
+  <project path="kernel/prebuilts/6.12/x86_64" name="kernel/prebuilts/6.12/x86-64" groups="pdk" clone-depth="1" remote="aosp" />
+  <project path="kernel/prebuilts/6.18/arm64" name="kernel/prebuilts/6.18/arm64" groups="pdk" clone-depth="1" remote="aosp" />
+  <project path="kernel/prebuilts/6.18/x86_64" name="kernel/prebuilts/6.18/x86-64" groups="pdk" clone-depth="1" remote="aosp" />
+  <project path="kernel/prebuilts/mainline/arm64" name="kernel/prebuilts/mainline/arm64" groups="pdk" clone-depth="1" remote="aosp" />
+  <project path="kernel/prebuilts/mainline/x86_64" name="kernel/prebuilts/mainline/x86-64" groups="pdk" clone-depth="1" remote="aosp" />
+  <project path="kernel/prebuilts/common-modules/trusty/6.6/arm64" name="kernel/prebuilts/common-modules/trusty/6.6/arm64" groups="pdk" clone-depth="1" remote="aosp" />
+  <project path="kernel/prebuilts/common-modules/trusty/6.12/arm64" name="kernel/prebuilts/common-modules/trusty/6.12/arm64" groups="pdk" clone-depth="1" remote="aosp" />
+  <project path="kernel/prebuilts/common-modules/virtual-device/6.1/arm64" name="kernel/prebuilts/common-modules/virtual-device/6.1/arm64" groups="pdk" clone-depth="1" remote="aosp" />
+  <project path="kernel/prebuilts/common-modules/virtual-device/6.1/x86-64" name="kernel/prebuilts/common-modules/virtual-device/6.1/x86-64" groups="pdk" clone-depth="1" remote="aosp" />
+  <project path="kernel/prebuilts/common-modules/virtual-device/6.6/arm64" name="kernel/prebuilts/common-modules/virtual-device/6.6/arm64" groups="pdk" clone-depth="1" remote="aosp" />
+  <project path="kernel/prebuilts/common-modules/virtual-device/6.6/x86-64" name="kernel/prebuilts/common-modules/virtual-device/6.6/x86-64" groups="pdk" clone-depth="1" remote="aosp" />
+  <project path="kernel/prebuilts/common-modules/virtual-device/6.12/arm64" name="kernel/prebuilts/common-modules/virtual-device/6.12/arm64" groups="pdk" clone-depth="1" remote="aosp" />
+  <project path="kernel/prebuilts/common-modules/virtual-device/6.12/x86-64" name="kernel/prebuilts/common-modules/virtual-device/6.12/x86-64" groups="pdk" clone-depth="1" remote="aosp" />
+  <project path="kernel/prebuilts/common-modules/virtual-device/6.18/arm64" name="kernel/prebuilts/common-modules/virtual-device/6.18/arm64" groups="pdk" clone-depth="1" remote="aosp" />
+  <project path="kernel/prebuilts/common-modules/virtual-device/6.18/x86-64" name="kernel/prebuilts/common-modules/virtual-device/6.18/x86-64" groups="pdk" clone-depth="1" remote="aosp" />
+  <project path="kernel/prebuilts/common-modules/virtual-device/mainline/arm64" name="kernel/prebuilts/common-modules/virtual-device/mainline/arm64" groups="pdk" clone-depth="1" remote="aosp" />
+  <project path="kernel/prebuilts/common-modules/virtual-device/mainline/x86-64" name="kernel/prebuilts/common-modules/virtual-device/mainline/x86-64" groups="pdk" clone-depth="1" remote="aosp" />
+  <project path="kernel/tests" name="kernel/tests" groups="vts,pdk" remote="aosp" />
+  <project path="libcore" name="LineageOS/android_libcore" groups="pdk,sysui-studio" upstream="refs/heads/lineage-24.0" revision="13a47e53a9ac5072e65580636d4d002935e80294" />
+  <project path="libnativehelper" name="platform/libnativehelper" groups="pdk" remote="aosp" />
+  <project path="packages/apps/AvatarPicker" name="platform/packages/apps/AvatarPicker" groups="pdk-fs" remote="aosp" />
+  <project path="packages/apps/BasicSmsReceiver" name="platform/packages/apps/BasicSmsReceiver" groups="pdk-cw-fs,pdk-fs" remote="aosp" />
+  <project path="packages/apps/Browser2" name="platform/packages/apps/Browser2" groups="pdk-fs" remote="aosp" />
+  <project path="packages/apps/Camera2" name="platform/packages/apps/Camera2" groups="pdk-fs" remote="aosp" />
+  <project path="packages/apps/Car/CalendarPrebuilt" name="platform/packages/apps/Car/CalendarPrebuilt" groups="pdk-fs" clone-depth="1" remote="aosp" />
+  <project path="packages/apps/Car/Cluster" name="platform/packages/apps/Car/Cluster" groups="pdk-fs" remote="aosp" />
+  <project path="packages/apps/Car/DebuggingRestrictionController" name="platform/packages/apps/Car/DebuggingRestrictionController" groups="pdk-fs" remote="aosp" />
+  <project path="packages/apps/Car/DialerPrebuilt" name="platform/packages/apps/Car/DialerPrebuilt" groups="pdk-fs" clone-depth="1" remote="aosp" />
+  <project path="packages/apps/Car/DriverUIPrebuilt" name="platform/packages/apps/Car/DriverUIPrebuilt" groups="pdk-fs" clone-depth="1" remote="aosp" />
+  <project path="packages/apps/Car/LatinIME" name="platform/packages/apps/Car/LatinIME" groups="pdk-fs" remote="aosp" />
+  <project path="packages/apps/Car/Launcher" name="platform/packages/apps/Car/Launcher" groups="pdk-fs" remote="aosp" />
+  <project path="packages/apps/Car/LinkViewer" name="platform/packages/apps/Car/LinkViewer" groups="pdk-fs" remote="aosp" />
+  <project path="packages/apps/Car/LocalMediaPlayer" name="platform/packages/apps/Car/LocalMediaPlayer" groups="pdk-fs" remote="aosp" />
+  <project path="packages/apps/Car/MediaPrebuilt" name="platform/packages/apps/Car/MediaPrebuilt" groups="pdk-fs" clone-depth="1" remote="aosp" />
+  <project path="packages/apps/Car/MessengerPrebuilt" name="platform/packages/apps/Car/MessengerPrebuilt" groups="pdk-fs" clone-depth="1" remote="aosp" />
+  <project path="packages/apps/Car/Notification" name="platform/packages/apps/Car/Notification" groups="pdk-fs" remote="aosp" />
+  <project path="packages/apps/Car/Provision" name="platform/packages/apps/Car/Provision" groups="pdk-fs" remote="aosp" />
+  <project path="packages/apps/Car/RadioPrebuilt" name="platform/packages/apps/Car/RadioPrebuilt" groups="pdk-fs" clone-depth="1" remote="aosp" />
+  <project path="packages/apps/Car/References" name="platform/packages/apps/Car/References" groups="pdk-fs" remote="aosp" />
+  <project path="packages/apps/Car/RotaryController" name="platform/packages/apps/Car/RotaryController" groups="pdk-fs" remote="aosp" />
+  <project path="packages/apps/Car/RotaryImePrebuilt" name="platform/packages/apps/Car/RotaryImePrebuilt" groups="pdk-fs" clone-depth="1" remote="aosp" />
+  <project path="packages/apps/Car/Settings" name="LineageOS/android_packages_apps_Car_Settings" groups="pdk-fs,pdk-cw-tvc" upstream="refs/heads/lineage-24.0" revision="803cf48af7c2d2b5be18c59470a3c44bb5afe681" />
+  <project path="packages/apps/Car/SettingsIntelligence" name="platform/packages/apps/Car/SettingsIntelligence" groups="pdk-fs" remote="aosp" />
+  <project path="packages/apps/Car/systemlibs" name="platform/packages/apps/Car/systemlibs" groups="pdk-fs,pdk-cw-tvc" remote="aosp" />
+  <project path="packages/apps/Car/SystemUI" name="LineageOS/android_packages_apps_Car_SystemUI" groups="pdk-fs,pdk-cw-tvc" upstream="refs/heads/lineage-24.0" revision="7d57597c4c292edf00d3b1b2f39bbb9a203aa895" />
+  <project path="packages/apps/Car/SystemUpdater" name="platform/packages/apps/Car/SystemUpdater" groups="pdk-fs" remote="aosp" />
+  <project path="packages/apps/Car/Templates" name="platform/packages/apps/Car/Templates" groups="pdk-fs" remote="aosp" />
+  <project path="packages/apps/Car/TemplatesPrebuilt" name="platform/packages/apps/Car/TemplatesPrebuilt" groups="pdk-fs" remote="aosp" />
+  <project path="packages/apps/Car/VoiceControl" name="platform/packages/apps/Car/VoiceControl" groups="pdk-fs" remote="aosp" />
+  <project path="packages/apps/Car/DataSubscriptionReference" name="platform/packages/apps/Car/DataSubscriptionReference" groups="pdk-fs" remote="aosp" />
+  <project path="packages/apps/CarrierConfig" name="platform/packages/apps/CarrierConfig" groups="pdk-cw-fs,pdk-fs" remote="aosp" />
+  <project path="packages/apps/CellBroadcastReceiver" name="LineageOS/android_packages_apps_CellBroadcastReceiver" groups="pdk-cw-fs,pdk-fs" upstream="refs/heads/lineage-24.0" revision="a634487643ddc8061924ee925e78041c11ba88f6" />
+  <project path="packages/apps/CertInstaller" name="platform/packages/apps/CertInstaller" groups="pdk-cw-fs,pdk-fs" remote="aosp" />
+  <project path="packages/apps/Contacts" name="LineageOS/android_packages_apps_Contacts" groups="pdk-fs" upstream="refs/heads/lineage-24.0" revision="117939bb307da6953448ee26d08f65a2526862c9" />
+  <project path="packages/apps/ContactsPicker" name="LineageOS/android_packages_apps_ContactsPicker" groups="pdk-fs" upstream="refs/heads/lineage-24.0" revision="dcc20ec72ebfce794c7a2f72bf57cc46b8ab3261" />
+  <project path="packages/apps/DeviceDiagnostics" name="platform/packages/apps/DeviceDiagnostics" groups="pdk" remote="aosp" />
+  <project path="packages/apps/Dialer" name="LineageOS/android_packages_apps_Dialer" groups="pdk-fs" upstream="refs/heads/lineage-24.0" revision="2ef6b575d85f33217522b6eac1c71ce9c6bba126" />
+  <project path="packages/apps/DocumentsUI" name="LineageOS/android_packages_apps_DocumentsUI" groups="pdk-cw-fs,pdk-fs" upstream="refs/heads/lineage-24.0" revision="5ca1f8493f546a5ead58eae4d364375bb3abac70" />
+  <project path="packages/apps/EmergencyInfo" name="LineageOS/android_packages_apps_EmergencyInfo" groups="pdk-fs" upstream="refs/heads/lineage-24.0" revision="fc80d6936e5c97803e12cd8638c9f207d525a598" />
+  <project path="packages/apps/EyeDropper" name="platform/packages/apps/EyeDropper" groups="pdk-fs" remote="aosp" />
+  <project path="packages/apps/HTMLViewer" name="platform/packages/apps/HTMLViewer" groups="pdk-fs" remote="aosp" />
+  <project path="packages/apps/ImsServiceEntitlement" name="platform/packages/apps/ImsServiceEntitlement" groups="pdk-fs" remote="aosp" />
+  <project path="packages/apps/KeyChain" name="platform/packages/apps/KeyChain" groups="pdk-fs" remote="aosp" />
+  <project path="packages/apps/Launcher3" name="LineageOS/android_packages_apps_Launcher3" groups="pdk-fs,sysui-studio,pdk-cw-tvc" upstream="refs/heads/lineage-24.0" revision="e8af433fa8f0dcfeb01d304e827dd3f5d990d5d1" />
+  <project path="packages/apps/Login" name="platform/packages/apps/Login" groups="pdk-fs" remote="aosp" />
+  <project path="packages/apps/ManagedProvisioning" name="LineageOS/android_packages_apps_ManagedProvisioning" groups="pdk-fs" upstream="refs/heads/lineage-24.0" revision="12cd4e297e6fcdd6cd33b91e81a767506f786956" />
+  <project path="packages/apps/Messaging" name="LineageOS/android_packages_apps_Messaging" groups="pdk-fs" upstream="refs/heads/lineage-24.0" revision="fdd09215cc9fde3d3d380c92797a9ab6895cc29f" />
+  <project path="packages/apps/Multiuser" name="platform/packages/apps/Multiuser" groups="pdk-fs" remote="aosp" />
+  <project path="packages/apps/Music" name="platform/packages/apps/Music" groups="pdk-fs" remote="aosp" />
+  <project path="packages/apps/MusicFX" name="platform/packages/apps/MusicFX" groups="pdk-fs" remote="aosp" />
+  <project path="packages/apps/OnDeviceAppPrediction" name="platform/packages/apps/OnDeviceAppPrediction" groups="pdk-fs" remote="aosp" />
+  <project path="packages/apps/PersonalContext" name="platform/packages/apps/PersonalContext" groups="pdk-fs,sysui-studio" remote="aosp" />
+  <project path="packages/apps/PhoneCommon" name="platform/packages/apps/PhoneCommon" groups="pdk-cw-fs,pdk-fs" remote="aosp" />
+  <project path="packages/apps/PrivateSpace" name="platform/packages/apps/PrivateSpace" groups="pdk-fs" remote="aosp" />
+  <project path="packages/apps/Provision" name="platform/packages/apps/Provision" groups="pdk-fs" remote="aosp" />
+  <project path="packages/apps/QuickAccessWallet" name="platform/packages/apps/QuickAccessWallet" groups="pdk-fs" remote="aosp" />
+  <project path="packages/apps/QuickSearchBox" name="platform/packages/apps/QuickSearchBox" groups="pdk-fs" remote="aosp" />
+  <project path="packages/apps/SafetyRegulatoryInfo" name="platform/packages/apps/SafetyRegulatoryInfo" groups="pdk-fs" remote="aosp" />
+  <project path="packages/apps/SampleLocationAttribution" name="platform/packages/apps/SampleLocationAttribution" groups="pdk-fs" remote="aosp" />
+  <project path="packages/apps/SecureElement" name="platform/packages/apps/SecureElement" groups="apps_se,pdk-fs,pdk-cw-fs" remote="aosp" />
+  <project path="packages/apps/Settings" name="LineageOS/android_packages_apps_Settings" groups="pdk-fs,pdk-cw-tvc,sysui-studio" upstream="refs/heads/lineage-24.0" revision="3e01adbaf64049d4a67ee492739eed8257da0565" />
+  <project path="packages/apps/SettingsIntelligence" name="LineageOS/android_packages_apps_SettingsIntelligence" groups="pdk-fs" upstream="refs/heads/lineage-24.0" revision="cd1325fdb721479d6936b3b045a13107584fd134" />
+  <project path="packages/apps/Stk" name="LineageOS/android_packages_apps_Stk" groups="apps_stk,pdk-fs" upstream="refs/heads/lineage-24.0" revision="e151371efea4f06f1ef54f0bbf58524d76c84c88" />
+  <project path="packages/apps/StorageManager" name="platform/packages/apps/StorageManager" groups="pdk-fs" remote="aosp" />
+  <project path="packages/apps/SystemUIGo" name="platform/packages/apps/SystemUIGo" groups="pdk-fs" remote="aosp" />
+  <project path="packages/apps/Tag" name="LineageOS/android_packages_apps_Tag" groups="pdk-fs" upstream="refs/heads/lineage-24.0" revision="51084dfd08dad2f1724542dde393c7d2af8b6201" />
+  <project path="packages/apps/Test/connectivity" name="platform/packages/apps/Test/connectivity" groups="pdk" remote="aosp" />
+  <project path="packages/apps/ThemePicker" name="LineageOS/android_packages_apps_ThemePicker" groups="pdk-fs,sysui-studio" upstream="refs/heads/lineage-24.0" revision="afd0e5ef52479895422d24b9a45fb113e470f19e" />
+  <project path="packages/apps/Traceur" name="platform/packages/apps/Traceur" groups="pdk-fs,sysui-studio,pdk-cw-tvc" remote="aosp" />
+  <project path="packages/apps/TvFeedbackConsent" name="platform/packages/apps/TvFeedbackConsent" groups="pdk-fs" remote="aosp" />
+  <project path="packages/apps/TvSettings" name="LineageOS/android_packages_apps_TvSettings" groups="pdk-fs,pdk-cw-tvc" upstream="refs/heads/lineage-24.0" revision="bd2d1dba22f3c9480020c0219a6f6571eb5e6265" />
+  <project path="packages/apps/TvSystemUI" name="LineageOS/android_packages_apps_TvSystemUI" groups="pdk-fs" upstream="refs/heads/lineage-24.0" revision="f1ceabe7f445cd8ebe424c697cd45a0c4ee3e175" />
+  <project path="packages/apps/TV" name="LineageOS/android_packages_apps_TV" groups="pdk" upstream="refs/heads/lineage-24.0" revision="516b33d213d3ed48b33f9c422c27e6fb446d8f58" />
+  <project path="packages/apps/UniversalMediaPlayer" name="platform/packages/apps/UniversalMediaPlayer" remote="aosp" />
+  <project path="packages/apps/VirtualGamepad" name="platform/packages/apps/VirtualGamepad" groups="pdk-fs" remote="aosp" />
+  <project path="packages/apps/WallpaperPicker2" name="LineageOS/android_packages_apps_WallpaperPicker2" groups="pdk-fs,sysui-studio" upstream="refs/heads/lineage-24.0" revision="a25b1566e456a6839d05657625af78a760812626" />
+  <project path="packages/inputmethods/LatinIME" name="LineageOS/android_packages_inputmethods_LatinIME" groups="pdk-fs" upstream="refs/heads/lineage-24.0" revision="a765bfeddb42edd7ded7240e79aa2939f1aef240" />
+  <project path="packages/inputmethods/LeanbackIME" name="LineageOS/android_packages_inputmethods_LeanbackIME" groups="pdk-fs" upstream="refs/heads/lineage-24.0" revision="cdcc22e5e83b52b278ec7e71edc1d89dc673ebb5" />
+  <project path="packages/modules/adb" name="LineageOS/android_packages_modules_adb" groups="pdk" upstream="refs/heads/lineage-24.0" revision="a9c93821d8314c810c5771d861b7ddc0c18e7f1d" />
+  <project path="packages/modules/AdServices" name="platform/packages/modules/AdServices" groups="pdk-cw-fs,pdk-fs,sysui-studio" remote="aosp" />
+  <project path="packages/modules/AppSearch" name="platform/packages/modules/AppSearch" groups="pdk" remote="aosp" />
+  <project path="packages/modules/ArtPrebuilt" name="platform/packages/modules/ArtPrebuilt" groups="pdk" clone-depth="1" remote="aosp" />
+  <project path="packages/modules/Bluetooth" name="LineageOS/android_packages_modules_Bluetooth" groups="pdk" upstream="refs/heads/lineage-24.0" revision="16e42f5086cb67730c873b0e83fe848664b70473" />
+  <project path="packages/modules/CaptivePortalLogin" name="platform/packages/modules/CaptivePortalLogin" groups="pdk-cw-fs,pdk-fs" remote="aosp" />
+  <project path="packages/modules/CellBroadcastService" name="LineageOS/android_packages_modules_CellBroadcastService" groups="pdk" upstream="refs/heads/lineage-24.0" revision="aaf7f8d68f2b5de76dd3d143ed1ffc893ecc6f25" />
+  <project path="packages/modules/common" name="platform/packages/modules/common" groups="pdk-cw-fs,pdk-fs" remote="aosp" />
+  <project path="packages/modules/ConfigInfrastructure" name="platform/packages/modules/ConfigInfrastructure" groups="pdk-cw-fs,pdk-fs" remote="aosp" />
+  <project path="packages/modules/Connectivity" name="LineageOS/android_packages_modules_Connectivity" groups="pdk-cw-fs,pdk-fs" upstream="refs/heads/lineage-24.0" revision="7c04d866538e6f689823b769fb5c1e614ca0e295" />
+  <project path="packages/modules/CrashRecovery" name="LineageOS/android_packages_modules_CrashRecovery" groups="pdk-cw-fs,pdk-fs" upstream="refs/heads/lineage-24.0" revision="c4cbf2eaff7a83b3972c615adf2a657b9ac0d55d" />
+  <project path="packages/modules/DeviceLock" name="platform/packages/modules/DeviceLock" groups="pdk-cw-fs,pdk-fs" remote="aosp" />
+  <project path="packages/modules/desktop/Serviceability" name="platform/packages/modules/desktop/Serviceability" groups="pdk-cw-fs,pdk-fs" remote="aosp" />
+  <project path="packages/modules/DnsResolver" name="platform/packages/modules/DnsResolver" groups="pdk-cw-fs,pdk-fs" remote="aosp" />
+  <project path="packages/modules/ExtServices" name="platform/packages/modules/ExtServices" groups="pdk-cw-fs,pdk-fs" remote="aosp" />
+  <project path="packages/modules/GenericBootstrappingArchitecture" name="platform/packages/modules/GenericBootstrappingArchitecture" groups="pdk" remote="aosp" />
+  <project path="packages/modules/GeoTZ" name="platform/packages/modules/GeoTZ" groups="pdk-cw-fs,pdk-fs" remote="aosp" />
+  <project path="packages/modules/Gki" name="platform/packages/modules/Gki" groups="pdk-cw-fs,pdk-fs" remote="aosp" />
+  <project path="packages/modules/HealthFitness" name="platform/packages/modules/HealthFitness" groups="pdk-cw-fs,pdk-fs" remote="aosp" />
+  <project path="packages/modules/ImsMedia" name="LineageOS/android_packages_modules_ImsMedia" groups="pdk" upstream="refs/heads/lineage-24.0" revision="aa3e6c5f070238cae1ec05d9997e6ac021a1e22e" />
+  <project path="packages/modules/ImsStack" name="LineageOS/android_packages_modules_ImsStack" groups="pdk" upstream="refs/heads/lineage-24.0" revision="473390b941c68e47feada8f0f59a52fe874b00a5" />
+  <project path="packages/modules/IntentResolver" name="LineageOS/android_packages_modules_IntentResolver" groups="pdk,sysui-studio" upstream="refs/heads/lineage-24.0" revision="e3670d5711c7e806cfbdb44c6e9963a95300faba" />
+  <project path="packages/modules/IPsec" name="platform/packages/modules/IPsec" groups="pdk" remote="aosp" />
+  <project path="packages/modules/Media" name="LineageOS/android_packages_modules_Media" groups="pdk" upstream="refs/heads/lineage-24.0" revision="f55cae1d054433b9a2a0f3669bb0a62399cbd3a3" />
+  <project path="packages/modules/ModuleMetadata" name="platform/packages/modules/ModuleMetadata" groups="pdk" remote="aosp" />
+  <project path="packages/modules/NetworkStack" name="platform/packages/modules/NetworkStack" groups="pdk-cw-fs,pdk-fs" remote="aosp" />
+  <project path="packages/modules/NeuralNetworks" name="LineageOS/android_packages_modules_NeuralNetworks" groups="pdk-cw-fs,pdk-fs" upstream="refs/heads/lineage-24.0" revision="1905cbda6547b5658a71d00f8fdd4cebb1abddc5" />
+  <project path="packages/modules/Nfc" name="LineageOS/android_packages_modules_Nfc" groups="pdk-cw-fs,pdk-fs" upstream="refs/heads/lineage-24.0" revision="d242f590ed98cad862fb88b063bb91b58e2a2266" />
+  <project path="packages/modules/NpuManager" name="platform/packages/modules/NpuManager" groups="pdk-cw-fs,pdk-fs" remote="aosp" />
+  <project path="packages/modules/OnDevicePersonalization" name="platform/packages/modules/OnDevicePersonalization" groups="pdk-cw-fs,pdk-fs" remote="aosp" />
+  <project path="packages/modules/Permission" name="LineageOS/android_packages_modules_Permission" groups="pdk-cw-fs,pdk-fs" upstream="refs/heads/lineage-24.0" revision="cdbbb94284627e3876c1c5a5591c619d3687de7b" />
+  <project path="packages/modules/Profiling" name="LineageOS/android_packages_modules_Profiling" groups="pdk" upstream="refs/heads/lineage-24.0" revision="9d7570458fce594f1431f20d5b857b4966ea7a0b" />
+  <project path="packages/modules/RemoteKeyProvisioning" name="platform/packages/modules/RemoteKeyProvisioning" groups="pdk-cw-fs,pdk-fs" remote="aosp" />
+  <project path="packages/modules/RuntimeI18n" name="platform/packages/modules/RuntimeI18n" groups="pdk-cw-fs,pdk-fs" remote="aosp" />
+  <project path="packages/modules/Scheduling" name="platform/packages/modules/Scheduling" groups="pdk-cw-fs,pdk-fs" remote="aosp" />
+  <project path="packages/modules/SdkExtensions" name="platform/packages/modules/SdkExtensions" groups="pdk-cw-fs,pdk-fs" remote="aosp" />
+  <project path="packages/modules/StatsD" name="platform/packages/modules/StatsD" groups="pdk-cw-fs,pdk-fs" remote="aosp" />
+  <project path="packages/modules/Telecom" name="platform/packages/modules/Telecom" groups="pdk-cw-fs,pdk-fs" remote="aosp" />
+  <project path="packages/modules/Telephony" name="LineageOS/android_packages_modules_Telephony" groups="pdk-cw-fs,pdk-fs" upstream="refs/heads/lineage-24.0" revision="5d44a07ee025ac73c37733b8ecb046db5d52cf7e" />
+  <project path="packages/modules/ThreadNetwork" name="platform/packages/modules/ThreadNetwork" groups="pdk-cw-fs,pdk-fs" remote="aosp" />
+  <project path="packages/modules/Uwb" name="LineageOS/android_packages_modules_Uwb" groups="pdk-cw-fs,pdk-fs" upstream="refs/heads/lineage-24.0" revision="77ac4a99761960023f732ba6cdcc3ce89211e747" />
+  <project path="packages/modules/UprobeStats" name="platform/packages/modules/UprobeStats" groups="pdk-cw-fs,pdk-fs" remote="aosp" />
+  <project path="packages/modules/Virtualization" name="platform/packages/modules/Virtualization" groups="pdk" remote="aosp" />
+  <project path="packages/modules/vndk" name="platform/packages/modules/vndk" groups="pdk-cw-fs,pdk-fs" remote="aosp" />
+  <project path="packages/modules/WebApp" name="platform/packages/modules/WebApp" groups="pdk-fs,pdk-cw-tvc" remote="aosp" />
+  <project path="packages/modules/WebViewBootstrap" name="platform/packages/modules/WebViewBootstrap" groups="pdk" remote="aosp" />
+  <project path="packages/modules/Wifi" name="LineageOS/android_packages_modules_Wifi" groups="pdk-cw-fs,pdk-fs,sysui-studio" upstream="refs/heads/lineage-24.0" revision="a037b186db71f3a2de964875925f026842c24d6f" />
+  <project path="packages/providers/BlockedNumberProvider" name="LineageOS/android_packages_providers_BlockedNumberProvider" groups="pdk-fs" upstream="refs/heads/lineage-24.0" revision="1ae3f1eedcefb508e6ee2f4aeca275a07d33176c" />
+  <project path="packages/providers/BookmarkProvider" name="LineageOS/android_packages_providers_BookmarkProvider" groups="pdk-fs" upstream="refs/heads/lineage-24.0" revision="053b026c73c7073c13bc4e7e6496deaa7cf0f7b1" />
+  <project path="packages/providers/CalendarProvider" name="LineageOS/android_packages_providers_CalendarProvider" groups="pdk-cw-fs,pdk-fs" upstream="refs/heads/lineage-24.0" revision="8636011ebbb6f25cf45edd914700811275c1b0ba" />
+  <project path="packages/providers/CallLogProvider" name="LineageOS/android_packages_providers_CallLogProvider" groups="pdk-fs" upstream="refs/heads/lineage-24.0" revision="3e0b666db218d97df9447a6d5a7d40726cfb9585" />
+  <project path="packages/providers/ContactsKeysProvider" name="platform/packages/providers/ContactsKeysProvider" groups="pdk-cw-fs,pdk-fs" remote="aosp" />
+  <project path="packages/providers/ContactsProvider" name="LineageOS/android_packages_providers_ContactsProvider" groups="pdk-cw-fs,pdk-fs" upstream="refs/heads/lineage-24.0" revision="48149493947b89699c4e158a22739b5182136b57" />
+  <project path="packages/providers/DownloadProvider" name="LineageOS/android_packages_providers_DownloadProvider" groups="pdk-cw-fs,pdk-fs" upstream="refs/heads/lineage-24.0" revision="9d71ba7216c124d8a981d5271bce9a9db086bb11" />
+  <project path="packages/providers/MediaProvider" name="LineageOS/android_packages_providers_MediaProvider" groups="pdk-cw-fs,pdk-fs,sysui-studio" upstream="refs/heads/lineage-24.0" revision="61d7a059854cf2f96b67227917ae54cb1332fce9" />
+  <project path="packages/providers/PartnerBookmarksProvider" name="platform/packages/providers/PartnerBookmarksProvider" groups="pdk-fs" remote="aosp" />
+  <project path="packages/providers/TelephonyProvider" name="LineageOS/android_packages_providers_TelephonyProvider" groups="pdk-cw-fs,pdk-fs" upstream="refs/heads/lineage-24.0" revision="2920c39ec8af09d2ca35e983f4ef85bda27d3bf2" />
+  <project path="packages/providers/TvProvider" name="platform/packages/providers/TvProvider" groups="pdk-fs" remote="aosp" />
+  <project path="packages/providers/UserDictionaryProvider" name="platform/packages/providers/UserDictionaryProvider" groups="pdk-cw-fs,pdk-fs" remote="aosp" />
+  <project path="packages/screensavers/Basic" name="platform/packages/screensavers/Basic" groups="pdk-fs" remote="aosp" />
+  <project path="packages/screensavers/PhotoTable" name="LineageOS/android_packages_screensavers_PhotoTable" groups="pdk-fs" upstream="refs/heads/lineage-24.0" revision="f3451a4cc5403f9b6f66d4864c21c19676704932" />
+  <project path="packages/services/AlternativeNetworkAccess" name="platform/packages/services/AlternativeNetworkAccess" groups="pdk-cw-fs,pdk-fs" remote="aosp" />
+  <project path="packages/services/BuiltInPrintService" name="LineageOS/android_packages_services_BuiltInPrintService" groups="pdk-cw-fs,pdk-fs" upstream="refs/heads/lineage-24.0" revision="c4c105b6415afa5b95936cd274bc83ac8e2866d8" />
+  <project path="packages/services/Car" name="LineageOS/android_packages_services_Car" groups="pdk-cw-fs,pdk-fs" upstream="refs/heads/lineage-24.0" revision="fb30106ac434f098942e019b5365456929a85430" />
+  <project path="packages/services/CrossDeviceSync" name="platform/packages/services/CrossDeviceSync" groups="pdk-cw-fs,pdk-fs" remote="aosp" />
+  <project path="packages/services/DeviceAsWebcam" name="LineageOS/android_packages_services_DeviceAsWebcam" groups="pdk-cw-fs,pdk-fs" upstream="refs/heads/lineage-24.0" revision="c5b6159d081ed2e417974388d8f98a58d6b57656" />
+  <project path="packages/services/display_safety" name="platform/packages/services/display_safety" groups="swcar,pdk" remote="aosp" />
+  <project path="packages/services/DroidfoodAttestationFixer" name="platform/packages/services/DroidfoodAttestationFixer" groups="pdk-cw-fs,pdk-fs" remote="aosp" />
+  <project path="packages/services/Iwlan" name="LineageOS/android_packages_services_Iwlan" groups="pdk-cw-fs,pdk-fs" upstream="refs/heads/lineage-24.0" revision="7df1770d5ab4f671e7a2f63074199221ec60a2c8" />
+  <project path="packages/services/Mms" name="LineageOS/android_packages_services_Mms" groups="pdk-cw-fs,pdk-fs" upstream="refs/heads/lineage-24.0" revision="21b3cb589b36b5952e11689639922a247d3d281b" />
+  <project path="packages/services/Mtp" name="platform/packages/services/Mtp" groups="pdk-cw-fs,pdk-fs" remote="aosp" />
+  <project path="packages/services/QualifiedNetworksService" name="platform/packages/services/QualifiedNetworksService" groups="pdk-cw-fs,pdk-fs" remote="aosp" />
+  <project path="packages/services/Telecomm" name="LineageOS/android_packages_services_Telecomm" groups="pdk-cw-fs,pdk-fs" upstream="refs/heads/lineage-24.0" revision="d75099ec2298dff41dd7607c667344990c52e044" />
+  <project path="packages/services/Telephony" name="LineageOS/android_packages_services_Telephony" groups="pdk-cw-fs,pdk-fs" upstream="refs/heads/lineage-24.0" revision="ba9e999ccc7b9d710ec8e887d201688e99521684" />
+  <project path="packages/wallpapers/LivePicker" name="LineageOS/android_packages_wallpapers_LivePicker" groups="pdk-fs" upstream="refs/heads/lineage-24.0" revision="e8d8a14c5e366d21d091c74fcdf47e7a70aa88b3" />
+  <project path="pdk" name="platform/pdk" groups="pdk" remote="aosp" />
+  <project path="platform_testing" name="platform/platform_testing" groups="pdk-fs,pdk-cw-fs,cts,sysui-studio" remote="aosp" />
+  <project path="prebuilts/abi-dumps/ndk" name="platform/prebuilts/abi-dumps/ndk" groups="pdk-cw-fs,pdk-fs" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/abi-dumps/platform" name="platform/prebuilts/abi-dumps/platform" groups="pdk-cw-fs,pdk-fs" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/abi-dumps/vndk" name="platform/prebuilts/abi-dumps/vndk" groups="pdk-cw-fs,pdk-fs" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/android-emulator" name="platform/prebuilts/android-emulator" groups="pdk-fs" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/asuite" name="platform/prebuilts/asuite" groups="pdk" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/bazel/common" name="platform/prebuilts/bazel/common" groups="pdk" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/build-tools" name="platform/prebuilts/build-tools" groups="pdk,sysui-studio" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/bundletool" name="platform/prebuilts/bundletool" groups="pdk" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/checkcolor" name="platform/prebuilts/checkcolor" groups="pdk,sysui-studio" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/checkstyle" name="platform/prebuilts/checkstyle" groups="pdk,sysui-studio" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/cipd" name="platform/prebuilts/cipd" groups="pdk,sysui-studio" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/clang-tools" name="platform/prebuilts/clang-tools" groups="pdk" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/clang/host/darwin-x86" name="platform/prebuilts/clang/host/darwin-x86" groups="notdefault,platform-darwin,pdk,darwin,sysui-studio" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/clang/host/linux-x86" name="platform/prebuilts/clang/host/linux-x86" groups="pdk,sysui-studio" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/cmake/linux-x86" name="platform/prebuilts/cmake/linux-x86" groups="pdk" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/cmdline-tools" name="platform/prebuilts/cmdline-tools" groups="pdk-cw-fs,pdk-fs,sysui-studio" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/devtools" name="platform/prebuilts/devtools" groups="pdk-fs" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/gcc/linux-x86/host/x86_64-linux-glibc2.17-4.8" name="platform/prebuilts/gcc/linux-x86/host/x86_64-linux-glibc2.17-4.8" groups="pdk,linux" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/gcc/linux-x86/host/x86_64-w64-mingw32-4.8" name="platform/prebuilts/gcc/linux-x86/host/x86_64-w64-mingw32-4.8" groups="pdk-cw-fs,pdk-fs" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/go/darwin-x86" name="platform/prebuilts/go/darwin-x86" groups="notdefault,platform-darwin,darwin,pdk,tradefed" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/go/linux-x86" name="platform/prebuilts/go/linux-x86" groups="linux,pdk,tradefed" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/gradle-plugin" name="platform/prebuilts/gradle-plugin" groups="pdk,pdk-cw-fs,pdk-fs" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/jdk/jdk21" name="platform/prebuilts/jdk/jdk21" groups="pdk,sysui-studio" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/jdk/jdk25" name="platform/prebuilts/jdk/jdk25" groups="pdk,sysui-studio" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/jdk/jdk8" name="platform/prebuilts/jdk/jdk8" groups="pdk" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/manifest-merger" name="platform/prebuilts/manifest-merger" groups="pdk" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/maven_repo/bumptech" name="platform/prebuilts/maven_repo/bumptech" groups="pdk-cw-fs,pdk-fs" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/misc" name="platform/prebuilts/misc" groups="pdk,sysui-studio" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/module_sdk/art" name="platform/prebuilts/module_sdk/art" groups="pdk-arsp-ag-sot,pdk-arsp-common" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/module_sdk/AdServices" name="platform/prebuilts/module_sdk/AdServices" groups="pdk-arsp-ag-sot,pdk-arsp-common" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/module_sdk/AppSearch" name="platform/prebuilts/module_sdk/AppSearch" groups="pdk-arsp-ag-sot,pdk-arsp-common" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/module_sdk/Bluetooth" name="platform/prebuilts/module_sdk/Bluetooth" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/module_sdk/conscrypt" name="platform/prebuilts/module_sdk/conscrypt" groups="pdk-arsp-ag-sot,pdk-arsp-common" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/module_sdk/ConfigInfrastructure" name="platform/prebuilts/module_sdk/ConfigInfrastructure" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/module_sdk/Connectivity" name="platform/prebuilts/module_sdk/Connectivity" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/module_sdk/CrashRecovery" name="platform/prebuilts/module_sdk/CrashRecovery" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/module_sdk/DeviceLock" name="platform/prebuilts/module_sdk/DeviceLock" groups="pdk-arsp-ag-sot,pdk-arsp-common" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/module_sdk/HealthFitness" name="platform/prebuilts/module_sdk/HealthFitness" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/module_sdk/IPsec" name="platform/prebuilts/module_sdk/IPsec" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/module_sdk/Media" name="platform/prebuilts/module_sdk/Media" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/module_sdk/MediaProvider" name="platform/prebuilts/module_sdk/MediaProvider" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/module_sdk/Nfc" name="platform/prebuilts/module_sdk/Nfc" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/module_sdk/NpuManager" name="platform/prebuilts/module_sdk/NpuManager" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/module_sdk/OnDevicePersonalization" name="platform/prebuilts/module_sdk/OnDevicePersonalization" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/module_sdk/Permission" name="platform/prebuilts/module_sdk/Permission" groups="pdk-arsp-ag-sot,pdk-arsp-common" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/module_sdk/Profiling" name="platform/prebuilts/module_sdk/Profiling" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/module_sdk/RemoteKeyProvisioning" name="platform/prebuilts/module_sdk/RemoteKeyProvisioning" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/module_sdk/Scheduling" name="platform/prebuilts/module_sdk/Scheduling" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/module_sdk/SdkExtensions" name="platform/prebuilts/module_sdk/SdkExtensions" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/module_sdk/StatsD" name="platform/prebuilts/module_sdk/StatsD" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/module_sdk/Telephony" name="platform/prebuilts/module_sdk/Telephony" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/module_sdk/UprobeStats" name="platform/prebuilts/module_sdk/UprobeStats" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/module_sdk/Uwb" name="platform/prebuilts/module_sdk/Uwb" groups="pdk" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/module_sdk/WebApp" name="platform/prebuilts/module_sdk/WebApp" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/module_sdk/WebViewBootstrap" name="platform/prebuilts/module_sdk/WebViewBootstrap" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/module_sdk/Wifi" name="platform/prebuilts/module_sdk/Wifi" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/ndk" name="platform/prebuilts/ndk" groups="pdk" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/ktlint" name="platform/prebuilts/ktlint" groups="pdk,sysui-studio" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/qemu-kernel" name="platform/prebuilts/qemu-kernel" groups="pdk" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/remoteexecution-client" name="platform/prebuilts/remoteexecution-client" groups="pdk" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/runtime" name="platform/prebuilts/runtime" groups="pdk" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/rust" name="platform/prebuilts/rust" groups="pdk" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/rust-toolchain/darwin" name="platform/prebuilts/rust-toolchain/darwin" groups="notdefault,platform-darwin,darwin,pdk" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/rust-toolchain/linux-musl-x86" name="platform/prebuilts/rust-toolchain/linux-musl-x86" groups="linux-musl,pdk" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/rust-toolchain/linux-x86" name="platform/prebuilts/rust-toolchain/linux-x86" groups="pdk" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/r8" name="platform/prebuilts/r8" groups="pdk,sysui-studio" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/sdk" name="platform/prebuilts/sdk" groups="pdk,sysui-studio" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/siso" name="platform/prebuilts/siso" groups="pdk" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/tools" name="platform/prebuilts/tools" groups="pdk,tools,sysui-studio" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/vndk/v31" name="platform/prebuilts/vndk/v31" groups="pdk" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/vndk/v32" name="platform/prebuilts/vndk/v32" groups="pdk" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/vndk/v33" name="platform/prebuilts/vndk/v33" groups="pdk" clone-depth="1" remote="aosp" />
+  <project path="prebuilts/vndk/v34" name="platform/prebuilts/vndk/v34" groups="pdk" clone-depth="1" remote="aosp" />
+  <project path="sdk" name="platform/sdk" groups="pdk-cw-fs,pdk-fs" remote="aosp" />
+  <project path="system/acpi/bert_collector" name="platform/system/acpi/bert_collector" groups="pdk" remote="aosp" />
+  <project path="system/apex" name="LineageOS/android_system_apex" groups="pdk" upstream="refs/heads/lineage-24.0" revision="59d83a85755f8d9583c72483625d2bdb5f6e1d5c" />
+  <project path="system/authgraph" name="platform/system/authgraph" groups="pdk" remote="aosp" />
+  <project path="system/bpf" name="LineageOS/android_system_bpf" groups="pdk" upstream="refs/heads/lineage-24.0" revision="1787201ef62581ee5532fdb1e5b0cbc3fb137dab" />
+  <project path="system/bpfprogs" name="platform/system/bpfprogs" groups="pdk" remote="aosp" />
+  <project path="system/ca-certificates" name="LineageOS/android_system_ca-certificates" groups="pdk" upstream="refs/heads/lineage-24.0" revision="4ea53841853879ae872831c0cc92871ef402cb4c" />
+  <project path="system/chre" name="LineageOS/android_system_chre" groups="pdk" upstream="refs/heads/lineage-24.0" revision="a0edaf6836e32fb54a077c068cfd472f2cc1fca5" />
+  <project path="system/connectivity/wificond" name="platform/system/connectivity/wificond" groups="pdk" remote="aosp" />
+  <project path="system/core" name="LineageOS/android_system_core" groups="pdk" upstream="refs/heads/lineage-24.0" revision="65d661b1a536701e8b118be4e9728d7b5ca727c9" />
+  <project path="system/dmesgd" name="platform/system/dmesgd" groups="pdk" remote="aosp" />
+  <project path="system/extras" name="LineageOS/android_system_extras" groups="pdk" upstream="refs/heads/lineage-24.0" revision="378b92d7f4511cb3f23a34fecc694b9704530374" />
+  <project path="system/fs/casefolding_remover" name="platform/system/fs/casefolding_remover" groups="pdk" remote="aosp" />
+  <project path="system/fs/fs_mgr" name="LineageOS/android_system_fs_fs_mgr" groups="pdk" upstream="refs/heads/lineage-24.0" revision="b1dd5c6ccee0aa3019020925204ed72942a822be" />
+  <project path="system/gatekeeper" name="platform/system/gatekeeper" groups="pdk" remote="aosp" />
+  <project path="system/gsid" name="LineageOS/android_system_gsid" groups="pdk" upstream="refs/heads/lineage-24.0" revision="149781788b5d394624fbc2747e63a1c29f35e81e" />
+  <project path="system/hardware/interfaces" name="platform/system/hardware/interfaces" groups="pdk,sysui-studio" remote="aosp" />
+  <project path="system/hwservicemanager" name="platform/system/hwservicemanager" groups="pdk" remote="aosp" />
+  <project path="system/incremental_delivery" name="platform/system/incremental_delivery" groups="pdk" remote="aosp" />
+  <project path="system/keymaster" name="platform/system/keymaster" groups="pdk" remote="aosp" />
+  <project path="system/keymint" name="platform/system/keymint" groups="pdk" remote="aosp" />
+  <project path="system/lfi" name="platform/system/lfi" groups="pdk" remote="aosp" />
+  <project path="system/libartpalette" name="platform/system/libartpalette" groups="pdk" remote="aosp" />
+  <project path="system/libbase" name="platform/system/libbase" groups="pdk" remote="aosp" />
+  <project path="system/libcppbor" name="platform/system/libcppbor" groups="pdk" remote="aosp" />
+  <project path="system/libueventd-rs" name="platform/system/libueventd-rs" groups="pdk" remote="aosp" />
+  <project path="system/libfmq" name="LineageOS/android_system_libfmq" groups="pdk" upstream="refs/heads/lineage-24.0" revision="f727482ff0c6a26b4c64c5106c62c176415b2d81" />
+  <project path="system/libhidl" name="platform/system/libhidl" groups="pdk,sysui-studio" remote="aosp" />
+  <project path="system/libhwbinder" name="platform/system/libhwbinder" groups="pdk" remote="aosp" />
+  <project path="system/libprocinfo" name="platform/system/libprocinfo" groups="pdk" remote="aosp" />
+  <project path="system/librustutils" name="platform/system/librustutils" groups="pdk" remote="aosp" />
+  <project path="system/libskuconfig" name="platform/system/libskuconfig" groups="pdk" remote="aosp" />
+  <project path="system/libsysprop" name="platform/system/libsysprop" groups="pdk" remote="aosp" />
+  <project path="system/libufdt" name="LineageOS/android_system_libufdt" groups="pdk" upstream="refs/heads/lineage-24.0" revision="70c20864187df19f3e7d358ca8436f77d61a3f39" />
+  <project path="system/liburingutils" name="platform/system/liburingutils" groups="pdk" remote="aosp" />
+  <project path="system/libvintf" name="platform/system/libvintf" groups="pdk" remote="aosp" />
+  <project path="system/libziparchive" name="LineageOS/android_system_libziparchive" groups="pdk" upstream="refs/heads/lineage-24.0" revision="8908f2ad624aa8b7ed15b2f877e0a26fb1156553" />
+  <project path="system/linkerconfig" name="platform/system/linkerconfig" groups="pdk" remote="aosp" />
+  <project path="system/logging" name="LineageOS/android_system_logging" groups="pdk" upstream="refs/heads/lineage-24.0" revision="336e1707c8258adf1f1c5c5511218b533f3a22e8" />
+  <project path="system/media" name="LineageOS/android_system_media" groups="pdk" upstream="refs/heads/lineage-24.0" revision="f150131cfd6d8dacecf86a3e0cded02d249296a4" />
+  <project path="system/memory/amemdiff" name="platform/system/memory/amemdiff" groups="pdk" remote="aosp" />
+  <project path="system/memory/guardian" name="platform/system/memory/guardian" groups="pdk" remote="aosp" />
+  <project path="system/memory/libion" name="LineageOS/android_system_memory_libion" groups="pdk" upstream="refs/heads/lineage-24.0" revision="abd899da1a42064c66067bc84f427bf27edd81f9" />
+  <project path="system/memory/libdmabufheap" name="LineageOS/android_system_memory_libdmabufheap" groups="pdk" upstream="refs/heads/lineage-24.0" revision="57925b760460430b1424bf0fa4cb0ffe001b9cfd" />
+  <project path="system/memory/libmeminfo" name="platform/system/memory/libmeminfo" groups="pdk" remote="aosp" />
+  <project path="system/memory/libmemtrack" name="platform/system/memory/libmemtrack" groups="pdk" remote="aosp" />
+  <project path="system/memory/libmemunreachable" name="platform/system/memory/libmemunreachable" groups="pdk" remote="aosp" />
+  <project path="system/memory/libwrapfd" name="platform/system/memory/libwrapfd" groups="pdk" remote="aosp" />
+  <project path="system/memory/lmkd" name="platform/system/memory/lmkd" groups="pdk" remote="aosp" />
+  <project path="system/memory/mmd" name="platform/system/memory/mmd" groups="pdk" remote="aosp" />
+  <project path="system/netd" name="LineageOS/android_system_netd" groups="pdk" upstream="refs/heads/lineage-24.0" revision="fb7e47052620fd1139522e2b3d1343c8680f7c0f" />
+  <project path="system/nvram" name="platform/system/nvram" groups="pdk" remote="aosp" />
+  <project path="system/secretkeeper" name="platform/system/secretkeeper" groups="pdk" remote="aosp" />
+  <project path="system/secure_element" name="platform/system/secure_element" groups="pdk" remote="aosp" />
+  <project path="system/security" name="LineageOS/android_system_security" groups="pdk" upstream="refs/heads/lineage-24.0" revision="123cc4af487922618cd99f28d05736e47eba7b00" />
+  <project path="system/see/authmgr" name="platform/system/see/authmgr" groups="pdk" remote="aosp" />
+  <project path="system/sepolicy" name="LineageOS/android_system_sepolicy" groups="pdk" upstream="refs/heads/lineage-24.0" revision="50f04a0f2c10954c74fb4df1947db338332430d8" />
+  <project path="system/server_configurable_flags" name="platform/system/server_configurable_flags" groups="pdk" remote="aosp" />
+  <project path="system/software_defined_vehicle/automotive_services" name="platform/system/software_defined_vehicle/automotive_services" groups="swcar,pdk" remote="aosp" />
+  <project path="system/software_defined_vehicle/common" name="platform/system/software_defined_vehicle/common" groups="swcar,pdk" remote="aosp" />
+  <project path="system/software_defined_vehicle/health_monitor" name="platform/system/software_defined_vehicle/health_monitor" groups="swcar,pdk" remote="aosp" />
+  <project path="system/software_defined_vehicle/lifecycle_management" name="platform/system/software_defined_vehicle/lifecycle_management" groups="swcar,pdk" remote="aosp" />
+  <project path="system/software_defined_vehicle/middleware" name="platform/system/software_defined_vehicle/middleware" groups="swcar,pdk" remote="aosp" />
+  <project path="system/software_defined_vehicle/orchestration" name="platform/system/software_defined_vehicle/orchestration" groups="swcar,pdk" remote="aosp" />
+  <project path="system/software_defined_vehicle/platform" name="platform/system/software_defined_vehicle/platform" groups="swcar,pdk" remote="aosp" />
+  <project path="system/software_defined_vehicle/samples" name="platform/system/software_defined_vehicle/samples" groups="swcar,pdk" remote="aosp" />
+  <project path="system/software_defined_vehicle/sdv_gateway" name="platform/system/software_defined_vehicle/sdv_gateway" groups="swcar,pdk" remote="aosp" />
+  <project path="system/software_defined_vehicle/service_bundles_registry" name="platform/system/software_defined_vehicle/service_bundles_registry" groups="swcar,pdk" remote="aosp" />
+  <project path="system/software_defined_vehicle/some_ip" name="platform/system/software_defined_vehicle/some_ip" groups="swcar,pdk" remote="aosp" />
+  <project path="system/software_defined_vehicle/telemetry" name="platform/system/software_defined_vehicle/telemetry" groups="swcar,pdk" remote="aosp" />
+  <project path="system/software_defined_vehicle/tools" name="platform/system/software_defined_vehicle/tools" groups="swcar,pdk" remote="aosp" />
+  <project path="system/software_defined_vehicle/update_manager" name="platform/system/software_defined_vehicle/update_manager" groups="swcar,pdk" remote="aosp" />
+  <project path="system/software_defined_vehicle/vpm" name="platform/system/software_defined_vehicle/vpm" groups="swcar,pdk" remote="aosp" />
+  <project path="system/software_defined_vehicle/vsidl" name="platform/system/software_defined_vehicle/vsidl" groups="swcar,pdk" remote="aosp" />
+  <project path="system/teeui" name="platform/system/teeui" groups="pdk" remote="aosp" />
+  <project path="system/testing/gtest_extras" name="platform/system/testing/gtest_extras" groups="pdk" remote="aosp" />
+  <project path="system/timezone" name="LineageOS/android_system_timezone" groups="pdk" upstream="refs/heads/lineage-24.0" revision="88246c5f7a43c8bdec63df80d05c729e7c53b091" />
+  <project path="system/tools/aidl" name="platform/system/tools/aidl" groups="pdk" remote="aosp" />
+  <project path="system/tools/hidl" name="platform/system/tools/hidl" groups="pdk" remote="aosp" />
+  <project path="system/tools/mkbootimg" name="platform/system/tools/mkbootimg" groups="pdk" remote="aosp" />
+  <project path="system/tools/sysprop" name="platform/system/tools/sysprop" groups="pdk" remote="aosp" />
+  <project path="system/tools/xsdc" name="platform/system/tools/xsdc" groups="pdk" remote="aosp" />
+  <project path="system/unwinding" name="platform/system/unwinding" groups="pdk" remote="aosp" />
+  <project path="system/update_engine" name="LineageOS/android_system_update_engine" groups="pdk" upstream="refs/heads/lineage-24.0" revision="b12fb307bb2f96c06370d143e38c3630f14044e0" />
+  <project path="system/usb" name="LineageOS/android_system_usb" groups="pdk" upstream="refs/heads/lineage-24.0" revision="2c8cc049b8d42dee64c361e0d1f27ca051f2d1be" />
+  <project path="system/usb_info_tools" name="platform/system/usb_info_tools" groups="pdk" remote="aosp" />
+  <project path="system/vold" name="LineageOS/android_system_vold" groups="pdk" upstream="refs/heads/lineage-24.0" revision="98ced3cebfbd68ac216f0ed2a13e450fe237363c" />
+  <project path="system/weaver" name="platform/system/weaver" groups="pdk" remote="aosp" />
+  <project path="system/zygote" name="LineageOS/android_system_zygote" groups="pdk" upstream="refs/heads/lineage-24.0" revision="592d0d0fc66bf90d18dbb9dbcaedfc49c358b932" />
+  <project path="test/app_compat/csuite" name="platform/test/app_compat/csuite" groups="pdk" remote="aosp" />
+  <project path="test/catbox" name="platform/test/catbox" groups="pdk" remote="aosp" />
+  <project path="test/cts-root" name="platform/test/cts-root" groups="pdk-arsp-ag-sot,pdk-arsp-common" remote="aosp" />
+  <project path="test/dittosuite" name="platform/test/dittosuite" groups="pdk" remote="aosp" />
+  <project path="test/mlts/benchmark" name="platform/test/mlts/benchmark" groups="pdk" remote="aosp" />
+  <project path="test/mlts/models" name="platform/test/mlts/models" groups="pdk" remote="aosp" />
+  <project path="test/robolectric-extensions" name="platform/test/robolectric-extensions" groups="pdk-cw-fs,pdk-fs" remote="aosp" />
+  <project path="test/suite_harness" name="platform/test/suite_harness" groups="cts,pdk-cw-fs,pdk-fs" remote="aosp" />
+  <project path="test/vts" name="platform/test/vts" groups="vts,pdk" remote="aosp" />
+  <project path="test/vts-testcase/hal" name="platform/test/vts-testcase/hal" groups="vts,pdk" remote="aosp" />
+  <project path="test/vts-testcase/kernel" name="platform/test/vts-testcase/kernel" groups="vts,pdk" remote="aosp" />
+  <project path="test/vts-testcase/nbu" name="platform/test/vts-testcase/nbu" groups="vts,projectarch,pdk" remote="aosp" />
+  <project path="test/vts-testcase/performance" name="platform/test/vts-testcase/performance" groups="vts,projectarch,pdk" remote="aosp" />
+  <project path="test/vts-testcase/security" name="platform/test/vts-testcase/security" groups="vts,projectarch,pdk" remote="aosp" />
+  <project path="test/vts-testcase/vndk" name="platform/test/vts-testcase/vndk" groups="vts,pdk" remote="aosp" />
+  <project path="toolchain/pgo-profiles" name="toolchain/pgo-profiles" groups="pdk" clone-depth="1" remote="aosp" />
+  <project path="tools/aadevtools" name="platform/tools/aadevtools" groups="pdk" remote="aosp" />
+  <project path="tools/acloud" name="platform/tools/acloud" groups="tools,vts,projectarch,pdk,tradefed" remote="aosp" />
+  <project path="tools/apifinder" name="platform/tools/apifinder" groups="pdk,tools" remote="aosp" />
+  <project path="tools/apksig" name="platform/tools/apksig" groups="pdk,tradefed" remote="aosp" />
+  <project path="tools/apkzlib" name="platform/tools/apkzlib" groups="pdk,tradefed" remote="aosp" />
+  <project path="tools/asuite" name="platform/tools/asuite" groups="pdk,sysui-studio" remote="aosp" />
+  <project path="tools/carrier_settings" name="platform/tools/carrier_settings" groups="tools" remote="aosp" />
+  <project path="tools/content_addressed_storage/prebuilts" name="platform/tools/content_addressed_storage/prebuilts" groups="pdk,tools" clone-depth="1" remote="aosp" />
+  <project path="tools/currysrc" name="platform/tools/currysrc" groups="pdk" remote="aosp" />
+  <project path="tools/deviceinfra/prebuilts" name="platform/tools/deviceinfra/prebuilts" groups="pdk,tools" clone-depth="1" remote="aosp" />
+  <project path="tools/dexter" name="platform/tools/dexter" groups="tools,pdk-cw-fs,pdk-fs" remote="aosp" />
+  <project path="tools/doc_generation" name="platform/tools/doc_generation" groups="tools,pdk" remote="aosp" />
+  <project path="tools/external_updater" name="platform/tools/external_updater" groups="tools" remote="aosp" />
+  <project path="tools/external/fat32lib" name="platform/tools/external/fat32lib" groups="tools" remote="aosp" />
+  <project path="tools/lint_checks" name="platform/tools/lint_checks" groups="pdk" remote="aosp" />
+  <project path="tools/loganalysis" name="platform/tools/loganalysis" groups="nopresubmit,pdk,tradefed" remote="aosp" />
+  <project path="tools/mainline" name="platform/tools/mainline" groups="tools" remote="aosp" />
+  <project path="tools/metalava" name="platform/tools/metalava" groups="pdk,tools" remote="aosp" />
+  <project path="tools/netsim" name="platform/tools/netsim" groups="pdk" remote="aosp" />
+  <project path="tools/ndkports" name="platform/tools/ndkports" groups="pdk" remote="aosp" />
+  <project path="tools/platform-compat" name="tools/platform-compat" groups="pdk-cw-fs,pdk-fs,pdk" remote="aosp" />
+  <project path="tools/repohooks" name="platform/tools/repohooks" groups="adt-infra,cts,developers,motodev,pdk,tools,tradefed,sysui-studio" remote="aosp" />
+  <project path="tools/rootcanal" name="platform/tools/rootcanal" groups="pdk" remote="aosp" />
+  <project path="tools/rr_prebuilt" name="platform/tools/rr_prebuilt" groups="pdk" clone-depth="1" remote="aosp" />
+  <project path="tools/security" name="platform/tools/security" groups="pdk,tools" remote="aosp" />
+  <project path="tools/strictdeps" name="platform/tools/strictdeps" groups="pdk" remote="aosp" />
+  <project path="tools/test/connectivity" name="platform/tools/test/connectivity" groups="pdk" remote="aosp" />
+  <project path="tools/test/desktop/mobly" name="platform/tools/test/desktop/mobly" groups="pdk" remote="aosp" />
+  <project path="tools/test/mobly_extensions" name="platform/tools/test/mobly_extensions" groups="pdk" remote="aosp" />
+  <project path="tools/test/mobly_snippets" name="platform/tools/test/mobly_snippets" groups="pdk" remote="aosp" />
+  <project path="tools/test/openhst" name="platform/tools/test/openhst" groups="tools" remote="aosp" />
+  <project path="tools/tradefederation/core" name="platform/tools/tradefederation" groups="pdk,tradefed" remote="aosp" />
+  <project path="tools/tradefederation/contrib" name="platform/tools/tradefederation/contrib" groups="pdk,tradefed" remote="aosp" />
+  <project path="tools/tradefederation/prebuilts" name="platform/tools/tradefederation/prebuilts" groups="pdk,tradefed" clone-depth="1" remote="aosp" />
+  <project path="tools/treble" name="platform/tools/treble" groups="tools,pdk" remote="aosp" />
+  <project path="tools/trebuchet" name="platform/tools/trebuchet" groups="tools,cts,pdk,pdk-cw-fs,pdk-fs" remote="aosp" />
+  <project path="trusty/device/arm/generic-arm64" name="trusty/device/arm/generic-arm64" groups="trusty,pdk" remote="aosp" />
+  <project path="trusty/device/arm/vexpress-a15" name="trusty/device/arm/vexpress-a15" groups="trusty,pdk" remote="aosp" />
+  <project path="trusty/device/common" name="trusty/device/common" groups="trusty,pdk" remote="aosp" />
+  <project path="trusty/device/desktop" name="trusty/device/desktop" groups="android-desktop,pdk,trusty" remote="aosp" />
+  <project path="trusty/device/nxp/imx7d" name="trusty/device/nxp/imx7d" groups="trusty,pdk" remote="aosp" />
+  <project path="trusty/device/x86/generic-x86_64" name="trusty/device/x86/generic-x86_64" groups="trusty,pdk" remote="aosp" />
+  <project path="trusty/hardware/nxp" name="trusty/lk/nxp" groups="trusty,pdk" remote="aosp" />
+  <project path="trusty/host/common" name="trusty/host/common" groups="trusty,pdk" remote="aosp">
+    <linkfile src="bazel/WORKSPACE.bazel" dest="trusty/WORKSPACE.bazel" />
+    <linkfile src="bazel/bazelrc" dest="trusty/.bazelrc" />
+  </project>
+  <project path="trusty/kernel" name="trusty/lk/trusty" groups="trusty,pdk" remote="aosp" />
+  <project path="trusty/user/app/authmgr" name="trusty/app/authmgr" groups="trusty,pdk" remote="aosp" />
+  <project path="trusty/user/app/avb" name="trusty/app/avb" groups="trusty,pdk" remote="aosp" />
+  <project path="trusty/user/app/cast-auth" name="trusty/app/cast-auth" groups="trusty,pdk" remote="aosp" />
+  <project path="trusty/user/app/confirmationui" name="trusty/app/confirmationui" groups="trusty,pdk" remote="aosp" />
+  <project path="trusty/user/app/gatekeeper" name="trusty/app/gatekeeper" groups="trusty,pdk" remote="aosp" />
+  <project path="trusty/user/app/keymaster" name="trusty/app/keymaster" groups="trusty,pdk" remote="aosp" />
+  <project path="trusty/user/app/keymint" name="trusty/app/keymint" groups="trusty,pdk" remote="aosp" />
+  <project path="trusty/user/app/sample" name="trusty/app/sample" groups="trusty,pdk" remote="aosp" />
+  <project path="trusty/user/app/secretkeeper" name="trusty/app/secretkeeper" groups="trusty,pdk" remote="aosp" />
+  <project path="trusty/user/app/storage" name="trusty/app/storage" groups="trusty,pdk" remote="aosp" />
+  <project path="trusty/user/base" name="LineageOS/android_trusty_user_base" groups="trusty,pdk" upstream="refs/heads/lineage-24.0" revision="058cbb7314268dd01c13263affc593ed87426b04" />
+  <project path="trusty/user/desktop" name="trusty/user/desktop" groups="android-desktop,pdk,trusty" remote="aosp" />
+  <project path="trusty/vendor/google/aosp" name="trusty/vendor/google/aosp" groups="trusty,pdk" remote="aosp">
+    <copyfile src="lk_inc.mk" dest="lk_inc.mk" />
+  </project>
+  <project path="android" name="LineageOS/android" upstream="refs/heads/lineage-24.0" revision="8f999e214b9134cad51f34ff78ac62cb9c1db8a1" />
+  <project path="device/lineage/atv" name="LineageOS/android_device_lineage_atv" upstream="refs/heads/lineage-24.0" revision="8c98e463d4f3812ca677d2d379c0ff3f792152b2" />
+  <project path="device/lineage/car" name="LineageOS/android_device_lineage_car" upstream="refs/heads/lineage-24.0" revision="8095b1eb352dec067adfedf892d14d06295c2d13" />
+  <project path="device/lineage/sepolicy" name="LineageOS/android_device_lineage_sepolicy" upstream="refs/heads/lineage-24.0" revision="d6071a6cf321eb14fbab96b9c2910ea5eccb5baa" />
+  <project path="external/bash" name="LineageOS/android_external_bash" upstream="refs/heads/lineage-24.0" revision="1094f161361ad75af92c968da680f2f5b3cf752b" />
+  <project path="external/chromium-webview/patches" name="LineageOS/android_external_chromium-webview_patches" groups="pdk" revision="cdfc8e729874376d938f31d264ac8df0578f258b" upstream="refs/heads/main">
+    <linkfile src="os_pickup.bp" dest="external/chromium-webview/Android.bp" />
+    <linkfile src="README" dest="external/chromium-webview/README" />
+  </project>
+  <project path="external/chromium-webview/prebuilt/arm" name="LineageOS/android_external_chromium-webview_prebuilt_arm" groups="pdk" revision="322d49c6d3f4cd43b8bdd9b3899486f83e13cdb6" upstream="refs/heads/main" />
+  <project path="external/chromium-webview/prebuilt/arm64" name="LineageOS/android_external_chromium-webview_prebuilt_arm64" groups="pdk" revision="64d45030590c6d08f043d1e8106527c01ef234f6" upstream="refs/heads/main" />
+  <project path="external/chromium-webview/prebuilt/x86" name="LineageOS/android_external_chromium-webview_prebuilt_x86" groups="pdk" revision="ae0c2dbdd1adb8178ee667598fc4ea7a3617635f" upstream="refs/heads/main" />
+  <project path="external/chromium-webview/prebuilt/x86_64" name="LineageOS/android_external_chromium-webview_prebuilt_x86_64" groups="pdk" revision="196df0260cd2d7ecdd94926c010202dc6162d391" upstream="refs/heads/main" />
+  <project path="external/exfatprogs" name="LineageOS/android_external_exfatprogs" upstream="refs/heads/lineage-24.0" revision="40f96999adcd33cf4094892bfd7d00dd9a229115" />
+  <project path="external/google-fonts/google-sans-flex" name="LineageOS/android_external_google-fonts_google-sans-flex" upstream="refs/heads/lineage-24.0" revision="d4acee8466031f21beac05367a390e2c080ac7aa" />
+  <project path="external/htop" name="LineageOS/android_external_htop" upstream="refs/heads/lineage-24.0" revision="ff411eb6f0b716294440dbb5b24a090a1ad67af9" />
+  <project path="external/libncurses" name="LineageOS/android_external_libncurses" upstream="refs/heads/lineage-24.0" revision="cf8d1a3f3b0ab6f9385c3361e1aada7ecc635ad6" />
+  <project path="external/nano" name="LineageOS/android_external_nano" upstream="refs/heads/lineage-24.0" revision="b83fc23d564c5377fc7c3322e5f75e81d8dad37e" />
+  <project path="external/ntfs-3g" name="LineageOS/android_external_ntfs-3g" upstream="refs/heads/lineage-24.0" revision="e2415df401538976fb89aa20370903e0c46e51ff" />
+  <project path="external/openssh" name="LineageOS/android_external_openssh" groups="pdk" upstream="refs/heads/lineage-24.0" revision="60ca88651d39f699932f63d41409facc18c5ad19" />
+  <project path="external/rsync" name="LineageOS/android_external_rsync" upstream="refs/heads/lineage-24.0" revision="6a2e628ca95b172243abfdad1e86b88fb895fb3f" />
+  <project path="external/unrar" name="LineageOS/android_external_unrar" upstream="refs/heads/lineage-24.0" revision="140cfb9e8fc984cab5060cd09983e6d33a2fae41" />
+  <project path="external/vim" name="LineageOS/android_external_vim" upstream="refs/heads/lineage-24.0" revision="f31199df8fca8148b61ae94bbfcb834021f5bdd9" />
+  <project path="hardware/lineage/compat" name="LineageOS/android_hardware_lineage_compat" upstream="refs/heads/lineage-24.0" revision="f94b92825fe40b51ad03cc000abea3405ed148f4" />
+  <project path="hardware/lineage/generic-ims" name="LineageOS/android_hardware_lineage_generic-ims" upstream="refs/heads/lineage-24.0" revision="12db0c061efb08f9ea477a71d5d866c80771150f" />
+  <project path="hardware/lineage/interfaces" name="LineageOS/android_hardware_lineage_interfaces" upstream="refs/heads/lineage-24.0" revision="17defbdde35213d2fe2cb64815b128b0b690b10f" />
+  <project path="lineage-sdk" name="LineageOS/android_lineage-sdk" upstream="refs/heads/lineage-24.0" revision="68ee4b71803d1d9174604ac2ecd58dd73a6d5457" />
+  <project path="packages/apps/Aperture" name="LineageOS/android_packages_apps_Aperture" upstream="refs/heads/lineage-24.0" revision="767ab91bf6cb1f77928752f24994a6deede6467e" />
+  <project path="packages/apps/AudioFX" name="LineageOS/android_packages_apps_AudioFX" upstream="refs/heads/lineage-24.0" revision="45ee08da9b2b486b711223c465ff291b9e8537fc" />
+  <project path="packages/apps/Backgrounds" name="LineageOS/android_packages_apps_Backgrounds" upstream="refs/heads/lineage-24.0" revision="b087d2df6601aa25939e654028321bb59857d12e" />
+  <project path="packages/apps/Camelot" name="LineageOS/android_packages_apps_Camelot" upstream="refs/heads/lineage-24.0" revision="d272dd46cb4b9444d5e2a8473989284e827a5891" />
+  <project path="packages/apps/Canvas" name="LineageOS/android_packages_apps_Canvas" upstream="refs/heads/lineage-24.0" revision="a0c0583bfd22491c5c4bde7fdf516d135652b9ac" />
+  <project path="packages/apps/Catapult" name="LineageOS/android_packages_apps_Catapult" upstream="refs/heads/lineage-24.0" revision="3c70bc9d4828c3c48d34bdabfc6ba275632f1663" />
+  <project path="packages/apps/DeskClock" name="LineageOS/android_packages_apps_DeskClock" groups="pdk-fs" upstream="refs/heads/lineage-24.0" revision="f2a918d77ff90be2c18c4dfed8c09ab1b12781fb" />
+  <project path="packages/apps/Etar" name="LineageOS/android_packages_apps_Etar" upstream="refs/heads/lineage-24.0" revision="230b44e20c650e16312e680e68e5b2fd02822b64" />
+  <project path="packages/apps/EuiccPolicy" name="LineageOS/android_packages_apps_EuiccPolicy" upstream="refs/heads/lineage-24.0" revision="3b3c28e8e537ffd182def2dedde3987b01a60f0f" />
+  <project path="packages/apps/ExactCalculator" name="LineageOS/android_packages_apps_ExactCalculator" upstream="refs/heads/lineage-24.0" revision="a1a30f2f2e40eb234b8ad50fda3d44ca69459c4a" />
+  <project path="packages/apps/FMRadio" name="LineageOS/android_packages_apps_FMRadio" upstream="refs/heads/lineage-24.0" revision="7815e21466c7ac8bc0b2ffe7d7b97f2a15a8b500" />
+  <project path="packages/apps/FlipFlap" name="LineageOS/android_packages_apps_FlipFlap" upstream="refs/heads/lineage-24.0" revision="d8dd28a1a7355e260fe93e634e4e0a2ff531c989" />
+  <project path="packages/apps/Gallery2" name="LineageOS/android_packages_apps_Gallery2" groups="pdk-fs" upstream="refs/heads/lineage-24.0" revision="73803da5c066e0d6f67319d28087c965234b7850" />
+  <project path="packages/apps/Glimpse" name="LineageOS/android_packages_apps_Glimpse" upstream="refs/heads/lineage-24.0" revision="389b8758e58d0b259ef7da73367863815e3f5ce4" />
+  <project path="packages/apps/Jelly" name="LineageOS/android_packages_apps_Jelly" upstream="refs/heads/lineage-24.0" revision="25e3c9a1e8f697f1658a216dfb6999f4ea279cd8" />
+  <project path="packages/apps/LineageCustomizer" name="LineageOS/android_packages_apps_LineageCustomizer" upstream="refs/heads/lineage-24.0" revision="6102f87aabca712bd6886e11bd9a25b1132d40d9" />
+  <project path="packages/apps/LineageParts" name="LineageOS/android_packages_apps_LineageParts" upstream="refs/heads/lineage-24.0" revision="08f8cc8ed8794463f63ea4afa34ea6791c08e644" />
+  <project path="packages/apps/Profiles" name="LineageOS/android_packages_apps_Profiles" upstream="refs/heads/lineage-24.0" revision="ccdf31e57ee92f0d482fd2e8e2fede8871ca32d1" />
+  <project path="packages/apps/Recorder" name="LineageOS/android_packages_apps_Recorder" upstream="refs/heads/lineage-24.0" revision="28c19e7e57839cb28c924b2bea9f34846966e6ca" />
+  <project path="packages/apps/Seedvault" name="LineageOS/android_packages_apps_Seedvault" upstream="refs/heads/lineage-24.0" revision="cd6ab3fa1631d8c230b16a66239faca1e370b27e" />
+  <project path="packages/apps/SetupWizard" name="LineageOS/android_packages_apps_SetupWizard" upstream="refs/heads/lineage-24.0" revision="9a2bbee9594c1adddb5c70fbf994faf79f1d8b6f" />
+  <project path="packages/apps/SimpleDeviceConfig" name="LineageOS/android_packages_apps_SimpleDeviceConfig" upstream="refs/heads/lineage-24.0" revision="a3f56e8b82558fecbea96137c092f22b051199ad" />
+  <project path="packages/apps/SimpleSettingsConfig" name="LineageOS/android_packages_apps_SimpleSettingsConfig" upstream="refs/heads/lineage-24.0" revision="4e6f18165761c7833967597bfe02d0f43273f91a" />
+  <project path="packages/apps/Twelve" name="LineageOS/android_packages_apps_Twelve" upstream="refs/heads/lineage-24.0" revision="7cfb114cf0801781e96550f2b8d93a70d3f3102b" />
+  <project path="packages/apps/Updater" name="LineageOS/android_packages_apps_Updater" upstream="refs/heads/lineage-24.0" revision="c5f34c1ff81f4bcce6aa535cf4f2c627ecd02c45" />
+  <project path="packages/overlays/Lineage" name="LineageOS/android_packages_overlays_Lineage" upstream="refs/heads/lineage-24.0" revision="9e5784b30e406feca0b424ce2adda39adacc1612" />
+  <project path="packages/resources/devicesettings" name="LineageOS/android_packages_resources_devicesettings" upstream="refs/heads/lineage-24.0" revision="2ce5243cdf6c5d06f73404081631fa316488cc08" />
+  <project path="prebuilts/extract-tools" name="LineageOS/android_prebuilts_extract-tools" clone-depth="1" upstream="refs/heads/lineage-24.0" revision="aaeb969a477321411279c03799f45ae9f94f770b" />
+  <project path="tools/extract-utils" name="LineageOS/android_tools_extract-utils" upstream="refs/heads/lineage-24.0" revision="cb1891793d55bc15f1b5b0ee9a2490c819f60d0f" />
+  <project path="vendor/apn" name="LineageOS/android_vendor_apn" revision="16739dfd610941024ae38495315cecd4f8e88a54" upstream="refs/heads/main" />
+  <project path="vendor/crowdin" name="LineageOS/android_vendor_crowdin" upstream="refs/heads/lineage-24.0" revision="5bbdecc2fdf7977ac8ccebb8c10358c55acd21b3" />
+  <project path="vendor/lineage" name="LineageOS/android_vendor_lineage" upstream="refs/heads/lineage-24.0" revision="01802561b81812b6ffb5870d32c21f36d8bbb6de" />
+  <project path="external/tinyxml" name="platform/external/tinyxml" groups="pdk" remote="aosp" revision="refs/tags/android-11.0.0_r46" />
+  <project path="hardware/google/pixel" name="LineageOS/android_hardware_google_pixel" groups="generic_fs,pixel,pdk-gs-arm,pdk-gs-imgtec,pdk-desktop" upstream="refs/heads/lineage-24.0" revision="8bd3c71cf2be40cfbe8f5a4b9bf5574ee9fbc624" />
+  <project path="hardware/google/pixel-sepolicy" name="LineageOS/android_hardware_google_pixel-sepolicy" groups="generic_fs,pixel,pdk-desktop" upstream="refs/heads/lineage-24.0" revision="1117c69c767ca3b45187f6602fa7466334ced1be" />
+  <project path="hardware/knowles/athletico/sound_trigger_hal" name="LineageOS/android_hardware_knowles_athletico_sound_trigger_hal" groups="coral" upstream="refs/heads/lineage-24.0" revision="16e4d7f6d3201905f103d36ff7195d9e21ce1671" />
+  <project path="hardware/qcom/sm7250/display" name="LineageOS/android_hardware_qcom_sm7250_display" groups="qcom,qcom_sm7250" upstream="refs/heads/lineage-24.0" revision="d3fae6913731a30c135a6cd1fab803913da06998" />
+  <project path="hardware/qcom/sm7250/gps" name="LineageOS/android_hardware_qcom_sm7250_gps" groups="qcom,qcom_sm7250" upstream="refs/heads/lineage-24.0" revision="c0e0375f06c0335062f19e3d87cb84d3c27cbc57" />
+  <project path="hardware/qcom/sm8150/display" name="LineageOS/android_hardware_qcom_sm8150_display" groups="qcom,qcom_sm8150" upstream="refs/heads/lineage-24.0" revision="bcae019f82f572efbe44fa4b68fde26690bce3c3" />
+  <project path="hardware/qcom/sm8150/gps" name="LineageOS/android_hardware_qcom_sm8150_gps" groups="qcom,qcom_sm8150" upstream="refs/heads/lineage-24.0" revision="c102ecaf661265a5bb4bab028c4dba8454016e1b" />
+  <project path="prebuilts/clang/kernel/linux-x86/clang-r416183b" name="LineageOS/android_prebuilts_clang_kernel_linux-x86_clang-r416183b" clone-depth="1" revision="54220fd601050b350b2af7adc913089ebf0e7aed" upstream="refs/heads/lineage-20.0" />
+  <project path="prebuilts/kernel-build-tools" name="kernel/prebuilts/build-tools" clone-depth="1" remote="aosp" revision="811c6e2938d53b3c318d7635b03931601a68c765" upstream="refs/heads/main-kernel-2025" />
+  <project path="prebuilts/tools-lineage" name="LineageOS/android_prebuilts_tools-lineage" clone-depth="1" upstream="refs/heads/lineage-24.0" revision="7cf9452c82a0265d00e8c444f25639b7aa66969d" />
+  <project path="device/qcom/sepolicy" name="LineageOS/android_device_qcom_sepolicy" groups="qcom,qssi" upstream="refs/heads/lineage-24.0" revision="a8385f33b31aac5ba7f001413f4d67c7c9bf632e" />
+  <project path="device/qcom/sepolicy-legacy-um" name="LineageOS/android_device_qcom_sepolicy" groups="qcom,sdm660" revision="0dc292afb397273bb56921753386be8b7d6b1b26" upstream="refs/heads/lineage-24.0-legacy-um" />
+  <project path="device/qcom/sepolicy_vndr/legacy-um" name="LineageOS/android_device_qcom_sepolicy_vndr" groups="qcom,lahaina" revision="a505e31fda81ac3c619f18595d0d2ccc97657b58" upstream="refs/heads/lineage-24.0-legacy-um" />
+  <project path="device/qcom/sepolicy_vndr/sm8450" name="LineageOS/android_device_qcom_sepolicy_vndr" groups="qcom,waipio-vendor" revision="5bf4b52b1c28db151f9550eaf17eb9876c5ba063" upstream="refs/heads/lineage-24.0-caf-sm8450" />
+  <project path="device/qcom/sepolicy_vndr/sm8550" name="LineageOS/android_device_qcom_sepolicy_vndr" groups="qcom,kailua-vendor" revision="3246964ec405f5c7f9c6aa15e7331b4de1c04bbc" upstream="refs/heads/lineage-24.0-caf-sm8550" />
+  <project path="device/qcom/sepolicy_vndr/sm8650" name="LineageOS/android_device_qcom_sepolicy_vndr" groups="qcom,lanai-vendor" revision="d2c4e54d56fe2d78de8c023ef70ba78da1ec7899" upstream="refs/heads/lineage-24.0-caf-sm8650" />
+  <project path="device/qcom/sepolicy_vndr/sm8750" name="LineageOS/android_device_qcom_sepolicy_vndr" groups="qcom,pakala-vendor" revision="7b795876df6895b0792710829ec772613f8c83da" upstream="refs/heads/lineage-24.0-caf-sm8750" />
+  <project path="device/qcom/sepolicy_vndr/sm8850" name="LineageOS/android_device_qcom_sepolicy_vndr" groups="qcom,kaanapali-vendor" revision="5a826d9c875e89806551cd736e21cfaf48b4d184" upstream="refs/heads/lineage-24.0-caf-sm8850" />
+  <project path="external/ant-wireless/hidl" name="LineageOS/android_external_ant-wireless_hidl" groups="qcom,qssi" upstream="refs/heads/lineage-24.0" revision="ce589dc08e4215b063bfac73eb7b9b52cf46d944" />
+  <project path="external/json-c" name="LineageOS/android_external_json-c" groups="qcom,qssi" upstream="refs/heads/lineage-24.0" revision="53b84fa96d174d7debafa3ac560dc36271872637" />
+  <project path="hardware/qcom-caf/bootctrl" name="LineageOS/android_hardware_qcom_bootctrl" groups="qcom,kaanapali-vendor" revision="25092672e644459db328b43fd1c7c57cbff65c91" upstream="refs/heads/lineage-24.0-caf" />
+  <project path="hardware/qcom-caf/common" name="LineageOS/android_hardware_qcom-caf_common" groups="qcom" upstream="refs/heads/lineage-24.0" revision="9ef87ff96333c013cd9376e43477685397e926f6">
+    <linkfile src="os_pickup_aosp.mk" dest="hardware/qcom/Android.mk" />
+    <linkfile src="os_pickup_sepolicy_vndr.mk" dest="device/qcom/sepolicy_vndr/SEPolicy.mk" />
+    <linkfile src="os_pickup_qssi.bp" dest="hardware/qcom-caf/msm8953/Android.bp" />
+    <linkfile src="os_pickup_qssi.bp" dest="hardware/qcom-caf/sdm660/Android.bp" />
+    <linkfile src="os_pickup_qssi.bp" dest="hardware/qcom-caf/sm8150/Android.bp" />
+    <linkfile src="os_pickup_qssi.bp" dest="hardware/qcom-caf/sm8250/Android.bp" />
+    <linkfile src="os_pickup_qssi.bp" dest="hardware/qcom-caf/sm8350/Android.bp" />
+    <linkfile src="os_pickup_qssi.bp" dest="hardware/qcom-caf/sm8450/Android.bp" />
+    <linkfile src="os_pickup_qssi.bp" dest="hardware/qcom-caf/sm8450-6.6/Android.bp" />
+    <linkfile src="os_pickup_qssi.bp" dest="hardware/qcom-caf/sm8550/Android.bp" />
+    <linkfile src="os_pickup_qssi.bp" dest="hardware/qcom-caf/sm8650/Android.bp" />
+    <linkfile src="os_pickup_qssi.bp" dest="hardware/qcom-caf/sm8750/Android.bp" />
+    <linkfile src="os_pickup_qssi.bp" dest="hardware/qcom-caf/sm8850/Android.bp" />
+  </project>
+  <project path="hardware/qcom-caf/msm8953/audio" name="LineageOS/android_hardware_qcom_audio" groups="qcom,msm8953" revision="f9ff4f29d8f330a8a97c4d3b49de5d9f37ebcb8a" upstream="refs/heads/lineage-24.0-caf-msm8953" />
+  <project path="hardware/qcom-caf/msm8953/display" name="LineageOS/android_hardware_qcom_display" groups="qcom" revision="fd1cfe095f3cb4073f2ac6216e4d4457ba50f312" upstream="refs/heads/lineage-24.0-caf-msm8953" />
+  <project path="hardware/qcom-caf/msm8953/media" name="LineageOS/android_hardware_qcom_media" groups="qcom,msm8953" revision="9861d78316d1933b3d0a20cf9139a3a23aa88fd7" upstream="refs/heads/lineage-24.0-caf-msm8953" />
+  <project path="hardware/qcom-caf/sdm660/audio" name="LineageOS/android_hardware_qcom_audio" groups="qcom,sdm660" revision="f79ab9e5e2447f871d3fd8c307c878fa802fd6f1" upstream="refs/heads/lineage-24.0-caf-sdm660" />
+  <project path="hardware/qcom-caf/sdm660/display" name="LineageOS/android_hardware_qcom_display" groups="qcom" revision="0ce1694ece44c596362d97c8f375fa7a861b7865" upstream="refs/heads/lineage-24.0-caf-sdm660" />
+  <project path="hardware/qcom-caf/sdm660/media" name="LineageOS/android_hardware_qcom_media" groups="qcom,sdm660" revision="2098857ca9e357840703605c1520c9a9b4c21ff2" upstream="refs/heads/lineage-24.0-caf-sdm660" />
+  <project path="hardware/qcom-caf/sm8150/audio" name="LineageOS/android_hardware_qcom_audio" groups="qcom,msmnile" revision="3ac0f60c063abd720724c6ee2734eed8c0910faa" upstream="refs/heads/lineage-24.0-caf-sm8150" />
+  <project path="hardware/qcom-caf/sm8150/display" name="LineageOS/android_hardware_qcom_display" groups="qcom" revision="85bf95a3ab2774ba3314a07fe43e09b34c0d074f" upstream="refs/heads/lineage-24.0-caf-sm8150" />
+  <project path="hardware/qcom-caf/sm8150/media" name="LineageOS/android_hardware_qcom_media" groups="qcom,msmnile" revision="67641d710ec876fa922fcd10f6f65f7632e5ca08" upstream="refs/heads/lineage-24.0-caf-sm8150" />
+  <project path="hardware/qcom-caf/sm8250/audio" name="LineageOS/android_hardware_qcom_audio" groups="qcom,kona" revision="851202ac2403f83dac49857be1f9f4cefe391e32" upstream="refs/heads/lineage-24.0-caf-sm8250" />
+  <project path="hardware/qcom-caf/sm8250/display" name="LineageOS/android_hardware_qcom_display" groups="qcom" revision="1062b67b900ef1dd11d4cdabd442dc9bb38d2f38" upstream="refs/heads/lineage-24.0-caf-sm8250" />
+  <project path="hardware/qcom-caf/sm8250/media" name="LineageOS/android_hardware_qcom_media" groups="qcom,kona" revision="de3a6cfed8654aaf187bd9c69127f3c5bf0f98ac" upstream="refs/heads/lineage-24.0-caf-sm8250" />
+  <project path="hardware/qcom-caf/sm8350/audio" name="LineageOS/android_hardware_qcom_audio" groups="qcom,lahaina" revision="9596e4bcde851fdff2e312c69a13ac06645c6681" upstream="refs/heads/lineage-24.0-caf-sm8350" />
+  <project path="hardware/qcom-caf/sm8350/display" name="LineageOS/android_hardware_qcom_display" groups="qcom" revision="e9bbe9a980d408af36b52f2abaae7c35647b7425" upstream="refs/heads/lineage-24.0-caf-sm8350" />
+  <project path="hardware/qcom-caf/sm8450/audio/agm" name="LineageOS/android_vendor_qcom_opensource_agm" groups="qcom,waipio-vendor" revision="f8ca52ac188086dc97081903855b0136c9a5f73a" upstream="refs/heads/lineage-24.0-caf-sm8450" />
+  <project path="hardware/qcom-caf/sm8450/audio/graphservices" name="LineageOS/android_vendor_qcom_opensource_audioreach-graphservices" groups="qcom" revision="75d5e460413cad62a53f4621f9d9bd04ab664afd" upstream="refs/heads/lineage-24.0-caf-sm8450" />
+  <project path="hardware/qcom-caf/sm8450/audio/pal" name="LineageOS/android_vendor_qcom_opensource_arpal-lx" groups="qcom,waipio-vendor" revision="2b80768e69510139ecd3cbb69b61c7414e3cc0ff" upstream="refs/heads/lineage-24.0-caf-sm8450" />
+  <project path="hardware/qcom-caf/sm8450/audio/primary-hal" name="LineageOS/android_hardware_qcom_audio-ar" groups="qcom,waipio-vendor" revision="25c64ed45218ef124659047b441167051cb0cf5c" upstream="refs/heads/lineage-24.0-caf-sm8450" />
+  <project path="hardware/qcom-caf/sm8450/data-ipa-cfg-mgr" name="LineageOS/android_vendor_qcom_opensource_data-ipa-cfg-mgr" groups="qcom,waipio-vendor" revision="a17b3e29dcbef0ebf49cbd8e9e5f5eda1e2bc72c" upstream="refs/heads/lineage-24.0-caf-sm8450" />
+  <project path="hardware/qcom-caf/sm8450/display" name="LineageOS/android_hardware_qcom_display" groups="qcom" revision="7739fa5002a4d8abc6a56f127a997e557a71b17e" upstream="refs/heads/lineage-24.0-caf-sm8450" />
+  <project path="hardware/qcom-caf/sm8450-6.6/audio/agm" name="LineageOS/android_vendor_qcom_opensource_agm" groups="qcom,waipio-6.6-vendor" revision="3c062c0f3759d54fb8b98339e237604311ec79ed" upstream="refs/heads/lineage-24.0-caf-sm8450-6.6" />
+  <project path="hardware/qcom-caf/sm8450-6.6/audio/graphservices" name="LineageOS/android_vendor_qcom_opensource_audioreach-graphservices" groups="qcom" revision="704ed68ff3361831c7a6e001e884e3b77d72e8b5" upstream="refs/heads/lineage-24.0-caf-sm8450-6.6" />
+  <project path="hardware/qcom-caf/sm8450-6.6/audio/pal" name="LineageOS/android_vendor_qcom_opensource_arpal-lx" groups="qcom,waipio-6.6-vendor" revision="314784e6c7301c36052f9c78693c47b680acd43d" upstream="refs/heads/lineage-24.0-caf-sm8450-6.6" />
+  <project path="hardware/qcom-caf/sm8450-6.6/audio/primary-hal" name="LineageOS/android_hardware_qcom_audio-ar" groups="qcom,waipio-6.6-vendor" revision="0d5a351ae0347ef2b7c4b33f432ac8cba4991112" upstream="refs/heads/lineage-24.0-caf-sm8450-6.6" />
+  <project path="hardware/qcom-caf/sm8450-6.6/data-ipa-cfg-mgr" name="LineageOS/android_vendor_qcom_opensource_data-ipa-cfg-mgr" groups="qcom,waipio-6.6-vendor" revision="eab39efbc08eb034b20bfa2a0e8dd598b220c1d0" upstream="refs/heads/lineage-24.0-caf-sm8450-6.6" />
+  <project path="hardware/qcom-caf/sm8450-6.6/dataipa" name="LineageOS/android_vendor_qcom_opensource_dataipa" groups="qcom,waipio-6.6-vendor" revision="44593c76e204899f0ff9f7fe4fa8736b0463110b" upstream="refs/heads/lineage-24.0-caf-sm8450-6.6" />
+  <project path="hardware/qcom-caf/sm8450-6.6/display/core" name="LineageOS/android_vendor_qcom_opensource_display-core" groups="qcom" revision="372783d5eff5310aaf498349d930c6b2ccd45c2c" upstream="refs/heads/lineage-24.0-caf-sm8450-6.6" />
+  <project path="hardware/qcom-caf/sm8450-6.6/display/hal" name="LineageOS/android_hardware_qcom_display" groups="qcom" revision="55e10a79502edc9a96bad695128d0b6cd262a40d" upstream="refs/heads/lineage-24.0-caf-sm8450-6.6" />
+  <project path="hardware/qcom-caf/sm8450-6.6/display/intf" name="LineageOS/android_vendor_qcom_opensource_display-intf" groups="qcom" revision="321608d1ce7f0364d69d93ee9cf3c759d54fec55" upstream="refs/heads/lineage-24.0-caf-sm8450-6.6" />
+  <project path="hardware/qcom-caf/sm8550/audio/agm" name="LineageOS/android_vendor_qcom_opensource_agm" groups="qcom,kailua-audio" revision="22fc43ef509c84b66e06e66122c81bd35d528a0f" upstream="refs/heads/lineage-24.0-caf-sm8550" />
+  <project path="hardware/qcom-caf/sm8550/audio/graphservices" name="LineageOS/android_vendor_qcom_opensource_audioreach-graphservices" groups="qcom" revision="1d2e82222dbc35b9b2cff966281cd2b7a26d081a" upstream="refs/heads/lineage-24.0-caf-sm8550" />
+  <project path="hardware/qcom-caf/sm8550/audio/pal" name="LineageOS/android_vendor_qcom_opensource_arpal-lx" groups="qcom,kailua-audio" revision="c208a1b47cb1c4a89af5374d71a69bef4628e767" upstream="refs/heads/lineage-24.0-caf-sm8550" />
+  <project path="hardware/qcom-caf/sm8550/audio/primary-hal" name="LineageOS/android_hardware_qcom_audio-ar" groups="qcom,kailua-audio" revision="a674b233f85bb00f48705a72cf2c0f5a43dad045" upstream="refs/heads/lineage-24.0-caf-sm8550" />
+  <project path="hardware/qcom-caf/sm8550/data-ipa-cfg-mgr" name="LineageOS/android_vendor_qcom_opensource_data-ipa-cfg-mgr" groups="qcom,kailua-vendor" revision="a37a4556aceab0da28a60e21fd1b887fe83347c7" upstream="refs/heads/lineage-24.0-caf-sm8550" />
+  <project path="hardware/qcom-caf/sm8550/dataipa" name="LineageOS/android_vendor_qcom_opensource_dataipa" groups="qcom,kailua-vendor" revision="a964339653ed78a7638b391487aa63b932ce80b6" upstream="refs/heads/lineage-24.0-caf-sm8550" />
+  <project path="hardware/qcom-caf/sm8550/display" name="LineageOS/android_hardware_qcom_display" groups="qcom" revision="00fa8d98fb9383e3ebbd399af721c0d0698b444d" upstream="refs/heads/lineage-24.0-caf-sm8550" />
+  <project path="hardware/qcom-caf/sm8650/audio/agm" name="LineageOS/android_vendor_qcom_opensource_agm" groups="qcom,lanai-audio" revision="01d9d5238f98bcb764a77396218863ee02cf3eed" upstream="refs/heads/lineage-24.0-caf-sm8650" />
+  <project path="hardware/qcom-caf/sm8650/audio/graphservices" name="LineageOS/android_vendor_qcom_opensource_audioreach-graphservices" groups="qcom" revision="49a735ba16fe132dbb2075590ff51603eafb68f7" upstream="refs/heads/lineage-24.0-caf-sm8650" />
+  <project path="hardware/qcom-caf/sm8650/audio/pal" name="LineageOS/android_vendor_qcom_opensource_arpal-lx" groups="qcom,lanai-audio" revision="f0d9dc17d101bc2fe6d3ac1f4d1b69e0e14faf75" upstream="refs/heads/lineage-24.0-caf-sm8650" />
+  <project path="hardware/qcom-caf/sm8650/audio/primary-hal" name="LineageOS/android_hardware_qcom_audio-ar" groups="qcom,lanai-audio" revision="d09e82ffa6318aeab074e3a1b0a58d1a9ab115bb" upstream="refs/heads/lineage-24.0-caf-sm8650" />
+  <project path="hardware/qcom-caf/sm8650/data-ipa-cfg-mgr" name="LineageOS/android_vendor_qcom_opensource_data-ipa-cfg-mgr" groups="qcom,lanai-vendor" revision="0b5c34253eb7786e84ba5f99b7c53c0f0331b839" upstream="refs/heads/lineage-24.0-caf-sm8650" />
+  <project path="hardware/qcom-caf/sm8650/dataipa" name="LineageOS/android_vendor_qcom_opensource_dataipa" groups="qcom,lanai-vendor" revision="5c103a0f8f3d253498096e0f956e83567b8684aa" upstream="refs/heads/lineage-24.0-caf-sm8650" />
+  <project path="hardware/qcom-caf/sm8650/display" name="LineageOS/android_hardware_qcom_display" groups="qcom" revision="f6f7c323daa307675ff086048d2e5dcb4198c237" upstream="refs/heads/lineage-24.0-caf-sm8650" />
+  <project path="hardware/qcom-caf/sm8750/audio/agm" name="LineageOS/android_vendor_qcom_opensource_agm" groups="qcom,pakala-audio" revision="0792ead97ca6b23063a28476362bdbdb049fa773" upstream="refs/heads/lineage-24.0-caf-sm8750" />
+  <project path="hardware/qcom-caf/sm8750/audio/graphservices" name="LineageOS/android_vendor_qcom_opensource_audioreach-graphservices" groups="qcom" revision="02e067a68b44a42c5c1bb6d22f93672fb0caa57d" upstream="refs/heads/lineage-24.0-caf-sm8750" />
+  <project path="hardware/qcom-caf/sm8750/audio/pal" name="LineageOS/android_vendor_qcom_opensource_arpal-lx" groups="qcom,pakala-audio" revision="03fc7466c474263f01277f2cf8ef6413abf55ede" upstream="refs/heads/lineage-24.0-caf-sm8750" />
+  <project path="hardware/qcom-caf/sm8750/audio/primary-hal" name="LineageOS/android_hardware_qcom_audio-ar" groups="qcom,pakala-audio" revision="cb79bfb3ce3203f44bf7fa277ae6d5157bb28baa" upstream="refs/heads/lineage-24.0-caf-sm8750" />
+  <project path="hardware/qcom-caf/sm8750/data-ipa-cfg-mgr" name="LineageOS/android_vendor_qcom_opensource_data-ipa-cfg-mgr" groups="qcom,pakala-vendor" revision="13e989ed7d0dec9c31730b7a773ac7f6f125db5a" upstream="refs/heads/lineage-24.0-caf-sm8750" />
+  <project path="hardware/qcom-caf/sm8750/dataipa" name="LineageOS/android_vendor_qcom_opensource_dataipa" groups="qcom,pakala-vendor" revision="adf1828416d8a809c48f537b2db7a571e1d0f4e4" upstream="refs/heads/lineage-24.0-caf-sm8750" />
+  <project path="hardware/qcom-caf/sm8750/display/core" name="LineageOS/android_vendor_qcom_opensource_display-core" groups="qcom" revision="2a8af58154f27c65cb349d816c2131535fc9a2cc" upstream="refs/heads/lineage-24.0-caf-sm8750" />
+  <project path="hardware/qcom-caf/sm8750/display/hal" name="LineageOS/android_hardware_qcom_display" groups="qcom" revision="d25bacb3eeef27893673c7cbdb3dfacf2ad9949a" upstream="refs/heads/lineage-24.0-caf-sm8750" />
+  <project path="hardware/qcom-caf/sm8750/display/intf" name="LineageOS/android_vendor_qcom_opensource_display-intf" groups="qcom" revision="dcc98e48a6096bcb022920b98f0d03a86867b7ee" upstream="refs/heads/lineage-24.0-caf-sm8750" />
+  <project path="hardware/qcom-caf/sm8850/audio/agm" name="LineageOS/android_vendor_qcom_opensource_agm" groups="qcom,kaanapali-audio" revision="25944855ca06645359846d78fbb690d259ac4b55" upstream="refs/heads/lineage-24.0-caf-sm8850" />
+  <project path="hardware/qcom-caf/sm8850/audio/graphservices" name="LineageOS/android_vendor_qcom_opensource_audioreach-graphservices" groups="qcom,kaanapali-audio" revision="72140d149a0387e21808a01869b620be2097b7c1" upstream="refs/heads/lineage-24.0-caf-sm8850" />
+  <project path="hardware/qcom-caf/sm8850/audio/mcs" name="LineageOS/android_vendor_qcom_opensource_audio_mcs" groups="qcom,kaanapali-audio" revision="bf321ce05cc305b57c304539e380354c5faf4e29" upstream="refs/heads/lineage-24.0-caf-sm8850" />
+  <project path="hardware/qcom-caf/sm8850/audio/pal" name="LineageOS/android_vendor_qcom_opensource_arpal-lx" groups="qcom,kaanapali-audio" revision="b068316f0c4ff45a0dfdd7757fd097fec127057d" upstream="refs/heads/lineage-24.0-caf-sm8850" />
+  <project path="hardware/qcom-caf/sm8850/audio/primary-hal" name="LineageOS/android_hardware_qcom_audio-ar" groups="qcom,kaanapali-audio" revision="e54a0311574861453fc4efa009142343536c617e" upstream="refs/heads/lineage-24.0-caf-sm8850" />
+  <project path="hardware/qcom-caf/sm8850/data-ipa-cfg-mgr" name="LineageOS/android_vendor_qcom_opensource_data-ipa-cfg-mgr" groups="qcom,kaanapali-vendor" revision="7609751c45981edb1a2c1be1e638b4748525c171" upstream="refs/heads/lineage-24.0-caf-sm8850" />
+  <project path="hardware/qcom-caf/sm8850/dataipa" name="LineageOS/android_vendor_qcom_opensource_dataipa" groups="qcom,kaanapali-vendor" revision="20f36937fb8deaec3a274cc641971ff781dc0914" upstream="refs/heads/lineage-24.0-caf-sm8850" />
+  <project path="hardware/qcom-caf/sm8850/display/core" name="LineageOS/android_vendor_qcom_opensource_display-core" groups="qcom" revision="4dca49dfc37752af28921c998eefeccff91617df" upstream="refs/heads/lineage-24.0-caf-sm8850" />
+  <project path="hardware/qcom-caf/sm8850/display/hal" name="LineageOS/android_hardware_qcom_display" groups="qcom" revision="511d5ca4731479f58c398150ff7f4a59615759f8" upstream="refs/heads/lineage-24.0-caf-sm8850" />
+  <project path="hardware/qcom-caf/sm8850/display/intf" name="LineageOS/android_vendor_qcom_opensource_display-intf" groups="qcom" revision="70a4f1221f36758cb22595470571fcee5b976561" upstream="refs/heads/lineage-24.0-caf-sm8850" />
+  <project path="hardware/qcom-caf/thermal" name="LineageOS/android_hardware_qcom_thermal" groups="qcom,kaanapali-vendor" upstream="refs/heads/lineage-24.0" revision="9f51820672aae23a278e7298034564064118d33f" />
+  <project path="hardware/qcom-caf/thermal-legacy-um" name="LineageOS/android_hardware_qcom_thermal" groups="qcom,lanai-vendor" revision="07a34951c4a85be57bacf6041d6e84f65f22b866" upstream="refs/heads/lineage-24.0-legacy-um" />
+  <project path="hardware/qcom-caf/wlan" name="LineageOS/android_hardware_qcom_wlan" groups="qcom,kaanapali-wlan" revision="fdffc7b6c9bf385f529182f61be3fa46c5304731" upstream="refs/heads/lineage-24.0-caf" />
+  <project path="vendor/codeaurora/telephony" name="LineageOS/android_vendor_codeaurora_telephony" groups="qcom,qssi" upstream="refs/heads/lineage-24.0" revision="d7cc05840b4ff02790742a8e71196479a2bdf671" />
+  <project path="vendor/qcom/opensource/audio-hal/st-hal" name="LineageOS/android_vendor_qcom_opensource_audio-hal_st-hal" groups="qcom,lahaina" upstream="refs/heads/lineage-24.0" revision="943789d6972cc2e05b9e26afbb21cd53253784d7" />
+  <project path="vendor/qcom/opensource/audio-hal/st-hal-ar" name="LineageOS/android_vendor_qcom_opensource_audio-hal_st-hal-ar" groups="qcom,kaanapali-audio" upstream="refs/heads/lineage-24.0" revision="2b05733d2d7c0e6f3813d51ae0216160f4fef681" />
+  <project path="vendor/qcom/opensource/audio-hal/st-hal-ar-legacy" name="LineageOS/android_vendor_qcom_opensource_audio-hal_st-hal-ar" groups="qcom,lanai-audio" revision="219a0a322c2dd330531a13ed55c507e9bc442fef" upstream="refs/heads/lineage-24.0-legacy" />
+  <project path="vendor/qcom/opensource/commonsys-intf/audio" name="LineageOS/android_vendor_qcom_opensource_audio-commonsys-intf" groups="qcom,qssi" upstream="refs/heads/lineage-24.0" revision="50598b206c44cf5366dc6b00cb7173c616f233ec" />
+  <project path="vendor/qcom/opensource/commonsys-intf/display" name="LineageOS/android_vendor_qcom_opensource_display-commonsys-intf" groups="qcom,qssi" upstream="refs/heads/lineage-24.0" revision="d5c4ba6c949d63981f898f76dc17eb9390a036f9" />
+  <project path="vendor/qcom/opensource/commonsys/audio" name="LineageOS/android_vendor_qcom_opensource_audio" groups="qcom,qssi" upstream="refs/heads/lineage-24.0" revision="d73c0cdc4877aea38e4f159fde9991022c8740d9" />
+  <project path="vendor/qcom/opensource/commonsys/display" name="LineageOS/android_vendor_qcom_opensource_display-commonsys" groups="qcom,qssi" upstream="refs/heads/lineage-24.0" revision="ced0605297b1320ea3877388132f5857fcf3a069" />
+  <project path="vendor/qcom/opensource/commonsys/fm" name="LineageOS/android_vendor_qcom_opensource_fm-commonsys" groups="qcom,qssi" upstream="refs/heads/lineage-24.0" revision="7598b7107a4468d720a0c1892377dbf98ddad0cf" />
+  <project path="vendor/qcom/opensource/commonsys/wfd" name="LineageOS/android_vendor_qcom_opensource_wfd-commonsys" groups="qcom,kaanapali-video" upstream="refs/heads/lineage-24.0" revision="b54a2fce355046c790949e9ec3445a7065dc5665" />
+  <project path="vendor/qcom/opensource/core-utils-sys" name="LineageOS/android_vendor_qcom_opensource_core-utils-sys" groups="qcom,qssi" upstream="refs/heads/lineage-24.0" revision="85f1ee52984e1c24cd3c52cc55c47268c25fb357" />
+  <project path="vendor/qcom/opensource/core-utils-vendor" name="LineageOS/android_vendor_qcom_opensource_core-utils-vendor" groups="qcom,kaanapali-vendor" upstream="refs/heads/lineage-24.0" revision="414fa42592568a6d9537f804c3d7dd4a95fcfd86" />
+  <project path="vendor/qcom/opensource/data-ipa-cfg-mgr-legacy-um" name="LineageOS/android_vendor_qcom_opensource_data-ipa-cfg-mgr" groups="qcom,lahaina" revision="897e6561f4c16cc1ab0bf397e6c0a657a1ed6231" upstream="refs/heads/lineage-24.0-legacy-um" />
+  <project path="vendor/qcom/opensource/dataservices" name="LineageOS/android_vendor_qcom_opensource_dataservices" groups="qcom,kaanapali-vendor" upstream="refs/heads/lineage-24.0" revision="86a07cbb22386860173943ab55720461981f47b2" />
+  <project path="vendor/qcom/opensource/display" name="LineageOS/android_vendor_qcom_opensource_display" groups="qcom" upstream="refs/heads/lineage-24.0" revision="74a5c56b6229dbe518b43cf781e4c52e1a5ecb71" />
+  <project path="vendor/qcom/opensource/healthd-ext" name="LineageOS/android_vendor_qcom_opensource_healthd-ext" groups="qcom,kaanapali-vendor" upstream="refs/heads/lineage-24.0" revision="ce14ba6b64268846c0aea9d50ecd2db2d70ec843" />
+  <project path="vendor/qcom/opensource/interfaces" name="LineageOS/android_vendor_qcom_opensource_interfaces" groups="qcom,qssi" upstream="refs/heads/lineage-24.0" revision="9deaa7bfcd39af9cc2300ea11a5307bd6e375d0e" />
+  <project path="vendor/qcom/opensource/libfmjni" name="LineageOS/android_vendor_qcom_opensource_libfmjni" groups="qcom" upstream="refs/heads/lineage-24.0" revision="c5ace14ef01fc5842c64284daf26c4ee6b210811" />
+  <project path="vendor/qcom/opensource/libqspa" name="LineageOS/android_vendor_qcom_opensource_libqspa" groups="qcom,k2c-le" upstream="refs/heads/lineage-24.0" revision="5349531e2b04b1fb3562cbf7298670210f89d676" />
+  <project path="vendor/qcom/opensource/libvmmem" name="LineageOS/android_vendor_qcom_opensource_libvmmem" groups="qcom,k2c-le" upstream="refs/heads/lineage-24.0" revision="a4a0b08614eb1de238dd1fbe4cef94213560d5f1" />
+  <project path="vendor/qcom/opensource/power" name="LineageOS/android_vendor_qcom_opensource_power" groups="qcom,kaanapali-vendor" upstream="refs/heads/lineage-24.0" revision="a6984e1ec7774cbd1956346b1f74d8b578138729" />
+  <project path="vendor/qcom/opensource/thermal-engine" name="LineageOS/android_vendor_qcom_opensource_thermal-engine" groups="qcom,kaanapali-vendor" upstream="refs/heads/lineage-24.0" revision="0815f34094ebc952c8e1dd3619e384c7f9d1195b" />
+  <project path="vendor/qcom/opensource/usb" name="LineageOS/android_vendor_qcom_opensource_usb" groups="qcom,kaanapali-vendor" upstream="refs/heads/lineage-24.0" revision="12c947d8b27d1f4d0f93a05727917e280994d93d" />
+  <project path="vendor/qcom/opensource/vibrator" name="LineageOS/android_vendor_qcom_opensource_vibrator" groups="qcom,kaanapali-vendor" upstream="refs/heads/lineage-24.0" revision="d07eecb0ca03839ad5ef12a92f8c5dbffd370b8c" />
+  <project path="vendor/st/opensource/keymaster" name="LineageOS/android_vendor_st_opensource_keymaster" groups="qcom,kaanapali-vendor" upstream="refs/heads/lineage-24.0" revision="01ede79cc21b79371e329007c2c1e330a8415996" />
+  <project path="lineage/charter" name="LineageOS/charter" groups="infra" revision="c1d68396a32eca92abfc0d12e5cb4bdd8ba18394" upstream="refs/heads/main" />
+  <project path="lineage/crowdin" name="LineageOS/cm_crowdin" groups="infra" revision="d74f5fde092df1f2bf4be745292cb21019a7602e" upstream="refs/heads/main" />
+  <project path="lineage/hudson" name="LineageOS/hudson" groups="infra" revision="f4a0b510fdd526ce0e251a1783d68b7b67a4108c" upstream="refs/heads/main" />
+  <project path="lineage/mirror" name="LineageOS/mirror" groups="infra" revision="8e46255cd933ed904596ff2c3f279d830b19a664" upstream="refs/heads/main" />
+  <project path="lineage/website" name="LineageOS/www" groups="infra" revision="078b6689a3ce6c41423a8fa60379aa1283850233" upstream="refs/heads/main" />
+  <project path="lineage/wiki" name="LineageOS/lineage_wiki" groups="infra" revision="e3b096394e48312cc297a5635c23c72631affac4" upstream="refs/heads/main" />
+  <project path="lineage/contributors-cloud-generator" name="LineageOS/contributors-cloud-generator" groups="tools" revision="68b3aa8a899337047ef18b22baa91dea54d9bb18" upstream="refs/heads/main" />
+  <project path="lineage/scripts" name="LineageOS/scripts" groups="tools" revision="0be2c54af433f4f4c73c0fff69e8fb449b3bdee0" upstream="refs/heads/main" />
+</manifest>

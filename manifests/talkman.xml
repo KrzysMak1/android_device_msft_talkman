@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Local manifest for the Lumia 950 (talkman), LineageOS 24.0 (Android 17).
+     Based on talkman_a17_manifest.xml by giannoccarol (talkman-manifests, 87a37bb).
+     Device tree and kernel come from KrzysMak1; everything else is pinned to the
+     commit that was current on 2026-12-22. Never built yet. -->
+<manifest>
+  <remote name="gh" fetch="https://github.com/" />
+  <project name="KrzysMak1/android_device_msft_talkman" path="device/msft/talkman" remote="gh" revision="lineage-24.0" />
+  <project name="KrzysMak1/android_kernel_mmo_msm8994" path="kernel/mmo/msm8994" remote="gh" revision="lineage-24.0-experimental" />
+  <project name="giannoccarol/android_vendor_msft_talkman" path="vendor/msft/talkman" remote="gh" revision="c12546ad3fa10a687cd9709b5b3960a04aa97bd7" upstream="refs/heads/lineage-24-talkman" />
+  <project name="giannoccarol/cityman-iris" path="vendor/cityman-iris" remote="gh" revision="ef636d3f3599fcb8d1a879aa21881e9ea8d1a18a" upstream="refs/heads/main" />
+  <project name="giannoccarol/android_packages_apps_CitymanParts" path="packages/apps/CitymanParts" remote="gh" revision="a6934ca2ed255fcccbeea04f92cbc4993c4d7d42" upstream="refs/heads/lineage-24-cityman" />
+  <project name="dvg987/hardware_qcom_display" path="hardware/qcom-caf/msm8994/display" remote="gh" revision="547dcd0bbe974a3f7540f134de592e6687674bec" upstream="refs/heads/lineage-23.0-caf-msm8994" />
+  <project name="dvg987/hardware_qcom_audio" path="hardware/qcom-caf/msm8994/audio" remote="gh" revision="61db47d370effdd465354333278c42b939f7e46b" upstream="refs/heads/lineage-23.0-caf-msm8994" />
+  <project name="dvg987/hardware_qcom_media" path="hardware/qcom-caf/msm8994/media" remote="gh" revision="e76c745c520ec3d36bd8b20ba019d331927db95a" upstream="refs/heads/lineage-23.0-caf-msm8994" />
+  <project name="LineageOS/android_hardware_sony_timekeep" path="hardware/sony/timekeep" remote="gh" revision="f6b29148a02ca400c65b9d32825ae75dc277462d" upstream="refs/heads/lineage-24.0" />
+  <!-- Legacy support patches exist only for 23.2: apply-patches.sh tries them on 24.0. -->
+  <project name="Ultra-Legacy-Hippeastrum/legacy_support_patches" path="legacy_support_patches" remote="gh" revision="3b03e5d3573603858eaa7295e29eda0c17409e54" upstream="refs/heads/lineage-23.2" />
+  <project name="Ultra-Legacy-Hippeastrum/android_device_qcom_sepolicy" path="device/qcom/sepolicy-legacy" remote="gh" revision="aaf7214af677449607d56dc5b997d863da225a52" upstream="refs/heads/lineage-23.2-legacy" />
+  <!-- libbt-vendor: dropped from the LineageOS 24.0 manifest, last branch lineage-23.2-caf. -->
+  <project name="LineageOS/android_hardware_qcom_bt" path="hardware/qcom-caf/bt" remote="gh" revision="2141b0040b518f9fcbb12be02cd9c962c5a8bc7e" upstream="refs/heads/lineage-23.2-caf" />
+  <!-- Generic QCOM audio HAL (audio.primary.msm8992) and the msm8994 GPS HAL. -->
+  <project name="LineageOS-UL/android_hardware_qcom_audio" path="hardware/qcom/audio" remote="gh" revision="e54c7e978741afce8251acfd738696f48b3f9d68" upstream="refs/heads/lineage-21.0" />
+  <project name="LineageOS-UL/android_hardware_qcom_gps" path="hardware/qcom/gps" remote="gh" revision="bf8d5049a6318fad4791ebdbb13231ecfb373685" upstream="refs/heads/lineage-21.0" />
+  <!-- GCC 4.9 for the 3.10 kernel: LineageOS 24.0 dropped it (vendor/lineage 21fb2c0ccd,
+       brought back by patches/vendor/lineage/0001). -->
+  <project name="LineageOS/android_prebuilts_gcc_linux-x86_aarch64_aarch64-linux-android-4.9" path="prebuilts/gcc/linux-x86/aarch64/aarch64-linux-android-4.9" remote="gh" revision="5e030eafe024784a73cdf47e6936ac0dbfc763dc" upstream="refs/heads/lineage-19.1" clone-depth="1" />
+  <project name="LineageOS/android_prebuilts_gcc_linux-x86_arm_arm-linux-androideabi-4.9" path="prebuilts/gcc/linux-x86/arm/arm-linux-androideabi-4.9" remote="gh" revision="111258a10e017f067b27e6cfcea7619d753f3309" upstream="refs/heads/lineage-19.1" clone-depth="1" />
+  <!-- VoLTE: phh's IMS stack, krazey's LineageOS fork; submodules from apply-patches.sh. -->
+  <project name="krazey/ims" path="packages/apps/PhhIms" remote="gh" revision="a3fec01ebc4f51c39026565c4a451fef454637fa" />
+  <!-- Patches for LineageOS 24.0: lineageos-24/apply-patches.sh -->
+  <project name="giannoccarol/talkman-manifests" path="talkman-manifests" remote="gh" revision="87a37bb61c090b6799ef941101e854fb4d9394dc" upstream="refs/heads/lineage-24-cityman" />
+</manifest>

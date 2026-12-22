@@ -1,8 +1,8 @@
 [
   {
-    "repository": "giannoccarol/android_kernel_mmo_msm8994",
+    "repository": "KrzysMak1/android_kernel_mmo_msm8994",
     "target_path": "kernel/mmo/msm8994",
-    "branch": "lineage-24-talkman",
+    "branch": "lineage-24.0-experimental",
     "remote": "github"
   },
   {

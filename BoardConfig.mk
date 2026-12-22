@@ -84,9 +84,8 @@ TARGET_EXCLUDES_AUDIOFX := true
 BOARD_MKBOOTIMG_ARGS := --ramdisk_offset $(BOARD_RAMDISK_OFFSET) --tags_offset $(BOARD_KERNEL_TAGS_OFFSET)
 #KERNEL_TOOLCHAIN := $(shell pwd)/prebuilts/arm64-gcc/bin
 #KERNEL_TOOLCHAIN_PREFIX := aarch64-elf-
-# Kernel: giannoccarol/android_kernel_mmo_msm8994, branch
-# lineage-20-cityman-camera (mmo_defconfig), based on lineage-20-cityman.
-# Camera changes are integrated selectively on the Android 13 baseline.
+# Kernel: KrzysMak1/android_kernel_mmo_msm8994, branch lineage-24.0-experimental
+# (mmo_defconfig).
 # Image.gz-dtb carries the
 # talkman and cityman DTBs (msm8992-mmo-talkman.dtb is the first one); LK2ND
 # selects the one that matches the board.
@@ -97,6 +96,13 @@ TARGET_KERNEL_SOURCE := kernel/mmo/msm8994
 TARGET_KERNEL_CONFIG := mmo_defconfig
 TARGET_KERNEL_CLANG_COMPILE := false
 BOARD_KERNEL_IMAGE_NAME := Image.gz-dtb
+# Both Lumia DTBs in Image.gz-dtb.
+TARGET_KERNEL_ADDITIONAL_FLAGS += TALKMAN_COMPAT_DTBS=1
+# The Hill flash driver is built only when the build is started with
+# TALKMAN_HILL_FLASH=true, as on lineage-19.1.
+ifeq ($(TALKMAN_HILL_FLASH),true)
+TARGET_KERNEL_ADDITIONAL_FLAGS += TALKMAN_HILL_FLASH=1
+endif
 TARGET_COMPILE_WITH_MSM_KERNEL := true
 TARGET_KERNEL_ARCH := arm64
 TARGET_KERNEL_HEADER_ARCH := arm64
