@@ -15,3 +15,12 @@ TALKMAN_WINGAINSPLIT_LAB := true
 BOARD_SEPOLICY_DIRS += $(DEVICE_PATH)/camera-clark/sepolicy
 
 -include vendor/msft/talkman-camera-clark/BoardConfigVendor.mk
+
+# Without patches/bionic mm-qcamera-daemon faults (SIGBUS) in two ISP libraries,
+# which only shows on the phone. TALKMAN_CAMERA_SKIP_LINKER_CHECK=true skips the
+# check, for a bionic that reads unaligned DT_REL in another way.
+ifneq ($(TALKMAN_CAMERA_SKIP_LINKER_CHECK),true)
+ifneq ($(shell grep -qs unaligned_u32 bionic/linker/linker_relocate.cpp && echo yes),yes)
+$(error TALKMAN_CAMERA_FAMILY=clark needs the bionic patch: run device/msft/talkman/camera-clark/apply-patches.sh <tree> (docs/port/camera.md))
+endif
+endif
