@@ -20,6 +20,11 @@
 # Get the long list of APNs
 PRODUCT_COPY_FILES := device/msft/talkman/configs/apns-full-conf.xml:system/etc/apns-conf.xml
 
+# Extra dim, only with the patched framework (docs/port/display.md).
+ifeq ($(TALKMAN_DISPLAY_PATCHES),true)
+PRODUCT_PACKAGE_OVERLAYS += device/msft/talkman/display/overlay-patched
+endif
+
 # Keep the device-specific color flags above the common Lineage product overlay.
 PRODUCT_PACKAGE_OVERLAYS += device/msft/talkman/overlay-color
 

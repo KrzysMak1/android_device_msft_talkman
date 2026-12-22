@@ -1,0 +1,418 @@
+From 2ee57802d70170056d71482f7e65b2234b7d38d4 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 23:12:46 +0000
+Subject: [PATCH 3/3] Lumia 950 colour profile of Windows 10 Mobile
+ (ro.talkman.color_profile)
+
+Standard, Vivid, Cool and Advanced (temperature, tint, saturation) as a
+display color matrix at level 275, computed from the phone's own panel
+calibration in /data/system/lumia/. Nothing is applied without that file
+or without the property.
+
+Ported from the lineage-19.1 patch of the talkman tree.
+
+Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CRGZNkortfkuPvnLWNpdbC
+---
+ .../display/color/ColorDisplayService.java    |  18 +
+ .../color/DisplayTransformManager.java        |   4 +
+ .../color/LumiaColorProfileController.java    | 322 ++++++++++++++++++
+ 3 files changed, 344 insertions(+)
+ create mode 100644 services/core/java/com/android/server/display/color/LumiaColorProfileController.java
+
+diff --git a/services/core/java/com/android/server/display/color/ColorDisplayService.java b/services/core/java/com/android/server/display/color/ColorDisplayService.java
+index ce2fae2f..f1e56736 100644
+--- a/services/core/java/com/android/server/display/color/ColorDisplayService.java
++++ b/services/core/java/com/android/server/display/color/ColorDisplayService.java
+@@ -189,6 +189,7 @@ public final class ColorDisplayService extends SystemService {
+     private ContentObserver mUserSetupObserver;
+     private boolean mBootCompleted;
+ 
++    private LumiaColorProfileController mLumiaColorProfile;
+     private ContentObserver mContentObserver;
+     private boolean mColorInversionObserverRegistered;
+     private boolean mColorDaltonizerObserverRegistered;
+@@ -499,6 +500,15 @@ public final class ColorDisplayService extends SystemService {
+     private void setUp() {
+         Slog.d(TAG, "setUp: currentUser=" + mCurrentUser);
+ 
++        // talkman: Lumia colour profile (own observer; independent of the AOSP tints below).
++        if (LumiaColorProfileController.isAvailable()) {
++            if (mLumiaColorProfile == null) {
++                mLumiaColorProfile = new LumiaColorProfileController(getContext(), mHandler,
++                        getLocalService(DisplayTransformManager.class));
++            }
++            mLumiaColorProfile.start(mCurrentUser);
++        }
++
+         // Listen for external changes to any of the settings.
+         createContentObserver();
+         final ContentResolver cr = getContext().getContentResolver();
+@@ -611,6 +621,10 @@ public final class ColorDisplayService extends SystemService {
+     private void tearDown() {
+         Slog.d(TAG, "tearDown: currentUser=" + mCurrentUser);
+ 
++        if (mLumiaColorProfile != null) {
++            mLumiaColorProfile.stop();
++        }
++
+         if (mContentObserver != null) {
+             getContext().getContentResolver().unregisterContentObserver(mContentObserver);
+         }
+@@ -1318,6 +1332,10 @@ public final class ColorDisplayService extends SystemService {
+             pw.println("    Not available");
+         }
+ 
++        if (mLumiaColorProfile != null) {
++            mLumiaColorProfile.dump(pw);
++        }
++
+         pw.println("Reduce bright colors:");
+         if (mReduceBrightColorsTintController.isAvailable(getContext())) {
+             pw.println("    Activated: " + mReduceBrightColorsTintController.isActivated());
+diff --git a/services/core/java/com/android/server/display/color/DisplayTransformManager.java b/services/core/java/com/android/server/display/color/DisplayTransformManager.java
+index f2e8779c..a048acb9 100644
+--- a/services/core/java/com/android/server/display/color/DisplayTransformManager.java
++++ b/services/core/java/com/android/server/display/color/DisplayTransformManager.java
+@@ -66,6 +66,10 @@ public class DisplayTransformManager {
+      * Color transform level used by A11y services to reduce bright colors.
+      */
+     public static final int LEVEL_COLOR_MATRIX_REDUCE_BRIGHT_COLORS = 250;
++    /**
++     * talkman: Lumia (Windows) colour profile, panel calibration + Standard/Vivid/Cool/Advanced.
++     */
++    public static final int LEVEL_COLOR_MATRIX_LUMIA_PROFILE = 275;
+     /**
+      * Color transform level used by A11y services to invert the display colors.
+      */
+diff --git a/services/core/java/com/android/server/display/color/LumiaColorProfileController.java b/services/core/java/com/android/server/display/color/LumiaColorProfileController.java
+new file mode 100644
+index 00000000..15b31f66
+--- /dev/null
++++ b/services/core/java/com/android/server/display/color/LumiaColorProfileController.java
+@@ -0,0 +1,322 @@
++/*
++ * SPDX-License-Identifier: Apache-2.0
++ *
++ * talkman (Lumia 950): the Windows 10 Mobile Lumia "Color profile" (Standard / Vivid / Cool /
++ * Advanced with colour temperature, tint and saturation) applied as a display colour matrix.
++ *
++ * Model (reverse-engineered from a Windows 10 Mobile image of the same phone model):
++ *  - target white from ColorProfile.exe's polynomial in temperature T and tint multiplier t;
++ *  - Matrix/PA/CIE anchors of this panel's ColorData record, CIE moves the target primaries
++ *    from sRGB towards the panel's max-saturation primaries, Matrix is a luma-preserving
++ *    saturation matrix S(m) (oempanel.sys);
++ *  - the unit's factory measurements (DPP MMO/Display/linearDispCalProd.bin, copied by init to
++ *    /data/system/lumia/) give the panel primaries A; linear result M = A^-1 C diag(g) S(m).
++ * The matrix is normalised so white does not clip (the Windows driver normalises too) and,
++ * because SurfaceFlinger's Skia path applies the display matrix to encoded values, it is
++ * least-squares fitted to that space (grey axis weighted so white balance stays exact).
++ * Applied at DisplayTransformManager level 275: Night Light, Extra dim and colour modes still
++ * work on top. Without a valid calibration file nothing is applied.
++ */
++package com.android.server.display.color;
++
++import android.content.ContentResolver;
++import android.content.Context;
++import android.database.ContentObserver;
++import android.net.Uri;
++import android.os.Handler;
++import android.os.SystemProperties;
++import android.provider.Settings;
++import android.util.Slog;
++
++import java.io.IOException;
++import java.io.PrintWriter;
++import java.nio.ByteBuffer;
++import java.nio.ByteOrder;
++import java.nio.file.Files;
++import java.nio.file.Paths;
++
++final class LumiaColorProfileController {
++    private static final String TAG = "LumiaColorProfile";
++
++    static final String PROP_AVAILABLE = "ro.talkman.color_profile";
++    static final String CALIBRATION = "/data/system/lumia/linearDispCalProd.bin";
++    // Settings.Secure keys (written by Settings > Display > Color profile).
++    static final String KEY_PROFILE = "lumia_color_profile";         // 0 Std, 1 Vivid, 2 Cool, 3 Adv
++    static final String KEY_TEMPERATURE = "lumia_color_temperature"; // 0..9000, default 4500
++    static final String KEY_TINT = "lumia_color_tint";               // 90..110, default 100
++    static final String KEY_SATURATION = "lumia_color_saturation";   // 0..100, default 25
++
++    static final int PROFILE_STANDARD = 0;
++    static final int PROFILE_VIVID = 1;
++    static final int PROFILE_COOL = 2;
++    static final int PROFILE_ADVANCED = 3;
++
++    // Windows preset table (ColorProfile.exe): temperature K, tint multiplier, saturation 0..100.
++    private static final double[][] PRESETS = {{6500, 1, 25}, {7000, 1, 75}, {8300, 1, 50}};
++    private static final double TEMPERATURE_SLIDER_MAX = 9000;
++
++    // sRGB reference primaries (XYZ columns R, G, B) and this panel's max-saturation primaries.
++    private static final double[][] REF = {{0.4124, 0.2126, 0.0193}, {0.3576, 0.7152, 0.1192},
++            {0.1805, 0.0722, 0.9505}};
++    private static final double[][] MAXSAT = {{0.572543502, 0.287765026, 0.000585643},
++            {0.245051533, 0.726068735, 0.045547768}, {0.183909938, 0.063278235, 1.070530414}};
++    private static final double[] MATRIX_ANCHORS = {100, 100, 105};
++    private static final double[] CIE_ANCHORS = {50, 150, 200};
++    private static final double[] LUMA = {0.2126699984, 0.7151600122, 0.0721689984};
++
++    private final Context mContext;
++    private final Handler mHandler;
++    private final DisplayTransformManager mDtm;
++    private ContentObserver mObserver;
++    private int mUser;
++    private double[][] mPanel;          // measured primaries A (null = no/invalid calibration)
++    private float[] mLastMatrix;
++    private String mState = "not started";
++
++    LumiaColorProfileController(Context context, Handler handler, DisplayTransformManager dtm) {
++        mContext = context;
++        mHandler = handler;
++        mDtm = dtm;
++    }
++
++    static boolean isAvailable() {
++        return SystemProperties.getBoolean(PROP_AVAILABLE, false);
++    }
++
++    void start(int user) {
++        mUser = user;
++        if (mPanel == null) {
++            mPanel = readCalibration(CALIBRATION);
++        }
++        final ContentResolver cr = mContext.getContentResolver();
++        mObserver = new ContentObserver(mHandler) {
++            @Override
++            public void onChange(boolean selfChange, Uri uri) {
++                apply();
++            }
++        };
++        for (String key : new String[] {KEY_PROFILE, KEY_TEMPERATURE, KEY_TINT, KEY_SATURATION}) {
++            cr.registerContentObserver(Settings.Secure.getUriFor(key), false, mObserver, user);
++        }
++        apply();
++    }
++
++    void stop() {
++        if (mObserver != null) {
++            mContext.getContentResolver().unregisterContentObserver(mObserver);
++            mObserver = null;
++        }
++    }
++
++    private int get(String key, int def, int min, int max) {
++        int v = Settings.Secure.getIntForUser(mContext.getContentResolver(), key, def, mUser);
++        return Math.max(min, Math.min(max, v));
++    }
++
++    private void apply() {
++        if (mPanel == null) {
++            mState = "no valid calibration at " + CALIBRATION + "; profile not applied";
++            mDtm.setColorMatrix(DisplayTransformManager.LEVEL_COLOR_MATRIX_LUMIA_PROFILE, null);
++            return;
++        }
++        final int profile = get(KEY_PROFILE, PROFILE_STANDARD, 0, 3);
++        final double temperature;
++        final double tint;
++        final double saturation;
++        if (profile == PROFILE_ADVANCED) {
++            temperature = temperatureFromSlider(get(KEY_TEMPERATURE, 4500, 0, 9000));
++            tint = get(KEY_TINT, 100, 90, 110) / 100.0;
++            saturation = get(KEY_SATURATION, 25, 0, 100);
++        } else {
++            temperature = PRESETS[profile][0];
++            tint = PRESETS[profile][1];
++            saturation = PRESETS[profile][2];
++        }
++        final double[][] linear = normalise(panelMatrix(mPanel, temperature, tint, saturation));
++        final double[][] encoded = fitEncoded(linear);
++        final float[] m = new float[16];
++        for (int row = 0; row < 3; row++) {
++            for (int col = 0; col < 3; col++) {
++                m[col * 4 + row] = (float) encoded[row][col]; // column-major, out = M * in
++            }
++        }
++        m[15] = 1f;
++        mLastMatrix = m;
++        mState = String.format("profile=%d T=%.0f tint=%.2f sat=%.0f", profile, temperature,
++                tint, saturation);
++        mDtm.setColorMatrix(DisplayTransformManager.LEVEL_COLOR_MATRIX_LUMIA_PROFILE, m);
++    }
++
++    static double temperatureFromSlider(double v) {
++        final double h = TEMPERATURE_SLIDER_MAX / 2;
++        return v < h ? 4000 + 2500 * v / h : 6500 + 4500 * (v - h) / h;
++    }
++
++    static double[] targetWhite(double t, double tint) {
++        final double x0 = 1.222033e-8 * t * t - 4.7733618e-13 * t * t * t - 0.00010173395 * t
++                + 1.2261649;
++        final double z0 = 8.0670181e-13 * t * t * t - 3.0824319e-8 * t * t + 0.00044977775 * t
++                - 0.75517099;
++        return new double[] {x0 / (1 / tint), 1.0, z0 / (1 / tint)};
++    }
++
++    private static double interp(double s, double[] a) {
++        return s <= 50 ? a[0] + (a[1] - a[0]) * (s / 50) : a[1] + (a[2] - a[1]) * ((s - 50) / 50);
++    }
++
++    private static long crtRound(double x) { // MSVC round(): half away from zero
++        return x >= 0 ? (long) (x + 0.5) : -(long) (-x + 0.5);
++    }
++
++    /** Linear-light panel matrix M = A^-1 C diag(g) S(m) (rows multiply an RGB column). */
++    static double[][] panelMatrix(double[][] a, double temperature, double tint, double sat) {
++        final double m = crtRound(interp(sat, MATRIX_ANCHORS)) / 100.0;
++        final double k = (interp(sat, CIE_ANCHORS) - 100) / 100.0;
++        final double[][] c = new double[3][3];
++        for (int col = 0; col < 3; col++) {
++            final double[] p = new double[3];
++            for (int i = 0; i < 3; i++) p[i] = REF[col][i] + k * (MAXSAT[col][i] - REF[col][i]);
++            for (int row = 0; row < 3; row++) c[row][col] = p[row] / p[1];
++        }
++        final double[] w = targetWhite(temperature, tint);
++        final double[] g = mul(inv(c), w);
++        final double[][] cg = new double[3][3];
++        for (int r = 0; r < 3; r++) for (int col = 0; col < 3; col++) cg[r][col] = c[r][col] * g[col];
++        final double[][] s = new double[3][3];
++        for (int i = 0; i < 3; i++) {
++            for (int j = 0; j < 3; j++) s[i][j] = (i == j ? m : 0) + (1 - m) * LUMA[j];
++        }
++        return mul(mul(inv(a), cg), s);
++    }
++
++    /** Scale so the brightest channel of white is exactly 1 (no clipping, full brightness). */
++    static double[][] normalise(double[][] m) {
++        double max = 0;
++        for (double[] row : m) max = Math.max(max, row[0] + row[1] + row[2]);
++        final double[][] out = new double[3][3];
++        for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) out[i][j] = m[i][j] / max;
++        return out;
++    }
++
++    private static double eotf(double v) {
++        return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
++    }
++
++    private static double oetf(double v) {
++        v = Math.max(0, Math.min(1, v));
++        return v <= 0.0031308 ? v * 12.92 : 1.055 * Math.pow(v, 1 / 2.4) - 0.055;
++    }
++
++    /**
++     * 3x3 matrix acting on encoded RGB that best reproduces oetf(M * eotf(x)) over a 9^3 grid
++     * (least squares per output row), constrained so encoded white maps exactly to
++     * oetf(row sum of M): the calibrated white point and brightness stay exact.
++     */
++    static double[][] fitEncoded(double[][] lin) {
++        final double[][] xx = new double[3][3];
++        final double[][] yx = new double[3][3];
++        final int n = 8;
++        for (int r = 0; r <= n; r++) for (int gr = 0; gr <= n; gr++) for (int b = 0; b <= n; b++) {
++            final double[] x = {r / (double) n, gr / (double) n, b / (double) n};
++            final double[] l = {eotf(x[0]), eotf(x[1]), eotf(x[2])};
++            final double[] ml = mul(lin, l);
++            final double[] y = {oetf(ml[0]), oetf(ml[1]), oetf(ml[2])};
++            for (int i = 0; i < 3; i++) {
++                for (int j = 0; j < 3; j++) {
++                    xx[i][j] += x[i] * x[j];
++                    yx[i][j] += y[i] * x[j];
++                }
++            }
++        }
++        final double[][] q = inv(xx);
++        final double[] q1 = mul(q, new double[] {1, 1, 1});
++        final double q11 = q1[0] + q1[1] + q1[2];
++        final double[][] out = new double[3][3];
++        for (int i = 0; i < 3; i++) {
++            // unconstrained row g_u = (Q^-1 b)^T, then project onto sum(g) = c (Lagrange).
++            final double[] gu = mul(q, yx[i]);
++            final double c = oetf(lin[i][0] + lin[i][1] + lin[i][2]);
++            final double lambda = (gu[0] + gu[1] + gu[2] - c) / q11;
++            for (int j = 0; j < 3; j++) out[i][j] = gu[j] - lambda * q1[j];
++        }
++        return out;
++    }
++
++    /** Parse the Lumia DPP display calibration; returns measured primaries A or null. */
++    static double[][] readCalibration(String path) {
++        try {
++            final ByteBuffer d = ByteBuffer.wrap(Files.readAllBytes(Paths.get(path)))
++                    .order(ByteOrder.LITTLE_ENDIAN);
++            final int start = d.getInt(0);
++            final int count = d.getInt(4);
++            if ((d.getShort(8) & 0xffff) < 4 || d.getInt(0x14) != 0xACCAEAD5
++                    || start < 0xe0 || count <= 0 || start + 20L * count > d.capacity()) {
++                Slog.w(TAG, "calibration " + path + " has an unexpected header");
++                return null;
++            }
++            final double[][] rec = new double[5][]; // black, red, green, blue, white
++            final int[] rgb = {0x000000, 0x0000ff, 0x00ff00, 0xff0000, 0xffffff};
++            for (int i = 0; i < count; i++) {
++                final int o = start + 20 * i;
++                if (d.getInt(o + 16) != 0x1ffff) continue;
++                final int c = d.getInt(o) & 0xffffff;
++                for (int k = 0; k < 5; k++) {
++                    if (c == rgb[k] && rec[k] == null) {
++                        rec[k] = new double[] {d.getFloat(o + 4), d.getFloat(o + 8),
++                                d.getFloat(o + 12)};
++                    }
++                }
++            }
++            for (double[] r : rec) {
++                if (r == null || !Double.isFinite(r[0] + r[1] + r[2])) {
++                    Slog.w(TAG, "calibration " + path + " lacks a primary record");
++                    return null;
++                }
++            }
++            final double scale = rec[4][1] - rec[0][1];
++            if (!(scale > 1)) return null;
++            final double[][] a = new double[3][3];
++            for (int row = 0; row < 3; row++) {
++                for (int ch = 0; ch < 3; ch++) a[row][ch] = (rec[ch + 1][row] - rec[0][row]) / scale;
++            }
++            return a;
++        } catch (IOException | RuntimeException e) {
++            Slog.w(TAG, "no calibration at " + path + ": " + e.getMessage());
++            return null;
++        }
++    }
++
++    private static double[][] mul(double[][] a, double[][] b) {
++        final double[][] o = new double[3][3];
++        for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) {
++            for (int k = 0; k < 3; k++) o[i][j] += a[i][k] * b[k][j];
++        }
++        return o;
++    }
++
++    private static double[] mul(double[][] a, double[] v) {
++        return new double[] {a[0][0] * v[0] + a[0][1] * v[1] + a[0][2] * v[2],
++                a[1][0] * v[0] + a[1][1] * v[1] + a[1][2] * v[2],
++                a[2][0] * v[0] + a[2][1] * v[1] + a[2][2] * v[2]};
++    }
++
++    private static double[][] inv(double[][] m) {
++        final double a = m[0][0], b = m[0][1], c = m[0][2], d = m[1][0], e = m[1][1], f = m[1][2],
++                g = m[2][0], h = m[2][1], i = m[2][2];
++        final double det = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
++        return new double[][] {{(e * i - f * h) / det, (c * h - b * i) / det, (b * f - c * e) / det},
++                {(f * g - d * i) / det, (a * i - c * g) / det, (c * d - a * f) / det},
++                {(d * h - e * g) / det, (b * g - a * h) / det, (a * e - b * d) / det}};
++    }
++
++    void dump(PrintWriter pw) {
++        pw.println("Lumia color profile:");
++        pw.println("    Available: " + isAvailable() + ", calibration: " + (mPanel != null));
++        pw.println("    State: " + mState);
++        if (mLastMatrix != null) {
++            pw.println(String.format("    Matrix rows: [%.5f %.5f %.5f] [%.5f %.5f %.5f] [%.5f %.5f %.5f]",
++                    mLastMatrix[0], mLastMatrix[4], mLastMatrix[8], mLastMatrix[1], mLastMatrix[5],
++                    mLastMatrix[9], mLastMatrix[2], mLastMatrix[6], mLastMatrix[10]));
++        }
++    }
++}
+-- 
+2.43.0
+

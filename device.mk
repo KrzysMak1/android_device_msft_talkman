@@ -627,6 +627,7 @@ PRODUCT_SYSTEM_VERITY_PARTITION := /dev/block/platform/soc.0/f9824900.sdhci/by-n
 $(call inherit-product, build/target/product/verity.mk)
 endif
 
+$(call inherit-product, device/msft/talkman/display/display.mk)
 $(call inherit-product-if-exists, hardware/qcom/msm8994/msm8992.mk)
 $(call inherit-product-if-exists, vendor/qcom/gpu/msm8994/msm8994-gpu-vendor.mk)
 

@@ -1,0 +1,1 @@
+package android.provider; public class Settings { public static class Secure { public static android.net.Uri getUriFor(String k){return new android.net.Uri();} public static int getIntForUser(android.content.ContentResolver c,String k,int d,int u){return d;} } }

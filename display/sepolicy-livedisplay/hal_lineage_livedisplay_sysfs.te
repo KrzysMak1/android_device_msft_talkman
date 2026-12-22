@@ -1,0 +1,2 @@
+# fb0/rgb sits in a sysfs_graphics directory (denial seen on lineage-19.1).
+allow hal_lineage_livedisplay_sysfs sysfs_graphics:dir search;
