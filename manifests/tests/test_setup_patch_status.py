@@ -19,6 +19,10 @@ case "$1" in
             git clone -q --no-hardlinks --no-checkout -o gh "$TALKMAN_TEST_DEVICE_GIT" device/msft/talkman
             git -C device/msft/talkman checkout -q --detach "${TALKMAN_TEST_DEVICE_AT:?}"
         fi
+        if [[ -n ${TALKMAN_TEST_KERNEL_GIT:-} ]]; then
+            git clone -q --no-hardlinks --no-checkout -o gh "$TALKMAN_TEST_KERNEL_GIT" kernel/mmo/msm8994
+            git -C kernel/mmo/msm8994 checkout -q --detach "${TALKMAN_TEST_KERNEL_AT:?}"
+        fi
         display=hardware/qcom-caf/msm8994/display
         if [[ -n ${TALKMAN_TEST_DISPLAY_GIT:-} ]]; then
             git clone -q --shared --no-checkout "$TALKMAN_TEST_DISPLAY_GIT" "$display"

@@ -1,21 +1,26 @@
 #!/usr/bin/env bash
 # Download LineageOS 24.0 for the Lumia 950 into an empty directory.
-# Usage: setup.sh <directory> [--latest] [--device-ref <full-commit-or-branch>]
+# Usage: setup.sh <directory> [--latest] [--device-ref <full-commit-or-branch>] [--kernel-ref <full-commit-or-branch>]
 #   default   the exact LineageOS commits of manifests/lineage-24.0-20261222.xml
 #   --latest  whatever lineage-24.0 is today
 # Needs `repo`, git-lfs and several hundred GB for sources and a build.
 set -euo pipefail
 here=$(cd -- "$(dirname -- "$0")" && pwd)
-top=${1:?usage: $0 <directory> [--latest] [--device-ref <full-commit-or-branch>]}
+top=${1:?usage: $0 <directory> [--latest] [--device-ref <full-commit-or-branch>] [--kernel-ref <full-commit-or-branch>]}
 shift
 mode=
 device_ref=
+kernel_ref=
 while (($#)); do
     case "$1" in
         --latest) [[ -z $mode ]] || { echo "duplicate --latest" >&2; exit 2; }; mode=--latest; shift ;;
         --device-ref)
             [[ $# -ge 2 && -z $device_ref ]] || { echo "missing or duplicate --device-ref" >&2; exit 2; }
             device_ref=$(python3 "$here/device-ref.py" canonical "$2") || exit 2
+            shift 2 ;;
+        --kernel-ref)
+            [[ $# -ge 2 && -z $kernel_ref ]] || { echo "missing or duplicate --kernel-ref" >&2; exit 2; }
+            kernel_ref=$(python3 "$here/device-ref.py" canonical "$2") || exit 2
             shift 2 ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
@@ -24,8 +29,8 @@ mkdir -p "$top"; cd "$top"
 repo init -u https://github.com/LineageOS/android.git -b lineage-24.0 --git-lfs --depth=1 -g default,-darwin,-mips
 mkdir -p .repo/local_manifests
 cp "$here/talkman.xml" .repo/local_manifests/talkman.xml
-if [[ -n $device_ref ]]; then
-    python3 "$here/device-ref.py" write .repo/local_manifests/talkman.xml "$device_ref"
+if [[ -n $device_ref || -n $kernel_ref ]]; then
+    python3 "$here/device-ref.py" write-selected .repo/local_manifests/talkman.xml "$device_ref" "$kernel_ref"
 fi
 if [[ $mode != --latest ]]; then
 	cp "$here/lineage-24.0-20261222.xml" .repo/manifests/talkman-pinned.xml
@@ -35,6 +40,9 @@ fi
 repo sync -c -j8 --no-clone-bundle --no-tags
 if [[ -n $device_ref ]]; then
     python3 "$here/device-ref.py" verify "$PWD" "$device_ref"
+fi
+if [[ -n $kernel_ref ]]; then
+    python3 "$here/device-ref.py" verify-kernel "$PWD" "$kernel_ref"
 fi
 # At talkman-manifests@87a37bb the patcher reports some failures with "FAIL"
 # but exits 0. Keep live output and the original nonzero exit (pipefail above).
