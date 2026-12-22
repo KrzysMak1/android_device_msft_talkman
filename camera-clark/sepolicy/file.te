@@ -2,3 +2,14 @@
 # ARC socket, and the memfds of the ARC daemon.
 type talkman_arc_socket, file_type, data_file_type;
 type talkman_arc_tmpfs, file_type;
+
+# Declared by sepolicy/ on lineage-19.1; neither the 24 tree nor the platform has them.
+type vendor_camera_data_file, file_type, data_file_type;
+type camera_config_file, file_type, vendor_file_type;
+
+# Hill flash (hill.te): parameters only the setup script writes, the table row
+# the HAL writes, the state the HAL reads, and the torch LED node.
+type sysfs_talkman_hill, sysfs_type, fs_type;
+type sysfs_talkman_hill_target, sysfs_type, fs_type;
+type sysfs_talkman_hill_status, sysfs_type, fs_type;
+type sysfs_talkman_hill_torch, sysfs_type, fs_type;

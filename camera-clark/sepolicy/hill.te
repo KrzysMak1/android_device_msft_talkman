@@ -1,0 +1,39 @@
+# TALKMAN_CAMERA_FAMILY=clark only (camera-clark/BoardConfigCamera.mk).
+# talkman-hill-setup.sh, which init starts for TALKMAN_HILL_FLASH=true builds
+# when persist.vendor.camera.talkman.re16.hill{flash,apply}=1.
+type talkman_hill, domain;
+type talkman_hill_exec, exec_type, vendor_file_type, file_type;
+init_daemon_domain(talkman_hill)
+
+# Interpreter, and getprop, setprop, log, cat, cut, mkdir, rmdir, chown, chmod.
+allow talkman_hill vendor_shell_exec:file rx_file_perms;
+allow talkman_hill vendor_toolbox_exec:file rx_file_perms;
+
+get_prop(talkman_hill, vendor_talkman_camera_prop)
+set_prop(talkman_hill, vendor_talkman_camera_hill_prop)
+
+# /dev/talkman-hill-setup.lock
+type talkman_hill_lock, file_type;
+type_transition talkman_hill device:dir talkman_hill_lock "talkman-hill-setup.lock";
+allow talkman_hill device:dir { search write add_name remove_name };
+allow talkman_hill talkman_hill_lock:dir { create getattr search rmdir };
+
+# The flash table in /data/vendor/camera (0770 camera: the service is in that group).
+allow talkman_hill vendor_camera_data_file:dir search;
+allow talkman_hill vendor_camera_data_file:file r_file_perms;
+
+# Hill kernel parameters. setattr: the script makes the target node writable.
+allow talkman_hill sysfs_talkman_hill:file rw_file_perms;
+allow talkman_hill sysfs_talkman_hill_target:file { rw_file_perms setattr };
+allow talkman_hill sysfs_talkman_hill_status:file r_file_perms;
+
+# Owner and mode of the torch LED node. Not its brightness value.
+allow talkman_hill sysfs_camera:dir search;
+allow talkman_hill sysfs_talkman_hill_torch:file { getattr setattr };
+allow talkman_hill self:capability { chown fowner };
+
+# HAL and AWB worker (mm-qcamera-daemon): flash table row and flash state.
+allow hal_camera_default sysfs_talkman_hill_target:file rw_file_perms;
+allow hal_camera_default sysfs_talkman_hill_status:file r_file_perms;
+allow camera sysfs_talkman_hill_status:file r_file_perms;
+allow hal_camera_default sysfs_talkman_hill_torch:file rw_file_perms;

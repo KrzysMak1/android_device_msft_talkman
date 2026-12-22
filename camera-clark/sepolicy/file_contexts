@@ -9,3 +9,7 @@
 /vendor/bin/talkman-stock-awbd                 u:object_r:camera_exec:s0
 /vendor/bin/talkman-icarosd                    u:object_r:talkman_arc_exec:s0
 /persist/camera(/.*)?                          u:object_r:persist_camera_file:s0
+/vendor/bin/talkman-hill-setup\.sh              u:object_r:talkman_hill_exec:s0
+# Torch of the Hill LED, a child of the CCI node whose platform device name has
+# a number from the kernel (ueventd labels it from here; check on the phone).
+/sys/devices/soc\.0/fda0c000\.qcom,cci/[^/]*qcom,led-flash[^/]*/leds/flash-torch/brightness    u:object_r:sysfs_talkman_hill_torch:s0

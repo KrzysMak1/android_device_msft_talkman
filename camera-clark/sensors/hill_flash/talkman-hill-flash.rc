@@ -1,6 +1,7 @@
 # Talkman E7 (LUKA 29): Hill flash setup (variant kernel only; the script exits when it is absent)
+# Domain talkman_hill (automatic transition). Group camera: search of /data/vendor/camera.
 on property:persist.vendor.camera.talkman.re16.hillflash=1
-    exec_background - root root -- /vendor/bin/talkman-hill-setup.sh
+    exec_background - root root camera -- /vendor/bin/talkman-hill-setup.sh
 
 on property:persist.vendor.camera.talkman.re16.hillapply=1
-    exec_background - root root -- /vendor/bin/talkman-hill-setup.sh
+    exec_background - root root camera -- /vendor/bin/talkman-hill-setup.sh

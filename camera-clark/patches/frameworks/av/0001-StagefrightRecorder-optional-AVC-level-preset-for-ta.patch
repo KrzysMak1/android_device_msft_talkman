@@ -1,0 +1,100 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: KrzysMak1 <181881039+KrzysMak1@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 00:00:00 +0000
+Subject: [PATCH] StagefrightRecorder: optional AVC level preset for talkman
+
+With ro.product.device=talkman and debug.stagefright.talkmanavc=1 the recorder
+picks the AVC level for the requested size and frame rate with
+ACodec::getAVCLevelFor() instead of the fixed default, uses Main profile with
+two B-frames and lets 720p/1080p60 past the 30 fps limit of media_profiles.
+Without both properties the code path is the AOSP one.
+
+lineage-19.1 patches/frameworks/av/0002, rebased on LineageOS lineage-24.0
+a4cbc7eac824 (2026-12-22). Only the context of the temporal layering block
+changed.
+
+---
+diff --git a/media/libmediaplayerservice/StagefrightRecorder.cpp b/media/libmediaplayerservice/StagefrightRecorder.cpp
+index ca8eaf0..59cd6fd 100644
+--- a/media/libmediaplayerservice/StagefrightRecorder.cpp
++++ b/media/libmediaplayerservice/StagefrightRecorder.cpp
+@@ -1687,6 +1687,11 @@ status_t StagefrightRecorder::setupMPEG2TSRecording() {
+     return OK;
+ }
+ 
++static bool isTalkmanAvcPresetEnabled() {
++    return ::android::base::GetProperty("ro.product.device", "") == "talkman"
++            && ::android::base::GetProperty("debug.stagefright.talkmanavc", "0") == "1";
++}
++
+ void StagefrightRecorder::clipVideoFrameRate() {
+     ALOGV("clipVideoFrameRate: encoder %d", mVideoEncoder);
+     if (mFrameRate == -1) {
+@@ -1699,6 +1704,16 @@ void StagefrightRecorder::clipVideoFrameRate() {
+                         "enc.vid.fps.min", mVideoEncoder);
+     int maxFrameRate = mEncoderProfiles->getVideoEncoderParamByName(
+                         "enc.vid.fps.max", mVideoEncoder);
++    // The global 30 fps XML ceiling also covers sizes that can capture at 60 fps.
++    // The camera app still filters 60 fps using the HAL's per-size capabilities.
++    if (mFrameRate == 60 && maxFrameRate == 30
++            && mVideoEncoder == VIDEO_ENCODER_H264 && mOutputFormat == OUTPUT_FORMAT_MPEG_4
++            && mVideoSource == VIDEO_SOURCE_SURFACE
++            && ((mVideoWidth == 1920 && mVideoHeight == 1080)
++                    || (mVideoWidth == 1280 && mVideoHeight == 720))
++            && isTalkmanAvcPresetEnabled()) {
++        maxFrameRate = 60;
++    }
+     if (mFrameRate < minFrameRate && minFrameRate != -1) {
+         ALOGW("Intended video encoding frame rate (%d fps) is too small"
+              " and will be set to (%d fps)", mFrameRate, minFrameRate);
+@@ -2111,7 +2126,39 @@ status_t StagefrightRecorder::setupVideoEncoder(
+     format->setInt32("bitrate", mVideoBitRate);
+     format->setInt32("bitrate-mode", mVideoBitRateMode);
+     format->setInt32("frame-rate", mFrameRate);
+-    format->setInt32("i-frame-interval", mIFramesIntervalSec);
++    const bool is720p = mVideoWidth == 1280 && mVideoHeight == 720;
++    const bool is1080p = mVideoWidth == 1920 && mVideoHeight == 1080;
++    const bool is2160p = mVideoWidth == 3840 && mVideoHeight == 2160;
++    const bool regularRate = (!mCaptureFpsEnable || mCaptureFps == mFrameRate)
++            && (mFrameRate == 24 || mFrameRate == 25 || mFrameRate == 30
++                    || (mFrameRate == 60 && !is2160p));
++    const bool slowMotion = is720p && mFrameRate == 30
++            && mCaptureFpsEnable && mCaptureFps == 120. && mAudioSource == AUDIO_SOURCE_CNT;
++    int32_t talkmanAvcLevel = 0;
++    if (mVideoEncoder == VIDEO_ENCODER_H264 && mOutputFormat == OUTPUT_FORMAT_MPEG_4
++            && (is720p || is1080p || is2160p) && (regularRate || slowMotion)
++            && mVideoEncoderProfile == -1 && mVideoEncoderLevel == -1
++            && mIFramesIntervalSec == 1 && isTalkmanAvcPresetEnabled()) {
++        talkmanAvcLevel = ACodec::getAVCLevelFor(
++                mVideoWidth, mVideoHeight, mFrameRate, mVideoBitRate,
++                static_cast<OMX_VIDEO_AVCPROFILEEXTTYPE>(OMX_VIDEO_AVCProfileMain));
++    }
++    const bool talkmanAvc = talkmanAvcLevel != 0;
++    if (talkmanAvc) {
++        // OMX can quantize 28 frames to 27 with two B-frames between references.
++        constexpr int32_t kGopFrames = 28;
++        constexpr int32_t kMaxBFrames = 2;
++        format->setFloat("i-frame-interval", static_cast<float>(kGopFrames) / mFrameRate);
++        format->setInt32("profile", OMX_VIDEO_AVCProfileMain);
++        format->setInt32("level", talkmanAvcLevel);
++        format->setInt32("max-bframes", kMaxBFrames);
++        ALOGI("TALKMAN_AVC %dx%d fps=%d capture=%.2f bitrate=%d Main level=0x%x gop=%d b=%d",
++                mVideoWidth, mVideoHeight, mFrameRate,
++                mCaptureFpsEnable ? mCaptureFps : static_cast<double>(mFrameRate),
++                mVideoBitRate, talkmanAvcLevel, kGopFrames, kMaxBFrames);
++    } else {
++        format->setInt32("i-frame-interval", mIFramesIntervalSec);
++    }
+ 
+     if (mVideoTimeScale > 0) {
+         format->setInt32("time-scale", mVideoTimeScale);
+@@ -2165,7 +2212,8 @@ status_t StagefrightRecorder::setupVideoEncoder(
+         }
+     }
+ 
+-    if (tsLayers > 1) {
++    // Hierarchical layers can override the flat I/P/B structure of this preset.
++    if (tsLayers > 1 && !talkmanAvc) {
+         uint32_t bLayers = std::min(2u, tsLayers - 1); // use up-to 2 B-layers
+         uint32_t pLayers = tsLayers - bLayers;
+         format->setString(

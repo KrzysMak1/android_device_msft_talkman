@@ -15,8 +15,8 @@ that exist only on android.googlesource.com were not fetched.
 |---|---|---|
 | `bionic`: unaligned `DT_REL` | camera | Applies. 19.1 needs it for re-laid-out camera libraries. |
 | `build/make`: `BOARD_SKIP_RECOVERY_PATCH` | already in 24 | `BOARD_USES_FULL_RECOVERY_IMAGE := false`; the recovery patch is applied only on request. |
-| `frameworks/av` 0001 HAL1 client, 0002 AVC level | camera | |
-| `frameworks/base` 0001 `openLegacy`, 0002 DngCreator, 0005 camera key | camera | 0002 applies. 24 has its own key handler. |
+| `frameworks/av` 0001 HAL1 client, 0002 AVC level | camera | 0001 not ported; 0002 in `camera-clark/patches/`. |
+| `frameworks/base` 0001 `openLegacy`, 0002 DngCreator, 0005 camera key | camera | 0002 in `camera-clark/patches/`. 24's key handler replaces 0005. |
 | `frameworks/base` 0003 freezer, `system/core` freezer | needs framework patch, open | Android 17 wants the cgroup v2 freezer. Not a boot problem; kernel support was not checked. |
 | `frameworks/base` 0004, `packages/apps/Settings` colour profile | display | |
 | `frameworks/base` 0006 microG | already in 24 | LineageOS has it. |
@@ -25,7 +25,7 @@ that exist only on android.googlesource.com were not fetched.
 | `hardware/interfaces` audio optional transport | open, phone | Android 17 still opens the optional services without the check. The 19.1 symptom was ACDB state being torn down; see whether the audio service restarts. |
 | `hardware/qcom/audio` | ported in part | Added `manifests/patches/msm8994-audio-gain-cal-guard.patch`. The Windows ACDB loader ABI is not ported: 24 loads Cityman ACDB with another loader. |
 | `hardware/qcom/bt`, `display`, `gps`, `media` | already in 24 | The pinned forks and `talkman-manifests` patches cover the build problems. |
-| `lineage-sdk` `CAMERA_LAUNCH` | camera | Applies. |
+| `lineage-sdk` `CAMERA_LAUNCH` | camera | Not needed without 0005. |
 | `packages/modules/adb` blocking FunctionFS | not applicable, needs phone | Applies, but the 24 kernel has FunctionFS AIO. Check adb first. |
 | `system/bpf`, `system/netd` | not applicable | The 24 kernel has eBPF and cgroup BPF; the legacy patches cover 3.10. |
 | `vendor/lineage` charger guard | not applicable | 24 uses `charger_res_images`. |

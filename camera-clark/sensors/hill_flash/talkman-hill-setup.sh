@@ -4,11 +4,14 @@
 #   persist.vendor.camera.talkman.re16.hillflash=1   (boot / change)   or   ...re16.hillapply=1
 # Does nothing (exit 0) without the variant kernel or with hillflash!=1.
 # Order matters: stage 0 -> NVM read -> table -> parameters -> stage LAST (nothing may light before).
+# Runs in the SELinux domain talkman_hill (sepolicy/hill.te): vendor tools only, and only the
+# nodes listed there. A new node needs its label and rule.
+PATH=/vendor/bin
 P=persist.vendor.camera.talkman.re16
 M=/sys/module/msm_flash/parameters
 H=/sys/module/hill/parameters
 LOCK=/dev/talkman-hill-setup.lock
-L() { /system/bin/log -t talkman-hill "$*"; }
+L() { log -t talkman-hill "$*"; }
 get() { v=$(getprop $P.$1); if [ -n "$v" ]; then echo "$v"; else echo "$2"; fi; }
 put() { [ -e "$2" ] && echo "$1" > "$2" 2>/dev/null || L "cannot write $1 to $2"; }
 
@@ -50,12 +53,12 @@ put "$(get flashmode 0)" $M/hill_win_mode
 # the only HAL-writable knob: it just selects a table row
 chmod 0666 $M/hill_win_target 2>/dev/null
 
-# L1: ueventd owns coldplug. Reapply after every setup as well. Never
-# change brightness here and never grant group write if chown failed.
+# L1: ueventd owns coldplug and the label (file_contexts). Owner and mode are
+# reapplied after every setup. Never change brightness here and never grant
+# group write if chown failed.
 B=/sys/class/leds/flash-torch/brightness
 if [ -e "$B" ]; then
     chown system:camera "$B" && chmod 0660 "$B" || L "cannot set torch ownership/mode"
-    restorecon "$B" || L "cannot restore torch label"
 fi
 
 # 5. stage LAST: 1 = torch (tile) only; 2 = flash too (procedure step)
