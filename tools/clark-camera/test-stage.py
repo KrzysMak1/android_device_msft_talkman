@@ -41,6 +41,14 @@ with tempfile.TemporaryDirectory() as tmp:
     hwi = (staged/"camera/QCamera2/HAL3/QCamera3HWI.cpp").read_text()
     if "open(filePath.c_str()," not in hwi or "open(filePath.string()," in hwi:
         raise SystemExit("the R1 patch was not applied")
+    # The donor's literal plus NUL did not fit THREAD_NAME_SIZE (15).
+    # Bounded snprintf already made the exact 14 visible bytes used by 24.
+    stream = (staged/"camera/QCamera2/stack/mm-camera-interface/src/mm_camera_stream.c").read_text()
+    if 'THREAD_NAME_SIZE, "CAM_StrmAppDat")' not in stream or '"CAM_StrmAppData"' in stream:
+        raise SystemExit("wrong bounded camera-thread label in compiled source")
+    limit = (staged/"camera/QCamera2/stack/mm-camera-interface/inc/mm_camera.h").read_text()
+    if "#define THREAD_NAME_SIZE 15" not in limit:
+        raise SystemExit("thread label buffer contract changed: requalify")
     verify_stage(staged)
     with (staged/"camera/QCamera2/HAL3/QCamera3HWI.cpp").open("a") as f:
         f.write("// unreviewed local modification\n")

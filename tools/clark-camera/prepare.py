@@ -55,7 +55,7 @@ def main():
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(git("cat-file", "blob", f"{REV}:{name}"))
         # Do not let an unrelated enclosing checkout change git apply's prefix.
-        subprocess.run(["git", "apply", "--no-index", "--unidiff-zero", str(HERE / "r1-string8.patch")],
+        subprocess.run(["git", "apply", "--no-index", "--unidiff-zero", str(HERE / "r1-source.patch")],
                        cwd=stage, env=dict(env, GIT_CEILING_DIRECTORIES=str(stage.parent)), check=True)
         cmd = [sys.executable, str(HERE.parent / "check-camera-family.py"), "--expect", "clark",
                "--qcamera", str(stage / Q)]

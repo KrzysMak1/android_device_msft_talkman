@@ -40,7 +40,12 @@ python3 "$TOOL/compile-objects.py" --stage "$WORK/staged" --android "$ANDROID_BU
   rejecting modified includes, traversing, symlinked or colliding source entries.
   Nothing overwrites an existing output tree.
 * The compatibility patch changes the obsolete `android::String8::string()` and
-  `isEmpty()` calls to `c_str()` and `empty()`. It does not change the Clark
+  `isEmpty()` calls to `c_str()` and `empty()`. It also spells one stream
+  thread label exactly as it already appeared after bounded formatting:
+  `CAM_StrmAppDat` fits the donor's 15-byte array including NUL and matches
+  the active 24 source. The original C TU fails on a guaranteed one-character
+  truncation under the platform compiler configuration; the patched TU passes.
+  It does not change the Clark
   metadata protocol, register settings, tuning, flash, or Android security rules.
 * The object check uses the *actual* source lists for the three modules, the
   selected kernel's exported CAF/V4L2/ION UAPIs and R1 platform headers.
@@ -87,24 +92,33 @@ r584948 platform headers, GNU C11/C++17). They are not substitutes for the
 Lineage-selected toolchain. The verifier reports compiler and optional linker
 versions separately and rejects an incorrect Android compiler revision.
 `--resource-dir` supports a relocated matching compiler with its original
-resource headers. This uses the ARM32 Android API 37 target and the reviewed
-module defines; it is **not the full set of Soong build flags or a product link**.
+resource headers. The default profile reads the pinned Soong global,
+device, C++ and no-override compiler settings, and the platform ARM flags
+selected by the device: 32-bit ARMv8-A, Cortex-A53, softfp, NEON, Thumb-2.
+The native Make modules do not specify an SDK or min-SDK, so
+[Make's current-platform target](https://github.com/LineageOS/android_build/blob/90d006387398ae6899145e6531a304500cfa0f70/core/binary.mk#L203-L208)
+is `armv7a-linux-androideabi10000`, **not** the NDK API-37 target used by
+the comparison profiles. This is a compiler target string, not an Android SDK
+override, product property, relaxation of vendor restrictions or runtime
+compatibility claim. These are isolated compiler invocations with the
+reviewed module defines, not generated Soong commands or a product link.
 
 | Independent module | Public inputs only | With verified local tuning header | Relocatable group's definitions; unresolved external names |
 |---|---:|---:|---|
-| `libmmcamera_interface` | 6/6 C | 6/6 | `camera_open`, `get_num_of_cameras`; 45 |
-| `libmmjpeg_interface` | 7/7 C | 7/7 | `jpeg_open`; 47 |
-| `camera.msm8992` | 21/22 C++ | 22/22 | `HMI`; 342 |
-| Additional `libtalkman_sensor_ack` | 1/1 C | 1/1 | `talkman_sensor_ack_latest_v1`; 34 |
+| `libmmcamera_interface` | 6/6 C | 6/6 | `camera_open`, `get_num_of_cameras`; 49 |
+| `libmmjpeg_interface` | 7/7 C | 7/7 | `jpeg_open`; 48 |
+| `camera.msm8992` | 21/22 C++ | 22/22 | `HMI`; 336 |
+| Additional `libtalkman_sensor_ack` | 1/1 C | 1/1 | `talkman_sensor_ack_latest_v1`; 41 |
 
 With public inputs only, the missing header stops `HAL3/QCamera3Channel.cpp`.
+All resulting objects reported ARMv8, Thumb-2 and ARMv8 NEON ELF attributes.
 The local run validated the generated header against the baseline extractor's
 public manifest. No tuning material is included here.
 
 All three R1 platform companion objects compiled separately. The second HAL
 group retained `HMI`: their actual definitions satisfied 155 of the original
-342 unresolved symbol names (17 metadata and 138 camera parameters). They
-introduced 72 other unresolved names, leaving **259**. VendorTagDescriptor
+336 unresolved symbol names (17 metadata and 138 camera parameters). They
+introduced 57 other unresolved names, leaving **238**. VendorTagDescriptor
 is a companion, not a direct provider of one of those 155 names. This is not a
 valid reason to add the system `libcamera_client` to a vendor process.
 
