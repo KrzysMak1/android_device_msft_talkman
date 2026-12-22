@@ -449,6 +449,14 @@ service vendor.ril-daemon2 /vendor/bin/hw/rild -c 2
 on property:persist.radio.multisim.config=dsds
     enable vendor.ril-daemon2
 
+# Selects the USIM session and the primary radio subscription, which this
+# modem firmware does not do by itself (telephony/README.md).
+service vendor.talkman-uim-activate /vendor/bin/talkman-uim-activate --service
+    class main
+    user radio
+    group radio inet log
+    oneshot
+
 service vendor.cityman-simconfig /vendor/bin/init.talkman.simconfig.sh
     user root
     group root system

@@ -10,6 +10,10 @@ on property:init.svc.per_mgr=running
 on property:init.svc.per_proxy=running
     start vendor.cityman-modem
 
+# A modem restart leaves the SIM NOT_READY until the session is selected again.
+on property:gsm.sim.state=NOT_READY
+    start vendor.talkman-uim-activate
+
 # Without thermal-engine, give the polling back to the kernel.
 on property:init.svc.thermal-engine=stopped
     write /sys/module/msm_thermal/parameters/enabled 1

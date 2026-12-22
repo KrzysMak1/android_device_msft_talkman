@@ -1,0 +1,13 @@
+// Single SIM UIM/NAS activation for the Windows modem firmware (README.md).
+cc_binary {
+    name: "talkman-uim-activate",
+    vendor: true,
+    compile_multilib: "64",
+    srcs: ["talkman_uim_activate.c"],
+    local_include_dirs: ["include"],
+    shared_libs: ["libdl"],
+    cflags: [
+        "-Wall",
+        "-Wextra",
+    ],
+}

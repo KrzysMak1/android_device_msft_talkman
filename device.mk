@@ -361,12 +361,11 @@ PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/configs/privapp-permissions-me.phh.ims.xml:$(TARGET_COPY_OUT_SYSTEM)/etc/permissions/privapp-permissions-me.phh.ims.xml
 endif
 
-# Cityman RIL helpers, built from kernel/mmo/msm8994/tools/cityman-ril
-# (the build finds that Android.mk; do not include it again here).
-# The init preloads are in rootdir/etc/init.talkman.rc.
+# RIL helpers. talkman-uim-activate is in telephony/. The two libraries come
+# from libshims/ (empty) unless the kernel tree has tools/cityman-ril; the
+# preloads are in rootdir/etc/init.talkman.rc (docs/ril-module-preflight.md).
 PRODUCT_PACKAGES += \
-    cityman-ims-profile \
-    cityman-uim-bootstrap \
+    talkman-uim-activate \
     libcityman_ds_target \
     libcityman_ril_init
 
