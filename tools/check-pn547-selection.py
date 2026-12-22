@@ -26,8 +26,8 @@ OFF = ":libpn547_fw:libpn547_fw.c:::out/vendor/firmware:out/vendor/firmware"
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         temp = Path(tmp)
-        # Copy only the three public Make recipes into an isolated product tree.
-        for rel in ("device.mk", "nfc/owner-source.mk", "nfc/src/Android.mk"):
+        # Copy only the public Make recipes into an isolated product tree.
+        for rel in ("device.mk", "camera-family.mk", "nfc/owner-source.mk", "nfc/src/Android.mk"):
             dest = temp / DEVICE / rel
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / rel, dest)
