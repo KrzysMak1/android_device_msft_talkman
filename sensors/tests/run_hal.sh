@@ -119,6 +119,10 @@ H
 added=$(git -C "$src" log --diff-filter=A --format=%H -- talkman_steps.h | tail -n 1)
 base=${BASE_REV:-${added:+$added^}}
 git -C "$src" show "${base:-HEAD}:sensors/sensors_hal.c" > "$tmp/baseline_hal.c"
+# The one deliberate change since the baseline: the gyroscope range is +-2000 dps.
+sed -i -e 's/ICM_REG_GYRO_CONFIG_1, 0x01)/ICM_REG_GYRO_CONFIG_1, 0x07)/' \
+    -e 's|/ 131\.0f|/ 16.4f|g' -e 's/\.resolution = 0\.001f,/.resolution = 0.001064f,/' \
+    "$tmp/baseline_hal.c"
 
 flags="-std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter -I$tmp/inc -I$src"
 $cc $flags -DBASELINE -DHAL_SRC="\"$tmp/baseline_hal.c\"" \
@@ -135,7 +139,7 @@ for args in "" "0" "false" "1 noimage"; do
 done
 
 for t in list no_image no_imu modes events start_failure read_failure reopen \
-         adopt left_running poll backoff accel_first settle; do
+         adopt left_running poll backoff accel_first settle gyro_scale; do
     "$tmp/new" "$t"
 done
 

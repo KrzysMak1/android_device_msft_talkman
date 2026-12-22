@@ -304,7 +304,7 @@ static int configure(struct ts_dev *dev, enum ts_mode mode)
             || (rc = reg_write(dev, REG_PWR_MGMT_2, gyro ? 0x40 : 0x47)) != 0
             || (rc = reg_write(dev, REG_LP_CONFIG, low ? 0x50 : 0x00)) != 0)
         return rc;
-    if (gyro && (rc = bank2_write(dev, REG_GYRO_CONFIG_1, 0x01)) != 0)
+    if (gyro && (rc = bank2_write(dev, REG_GYRO_CONFIG_1, TS_GYRO_CONFIG_1)) != 0)
         return rc;
     if ((rc = reg_write(dev, REG_INT_ENABLE, 0)) != 0
             || (rc = reg_write(dev, REG_INT_ENABLE_1, 0)) != 0

@@ -294,7 +294,7 @@ static const struct sensor_t k_gyro = {
     .handle = HANDLE_GYRO,
     .type = SENSOR_TYPE_GYROSCOPE,
     .maxRange = 34.9066f,
-    .resolution = 0.001f,
+    .resolution = 0.001064f, /* one count: 1/16.4 dps */
     .power = 0.5f,
     .minDelay = 5000,
     .fifoReservedEventCount = 0,
@@ -915,7 +915,8 @@ static int imu_icm_wake(void)
         return 0;
     if (!imu_icm_bank(ICM_BANK2))
         return 0;
-    int gyro_rc = i2c_write_reg(g_i2c4, IMU_ADDR, ICM_REG_GYRO_CONFIG_1, 0x01);
+    int gyro_rc = i2c_write_reg(g_i2c4, IMU_ADDR, ICM_REG_GYRO_CONFIG_1,
+                                TS_GYRO_CONFIG_1);
     int accel_rc = i2c_write_reg(g_i2c4, IMU_ADDR, ICM_REG_ACCEL_CONFIG, 0x01);
     uint8_t config = 0;
     int read_rc = i2c_read_regs(g_i2c4, IMU_ADDR, ICM_REG_ACCEL_CONFIG, &config, 1);
@@ -1203,9 +1204,9 @@ static int imu_read_gyro(sensors_event_t *ev)
         return -1;
     if (i2c_read_regs(g_i2c4, IMU_ADDR, ICM_REG_GYRO_XOUT_H, raw, 6) != 0)
         return -1;
-    gx = be16(raw) / 131.0f * dps_to_rad;
-    gy = be16(raw + 2) / 131.0f * dps_to_rad;
-    gz = be16(raw + 4) / 131.0f * dps_to_rad;
+    gx = be16(raw) / TS_GYRO_LSB_PER_DPS * dps_to_rad;
+    gy = be16(raw + 2) / TS_GYRO_LSB_PER_DPS * dps_to_rad;
+    gz = be16(raw + 4) / TS_GYRO_LSB_PER_DPS * dps_to_rad;
     fill_common(ev, HANDLE_GYRO, SENSOR_TYPE_GYROSCOPE);
     ev->gyro.x = gx;
     ev->gyro.y = gy;
