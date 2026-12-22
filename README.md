@@ -17,7 +17,7 @@ reverse-engineered and re-implemented, and they use the Windows tuning files rea
 phone. The research behind it is in [talkman-port-notes](https://github.com/KrzysMak1/talkman-port-notes).
 
 **Quick links:** [build](#how-to-build) · [collect the proprietary files](docs/EXTRACT.md) ([PL](docs/EXTRACT.pl.md)) ·
-[install](docs/INSTALL.md) · [what works](#what-works-and-what-does-not-v27-tested-on-one-rm-1104) · [credits](CREDITS.md)
+[install](docs/INSTALL.md) · [what works](#status-at-a-glance) · [camera switches](#camera-switches) · [credits](CREDITS.md)
 
 Almost no proprietary file is included. You collect them from sources you obtain yourself, and a
 script checks every file by SHA-256: see [docs/EXTRACT.md](docs/EXTRACT.md). The exceptions, all
@@ -46,57 +46,128 @@ There is no `android_vendor_msft_talkman`: the vendor tree is generated on your 
 
 ---
 
-## What works and what does not (v27, tested on one RM-1104)
+## Status at a glance
 
-`v27` is the 27th test build of this 19.1 tree that was flashed on the phone.
+State of 22 December 2026. The rows say what was seen **on one RM-1104**. A feature that only exists
+in the code is not counted as working. Other units of the RM-1104 and the RM-1105 / RM-1118 are not
+tested.
 
-Source in git is not a pass: every row below was checked on the phone. Other units of the RM-1104
-(and the RM-1105 / RM-1118) are **not tested**; the camera code reads per-unit calibration from the
-phone at run time and checks its structure.
-
-| Area | State |
+| Mark | Meaning |
 |---|---|
-| Boot, display 1440x2560, touch, backlight, colour profile (hardware PCC) | works |
-| Wi-Fi 2.4 / 5 GHz | works |
-| Bluetooth (QCA6174): enable, scan, pair, A2DP | works |
-| Modem, SIM, LTE registration and mobile data | works (see telephony notes) |
-| Calls, SMS, MMS | tested with a second phone; DTMF, call waiting and long or Unicode SMS not tested |
-| VoLTE / Wi-Fi Calling | **not possible** with this modem firmware (IMS bridge runs; the modem has no IMS profile for the tested carrier) |
-| Audio: loudspeaker (TAS2553) | works; earpiece, microphones and headset are not all verified (see `audio/`, `changes.md`) |
-| USB charging, battery percent | works |
-| Off-mode (power-off) charging | not working: an experiment caused a boot loop and is disabled (see `power/README.md`) |
-| Qi charging, USB-PD, USB OTG, Display Dock, Continuum | not working / not started (hardware has no PD) |
-| Rear camera (IMX230): preview, stills, Windows-derived AE/AWB/LSC/gamma/colour/ARC, OIS, flash (on/off only) | works, quality work continues |
-| Rear camera: phase-detect AF (PDAF), native Windows sensor modes (DCC 2/3/11/12), continuous AF quality | **in progress**: the native modes work but are off by default; PDAF data now arrives in the native viewfinder, but the phase does not yet follow the lens position, so PDAF stays off |
-| Front camera | preview works; image quality work continues |
-| Iris scanner | not supported |
-| Sensors (accelerometer, light, proximity, magnetometer, gyroscope, barometer) | work; calibration of several not verified |
-| Step counter | code is there but off by default and **not tested on a phone**; it runs in the motion sensor itself, see `sensors/README.md` |
-| NFC (PN547) | enables; tags and HCE not verified |
-| GPS | GNSS engine runs; a fix outdoors is not verified |
-| Encryption (FBE) | not enabled |
-| SELinux | permissive (rules are being collected) |
-| Android 13+ | not possible: the 3.10 kernel has no eBPF |
+| ✅ | works, seen on the phone |
+| 🟡 | works with a known gap, or only partly checked |
+| 🧪 | code is ready, not tested on a phone, off by default |
+| ❔ | not tested yet |
+| ❌ | does not work |
 
-Details and history: [changes.md](changes.md) (written for 18.1, still describes most of the hardware
-work), per-component READMEs (`camera/*/README.md`, `power/README.md`, `telephony/README.md`,
-`sensors/README.md`, `wifi/README-firmware.md`, `ims/README.md`).
+### Phone and system
 
-### Known gaps in this repository
+| Area | State | Details |
+|---|---|---|
+| Boot, display 1440x2560, touch | ✅ | multi-touch not checked separately |
+| Lumia colour profile, night light, extra dim | ✅ | done by the display hardware (PCC), with the phone's own factory calibration |
+| Adaptive brightness | 🟡 | light sensor works; the curve is not calibrated |
+| Always-on screen (Glance) | 🟡 | works without the low-power mode of the panel |
+| Wi-Fi 2.4 / 5 GHz | ✅ | Wi-Fi Direct and Miracast not tested |
+| Bluetooth | ✅ | scan, pairing and A2DP; calls over Bluetooth not tested |
+| NFC | 🟡 | turns on; tags and card emulation not tested |
+| GPS | 🟡 | the engine runs; a fix outdoors is not confirmed |
+| microSD, MTP, adb | ✅ | |
+| Hardware video codec, Widevine L3 | ✅ | |
+| SELinux | 🟡 | permissive; rules are still being collected |
+| Encryption (FBE) | ❌ | not enabled |
 
-* The tree needs changes in other repositories (`frameworks/base`, `hardware/interfaces`,
-  `hardware/qcom/*`, `lineage-sdk`, `system/*`, ...). They are in [patches/](patches/README.md) as one
-  series per project; `patches/apply.sh` applies them. They were applied and built together on one
-  tree only. `webview.apk` (a replaced Git-LFS binary) is not part of them.
-* `extract-all.sh` rebuilds all but a handful of the proprietary files and installs the vendor
-  makefiles; it does not yet regenerate everything: see "Known gaps" in `extract/sources.md`.
-* The prebuilt camera helpers under `camera/**/rom/` and the camera app APK
-  (`apps/lumiacamera/AparatLumia.apk`) are binaries; sources are in this tree and in `talkman_camera_app`.
-  This APK contains no Microsoft fonts, sounds or icons: it reads them from `/vendor/etc/lumiacamera/`,
-  where `extract-all.sh` puts them. This build is **not yet tested on a phone**.
-* Some documents (`changes.md`, `docs/xphone-*`) still describe the 18.1 branch; the 18.1 install
-  procedure is kept as `docs/INSTALL-18.1-historical.md`.
-* Camera constants measured on one unit (DNG matrices, noise model) are used as defaults for all units.
+### Telephony
+
+| Area | State | Details |
+|---|---|---|
+| Modem, SIM, LTE, mobile data | ✅ | |
+| Calls, SMS, MMS | 🟡 | tested with a second phone; DTMF, call waiting and long or Unicode SMS not tested |
+| VoLTE, Wi-Fi Calling | ❌ | not possible with this modem firmware: it has no IMS profile for the tested carrier |
+
+### Sound, sensors, power
+
+| Area | State | Details |
+|---|---|---|
+| Loudspeaker, microphones | ✅ | |
+| Earpiece, 3.5 mm headset | 🟡 | not all paths checked |
+| Accelerometer, light, proximity, compass, gyroscope, barometer | 🟡 | data arrives; calibration of several is not checked |
+| Step counter | 🧪 | runs inside the motion sensor, see [sensors/README.md](sensors/README.md) |
+| Iris scanner | ❌ | not supported |
+| USB charging, battery readings, thermal control | ✅ | |
+| Standby power use | ❔ | not measured |
+| Quick Charge 2.0, Qi | ❔ | |
+| Charging while switched off | ❌ | an experiment caused a boot loop and was removed, see [power/README.md](power/README.md) |
+| USB OTG, Display Dock, Continuum | ❌ | |
+
+### Camera
+
+| Area | State | Details |
+|---|---|---|
+| Rear and front preview, photos, 1080p video | ✅ | |
+| Windows exposure, white balance, lens shading, colour, gamma | ✅ | the original Windows algorithms, fed with your phone's own calibration |
+| Rich Capture (ARC) photos | ✅ | slower than Windows: about 7 s from the shutter to the saved file in the last test |
+| Native Windows sensor modes of the IMX230 | 🟡 | the preview mode works; off by default |
+| Autofocus: continuous and touch | 🟡 | focus at digital zoom and hunting in dim light are fixed on the phone behind switches (below) |
+| Phase-detect autofocus (PDAF) | 🟡 | phase data follows the lens and can move it; on plain surfaces the sensor often reports too little confidence, so contrast autofocus finishes the job. Not compared with Windows yet |
+| Shutter pressed while the camera is still focusing | ❌ | the photo can be blurred or not taken; a fix is being worked on in the camera app |
+| Optical stabilisation (OIS) | ✅ | |
+| Flash and torch, default kernel | 🟡 | simple on / off only |
+| Three-LED flash driver ("Hill"), optional kernel | 🟡 | torch works in seven levels; the photo flash with the Windows profile gives no light yet |
+| Windows-style video stabilisation (EIS), HDR pair, Low Light Fusion | 🟡 | present, not compared with Windows |
+| Zero shutter lag (ZSL), shorter photo path | 🧪 | |
+
+Android 13 and later are not possible: the 3.10 kernel has no eBPF.
+
+## Camera switches
+
+New camera work is controlled by properties so that it can be compared with the old behaviour.
+Most of them are called `persist.vendor.camera.talkman.re16.<name>`, are off by default and are
+described in [changes.md](changes.md). These were useful in the phone tests of 20 and 21 December:
+
+| `<name>` | Effect seen on the phone |
+|---|---|
+| `arcworker` | keeps the Rich Capture process alive; press to saved file went from about 9.4 s to 7.2 s |
+| `afzoom`, `afwinbf` | sharp focus at 2x and 4x zoom; without them the picture was out of focus |
+| `afaedark` | stops the focus loop and the brightness flicker in dim light |
+| `clarity` | clearer preview; no change in the saved photo |
+
+```
+adb root
+adb shell setprop persist.vendor.camera.talkman.re16.afzoom 1
+adb reboot
+```
+
+Set the value to `0` to go back. Change one switch at a time. `system.prop` and `vendor.prop` list
+what this tree turns on by itself; this is a test configuration, not a final choice.
+
+## How the port is built
+
+| Layer | Where it comes from |
+|---|---|
+| Android | LineageOS 19.1 plus the series in [patches/](patches/README.md) (no-eBPF network path, cgroup v1 freezer, HAL1 camera client, colour profile page, ...) |
+| Kernel | Linux 3.10.108 (Qualcomm CAF, Android4Lumia950, archienz), [separate repository](https://github.com/KrzysMak1/android_kernel_mmo_msm8994) |
+| Qualcomm user space | mostly Nexus 5X (`bullhead`) files, checked by hash |
+| Camera base | Moto X Style (`clark`) libraries with our HAL, sensor and tuning code |
+| Camera look | Windows 10 Mobile algorithms and tuning, read from **your own** phone's files |
+| Modem, DSP, touch, Bluetooth firmware | your own Lumia's Windows files |
+
+### Where things are
+
+| Folder | Content |
+|---|---|
+| `camera/QCamera2/` | camera HAL (HAL1 and HAL3) |
+| `camera/windows_{aec,awb,af,lsc,gamma,color}/` | the Windows camera algorithms, one folder each, most with a README |
+| `camera/windows_arc/` | Rich Capture (ARC), HDR and Low Light Fusion rendering |
+| `camera/sensors/`, `camera/actuators/`, `camera/eis/` | sensor modes and flash, lens and OIS, video stabilisation |
+| `sensors/` | sensors HAL, step counter and its test tool |
+| `telephony/`, `ims/`, `dataservices/` | SIM start-up, IMS bridge, mobile data |
+| `power/`, `thermal/`, `health/`, `lights/`, `vibrator/`, `livedisplay/` | hardware services |
+| `extract/` | collects the proprietary files and checks each one by SHA-256 |
+| `patches/` | changes to other AOSP / LineageOS projects |
+| `sepolicy/` | SELinux rules |
+| `apps/lumiacamera/` | the built camera app |
+| `docs/` | install and extraction guides |
 
 ---
 
@@ -157,6 +228,23 @@ Linux, ext4 file system, at least 300 GB free, 16 GB RAM or more. Do not use NTF
 
 Set `ANDROID_SERIAL` to the adb serial of your phone before using the scripts in `vulkan/`;
 they no longer contain a default.
+
+---
+
+## Known gaps in this repository
+
+* The patches in [patches/](patches/README.md) were applied and built together on one tree only.
+  `webview.apk` (a replaced Git-LFS binary) is not part of them.
+* `extract-all.sh` rebuilds all but a handful of the proprietary files, see "Known gaps" in
+  [extract/sources.md](extract/sources.md).
+* The camera app APK and the helpers under `camera/**/rom/` are binaries. Their sources are here and in
+  `talkman_camera_app`. The APK contains no Microsoft fonts, sounds or icons. This build is not
+  tested on a phone.
+* The Rich Capture worker is published as source only: its binary would contain translated Microsoft
+  shaders. Without it the build leaves the worker out.
+* The three-LED flash driver is built only with `TALKMAN_HILL_FLASH=true`.
+* Camera constants measured on one unit (DNG matrices, noise model) are used as defaults for all units.
+* Parts of `changes.md` and `docs/xphone-*` still describe the 18.1 branch.
 
 ---
 
