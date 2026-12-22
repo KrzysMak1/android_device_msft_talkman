@@ -224,5 +224,6 @@
 /vendor/firmware(/.*)?                                         u:object_r:vendor_firmware_file:s0
 /vendor/bin/cityman-uim-bootstrap                              u:object_r:cityman_qmi_exec:s0
 /vendor/bin/cityman-ims-profile                                u:object_r:cityman_qmi_exec:s0
+/vendor/bin/talkman-uim-activate                               u:object_r:cityman_qmi_exec:s0
 /vendor/bin/init\.talkman\.modem\.sh                           u:object_r:cityman-sh_exec:s0
 /vendor/bin/init\.talkman\.simconfig\.sh                       u:object_r:cityman-sh_exec:s0

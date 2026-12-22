@@ -117,8 +117,9 @@ ro.min_freq_4=384000
 
 # IMS: VoLTE only. No video calls, and no Wi-Fi calling (the 3.10 kernel
 # has no XFRM interfaces or IPv6 VTI for Iwlan).
+# No availability override (as on lineage-19.1): CarrierConfig decides per SIM.
 persist.dbg.ims_volte_enable=1
-persist.dbg.volte_avail_ovr=1
+persist.dbg.volte_avail_ovr=0
 persist.dbg.allow_ims_off=1
 
 # Properties for Surfaceflinger: AOSP default durations for a single 60 Hz

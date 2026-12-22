@@ -332,7 +332,17 @@ on post-fs-data
     # NFC libnfc-nxpConfigState.bin
     mkdir /data/vendor/nfc/ 0770 nfc nfc
 
+    # The legacy qcril payload formatter reads a successful SMS response as an
+    # IMS request and crashes rild: keep payload logging off. no_wait_for_card
+    # is the value the modem was used with on lineage-19.1.
+    setprop persist.radio.ril_payload_on 0
+    setprop persist.radio.no_wait_for_card 1
+
     # use qcril.db to handle Ecc and load MBN
+    # A journal left by the previous database must not be replayed into the copy.
+    rm /data/misc/radio/qcril.db-journal
+    rm /data/misc/radio/qcril.db-wal
+    rm /data/misc/radio/qcril.db-shm
     copy /system/etc/qcril.db /data/misc/radio/qcril.db
     chown radio radio /data/misc/radio/qcril.db
     chmod 0600 /data/misc/radio/qcril.db
@@ -460,6 +470,14 @@ service vendor.ril-daemon2 /vendor/bin/hw/rild -c 2
 
 on property:persist.radio.multisim.config=dsds
     enable vendor.ril-daemon2
+
+# Selects the USIM session and the primary radio subscription, which this
+# modem firmware does not do by itself (telephony/README.md).
+service vendor.talkman-uim-activate /vendor/bin/talkman-uim-activate --service
+    class main
+    user radio
+    group radio inet log
+    oneshot
 
 service vendor.cityman-simconfig /vendor/bin/init.talkman.simconfig.sh
     user root

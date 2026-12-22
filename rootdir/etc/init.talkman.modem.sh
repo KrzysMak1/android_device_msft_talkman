@@ -56,8 +56,8 @@ if [ "$attempt" -gt 1 ]; then
     sleep 2
     setprop ctl.restart netmgrd
     setprop ctl.restart vendor.ril-daemon
-    setprop ctl.restart cityman-uim-bootstrap
-    msg "restarted qmuxd, netmgrd, rild and the UIM bootstrap"
+    setprop ctl.restart vendor.talkman-uim-activate
+    msg "restarted qmuxd, netmgrd, rild and the UIM activation"
 fi
 
 # Keep the holder (and with it the modem) alive for the whole session.
