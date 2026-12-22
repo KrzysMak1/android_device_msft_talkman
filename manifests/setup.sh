@@ -55,3 +55,8 @@ awk '
 
 # Local 19.1 display regression fix, only for the pinned upstream source.
 python3 "$here/apply-vsync-poll.py" "$PWD/hardware/qcom-caf/msm8994/display"
+
+# Correct the non-actuating list query in the reviewed Lineage adapter only.
+vibrator_opts=()
+[[ $mode != --latest ]] || vibrator_opts+=(--latest)
+python3 "$here/apply-vibrator-effect-list.py" "$PWD/hardware/lineage/interfaces" "${vibrator_opts[@]}"
