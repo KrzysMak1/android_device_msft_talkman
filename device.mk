@@ -441,11 +441,11 @@ PRODUCT_COPY_FILES += \
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/configs/msm_irqbalance.conf:$(TARGET_COPY_OUT_VENDOR)/etc/msm_irqbalance.conf
 
-# NFC packages
+# base_system.mk selects the platform NFC stack (APEX on cp2a). Do not
+# install the standalone service alongside the one embedded in the APEX.
 PRODUCT_PACKAGES += \
     com.android.nfc_extras \
-    Tag \
-    NfcNci
+    Tag
 
 include $(LOCAL_PATH)/nfc/owner-source.mk
 ifneq ($(_talkman_pn547_abi),)
