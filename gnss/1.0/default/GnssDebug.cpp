@@ -19,6 +19,7 @@
 #include <log/log.h>
 
 #include "GnssDebug.h"
+#include "LegacyDebugText.h"
 
 namespace android {
 namespace hardware {
@@ -44,10 +45,9 @@ Return<void> GnssDebug::getDebugData(getDebugData_cb _hidl_cb)  {
      */
     if (mGnssDebugIface) {
         char buffer[kMaxDebugStrLen + 1];
-        size_t length = mGnssDebugIface->get_internal_state(buffer, kMaxDebugStrLen);
-        length = std::max(length, kMaxDebugStrLen);
-        buffer[length] = '\0';
-        ALOGD("Gnss Debug Data: %s", buffer);
+        if (talkman_gnss::readLegacyDebugText(mGnssDebugIface->get_internal_state, buffer)) {
+            ALOGD("Gnss Debug Data: %s", buffer);
+        }
     }
     return Void();
 }
