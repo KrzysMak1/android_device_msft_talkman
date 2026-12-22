@@ -11,3 +11,7 @@ set_prop(vendor_init, vendor_power_prop)
 # CitymanParts (Settings > Battery, Quick Settings tile) runs with the
 # system uid and stores the chosen profile.
 set_prop(system_app, vendor_power_profile_prop)
+
+# init.talkman.rc rewrites the cpu-boost parameters on vendor.power.touchboost.
+allow vendor_init sysfs_devices_system_cpu:dir search;
+allow vendor_init sysfs_devices_system_cpu:file w_file_perms;

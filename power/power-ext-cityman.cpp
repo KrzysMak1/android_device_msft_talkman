@@ -68,9 +68,13 @@
 namespace {
 
 /* perfd resource opcodes (MSM8994, old mpctl encoding). */
-constexpr int kLittleMinFreq1248 = 0x20C;  /* CPU0 (A53 cluster) min >= 1.2 GHz */
-constexpr int kLittleMinFreq1344 = 0x20D;  /* CPU0 (A53 cluster) min >= 1.3 GHz */
-constexpr int kLittleMaxFreq864 = 0x1509;  /* CPU0 (A53 cluster) max ~0.9 GHz */
+/*
+ * talkman (MSM8992): A53 floors of boosts are 960 MHz, the Lumia 950 value of
+ * 19.1 and the lowest thermal-engine step: a min-frequency lock raises the
+ * maximum too (msm_performance), so a higher floor would undo a throttle.
+ */
+constexpr int kLittleMinFreq960 = 0x209;   /* CPU0 (A53 cluster) min >= 0.9 GHz: 960 MHz */
+constexpr int kLittleMaxFreq864 = 0x1509;  /* CPU0 (A53 cluster) max ~0.9 GHz: 960 MHz */
 constexpr int kBigMinFreq864 = 0x1F08;     /* CPU4 (A57 cluster) min >= 0.8 GHz */
 constexpr int kBigMinFreq1248 = 0x1F0C;    /* CPU4 (A57 cluster) min >= 1.2 GHz */
 constexpr int kBigMaxFreq1248 = 0x230C;    /* CPU4 (A57 cluster) max ~1.2 GHz */
@@ -83,7 +87,7 @@ constexpr int kSchedDownmigrate = 0x4F00;  /* | percent: sched_downmigrate */
  * ro.core_ctl_max_cpu, while min_cpus returns to its previous value.
  */
 constexpr int kBigCoresMax0 = 0x3DFF;      /* A57 cluster offline */
-constexpr int kBigCoresMax2 = 0x3DFD;      /* at most two A57 online */
+constexpr int kBigCoresMax2 = 0x3DFD;      /* at most two A57 online (talkman: all of them) */
 constexpr int kLittleMaxFreq1248 = 0x150C; /* CPU0 (A53 cluster) max 1248 MHz */
 constexpr int kBigMaxFreq1440 = 0x230E;    /* CPU4 (A57 cluster) max 1440 MHz */
 
@@ -101,6 +105,11 @@ enum Profile : int {
 constexpr int kDefaultProfile = PROFILE_BALANCED;
 constexpr char kProfileProp[] = "persist.vendor.power.profile";
 constexpr char kActiveProfileProp[] = "vendor.power.profile.active";
+/*
+ * talkman: 0 with the screen off or in sustained performance mode. init then
+ * rewrites the kernel cpu-boost parameters (init.talkman.rc).
+ */
+constexpr char kTouchBoostProp[] = "vendor.power.touchboost";
 /* Set by init when perfd starts or restarts: perf locks die with perfd. */
 constexpr char kPerfdProp[] = "vendor.power.perfd";
 /*
@@ -150,15 +159,15 @@ constexpr int kGestureBoostMs = 800;
 constexpr int64_t kRenewMarginUs = 300000;
 
 /*
- * GPU floor during interaction (kgsl power levels on MSM8994: 0 = 630 MHz,
- * 1 = 510, 2 = 450, 3 = 390, 4 = 305, 5 = 180). msm-adreno-tz stays at
- * 305 MHz while the GPU is 85-90 % busy at 1440p, so frames miss the vsync.
- * The kernel keeps the thermal limit (thermal-engine, max_gpuclk) above
- * this floor, so the floor never overrides a thermal step.
+ * GPU floor during interaction (kgsl power levels on MSM8992: 0 = 600 MHz,
+ * 1 = 490, 2 = 450, 3 = 367, 4 = 300, 5 = 180). The kernel keeps the thermal
+ * limit (thermal-engine, max_gpuclk) above this floor, so the floor never
+ * overrides a thermal step. Balanced uses level 4, measured on a Lumia 950
+ * with 19.1 (180 MHz: 12-14 ms per UI frame, 300 MHz: 7-9 ms). The cityman
+ * needed 450 MHz on the Adreno 430; performance keeps that.
  */
 constexpr char kGpuMinLevelPath[] = "/sys/class/kgsl/kgsl-3d0/min_pwrlevel";
-/* 450 MHz: 2.7 % janky frames in the app drawer, against 5.1 % at 390. */
-constexpr int kGpuFloorBalanced = 2;    /* 450 MHz */
+constexpr int kGpuFloorBalanced = 4;    /* 300 MHz */
 constexpr int kGpuFloorPerformance = 2; /* 450 MHz */
 constexpr int kGpuFloorMs = 1000;
 
@@ -320,6 +329,11 @@ void gpu_floor(int level, int duration_ms) {
 void release_migrate_locks() {
     lock_release(g_upmigrate);
     lock_release(g_downmigrate);
+}
+
+/* Call with g_lock held, after g_display_on or g_sustained_mask changed. */
+void update_touch_boost() {
+    property_set(kTouchBoostProp, g_display_on && !g_sustained_mask ? "1" : "0");
 }
 
 void release_boost_locks() {
@@ -576,7 +590,7 @@ int process_interaction(void* data) {
         /* Renew the gesture locks only when they are about to run out. */
         if (g_gesture_until_us - now > kRenewMarginUs) return HINT_HANDLED;
         g_previous_boost_us = now;
-        int little[] = {kLittleMinFreq1248};
+        int little[] = {kLittleMinFreq960};
         lock_acquire(g_little, kGestureBoostMs, little, count_of(little));
         g_gesture_until_us = now + static_cast<int64_t>(kGestureBoostMs) * 1000;
         ALOGD("gesture: A53 lock renewed for %d ms", kGestureBoostMs);
@@ -611,7 +625,7 @@ int process_interaction(void* data) {
         little_ms = downmigrate_ms + 750;
     }
 
-    int little[] = {kLittleMinFreq1248};
+    int little[] = {kLittleMinFreq960};
     int big[] = {kBigMinFreq864};
     int down[] = {kSchedDownmigrate | downmigrate};
     int up[] = {kSchedUpmigrate | upmigrate};
@@ -652,10 +666,10 @@ int process_launch(void* data) {
 
     if (current_profile() == PROFILE_POWER_SAVE) {
         /* A53s only, up to the power save cap. */
-        int resources[] = {kLittleMinFreq1248};
+        int resources[] = {kLittleMinFreq960};
         lock_acquire(g_launch, kLaunchBoostMs, resources, count_of(resources));
     } else {
-        int resources[] = {kSchedBoostOn, kLittleMinFreq1344, kBigMinFreq1248};
+        int resources[] = {kSchedBoostOn, kLittleMinFreq960, kBigMinFreq1248};
         lock_acquire(g_launch, kLaunchBoostMs, resources, count_of(resources));
     }
     ALOGI("launch boost for %d ms (handle %d)", kLaunchBoostMs, g_launch.handle);
@@ -668,6 +682,7 @@ void set_sustained(unsigned bit, bool enabled) {
     unsigned mask = enabled ? (g_sustained_mask | bit) : (g_sustained_mask & ~bit);
     if (mask == g_sustained_mask) return;
     g_sustained_mask = mask;
+    update_touch_boost();
 
     if (mask && !CHECK_HANDLE(g_sustained.handle)) {
         release_boost_locks();
@@ -731,6 +746,7 @@ extern "C" int set_interactive_override(int on) {
         lock_release(g_display_down);
         lock_release(g_display_up);
     }
+    update_touch_boost();
     save_held_locks();
     ALOGI("display %s", on ? "on" : "off");
     return HINT_HANDLED;

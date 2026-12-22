@@ -122,10 +122,15 @@ write /sys/devices/system/cpu/cpu0/core_ctl/is_big_cluster 0
 chown system:system /sys/devices/system/cpu/cpu4/core_ctl/min_cpus
 chown system:system /sys/devices/system/cpu/cpu4/core_ctl/max_cpus
 
-# input boost configuration
-# 1.248 GHz: the MSM8992 A53 table has no 1.344 GHz step (the cityman value)
-write /sys/module/cpu_boost/parameters/input_boost_freq "0:1248000"
-write /sys/module/cpu_boost/parameters/input_boost_ms 100
+# Input boost (kernel cpu-boost, every input event), from the Lumia 950
+# measurements on 19.1: 1.5 s with HMP sched boost, so UI threads move to the
+# A57s. 19.1 measured an A57 floor of 1248000; it is 960000 here because the
+# kernel boost lifts scaling_max_freq, and 960000 is the lowest step of
+# thermal-engine-talkman.conf (docs/port/hardware.md). The power HAL turns
+# this off with the screen (vendor.power.touchboost, init.talkman.rc).
+write /sys/module/cpu_boost/parameters/input_boost_freq "0:960000 4:960000 5:960000"
+write /sys/module/cpu_boost/parameters/input_boost_ms 1500
+write /sys/module/cpu_boost/parameters/sched_boost_on_input Y
 
 # Setting B.L scheduler parameters
 write /proc/sys/kernel/sched_migration_fixup 1

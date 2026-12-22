@@ -47,6 +47,23 @@ scrolls in the app drawer: 7.8 % janky frames at 305 MHz, 5.1 % with a
 A57s (`sched_boost`) on top of that gained 1 ms at the 90th percentile for
 10 C more, so the continuous-gesture lock only keeps the A53s up.
 
+## Lumia 950 (talkman)
+
+The table above has the cityman values. In this branch:
+
+| Item | talkman |
+|---|---|
+| A53 floor (interaction, gesture, launch) | `0x209`, 960 MHz |
+| Launch A57 floor | `0x1F0C`, 1248 MHz (unchanged) |
+| GPU floor | balanced level 4 (300 MHz), performance level 2 (450 MHz) |
+| Kernel input boost | 960 MHz on both clusters for 1.5 s with `sched_boost`; `vendor.power.touchboost=0` (screen off, sustained) drops it to 40 ms on the A53s |
+
+The MSM8992 has two A57s and an A57 maximum of 1824 MHz; balanced (`0x3DFD`)
+keeps both online. A min-frequency lock or the kernel input boost also raises
+the maximum when it is below the floor, so floors stay at the lowest
+thermal-engine step where possible. Host test: `sh tools/tests/talkman-power/run.sh`.
+Nothing here was run on Android 17 or on a phone.
+
 ## Performance profiles
 
 The extension also holds a performance profile, chosen in Settings >
