@@ -20,3 +20,21 @@ Host regression: `sh health/tests/run.sh` (C++17; temporary files only).
 For a synced Android tree, use the normal Talkman lunch target and build
 `m android.hardware.health@2.1-impl-talkman android.hardware.health@2.1-service`.
 A successful host regression is not a service, device or charging test.
+
+
+## Non-A/B Lineage recovery
+
+Talkman also selects `android.hardware.health@2.1-impl-talkman.recovery`,
+the dedicated recovery variant of the same passthrough library. The vendor
+service remains the only service selected. The
+[selected recovery](https://github.com/LineageOS/android_bootable_recovery/blob/c0d862b4094df9890755dee23f05617d5bd37132/recovery_utils/battery_utils.cpp)
+uses a HIDL fallback for its battery query, and the
+[Health 2.1 install instructions](https://github.com/LineageOS/android_hardware_interfaces/blob/a0221f11248a924532444fc7de85d41998b9fe1e/health/2.1/README.md#install-the-implementation)
+require the passthrough library in non-A/B recovery. Merely declaring
+`recovery_available: true` makes the variant buildable, not selected.
+
+Run `make -f health/tests/product.mk` from the device checkout to check the
+three product selections. This does not assemble a recovery image or prove it
+fits Talkman's 32 MiB recovery partition. Check the installed-files list, image
+size and actual battery read on the built Lineage recovery before claiming
+runtime support; these sources do not change a separately installed TWRP.
