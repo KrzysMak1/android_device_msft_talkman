@@ -430,6 +430,30 @@ static void test_reset_stop_sleep(void)
     CHECK(steps_of(&dev) == 110);
 }
 
+/* A HAL restart must not report fewer steps than before it. */
+static void test_restart_keeps_total(void)
+{
+    struct ts_dev a, b;
+
+    chip_new();
+    dev_new(&a);
+    CHECK(ts_start(&a, TS_MODE_STEPS_ONLY) == 0);
+    set_count(50);
+    CHECK(ts_stop(&a) == 0); /* counter off, then on again */
+    CHECK(ts_start(&a, TS_MODE_STEPS_ONLY) == 0);
+    set_count(mem32(0x360) + 5); /* the DMP counts on from its own value */
+    CHECK(steps_of(&a) == 55);
+
+    chip_reset(); /* power loss, then the program is loaded again */
+    CHECK(steps_of(&a) == 55);
+    set_count(mem32(0x360) + 1);
+    CHECK(steps_of(&a) == 56);
+
+    dev_new(&b); /* HAL restart, the DMP still runs */
+    CHECK(ts_start(&b, TS_MODE_STEPS_ONLY) == 0);
+    CHECK(steps_of(&b) == 56);
+}
+
 /* ts_stop() in a new process, over a DMP that was left running. */
 static void test_stop_left_running(void)
 {
@@ -589,6 +613,7 @@ int main(void)
     test_adoption();
     test_reset_stop_sleep();
     test_stop_left_running();
+    test_restart_keeps_total();
     test_faults();
     test_read_repairs();
     unlink(image_path);

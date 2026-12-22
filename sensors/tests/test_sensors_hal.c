@@ -441,7 +441,7 @@ static void scenario_start_failure(void)
     clear();
     act(10, 1);
     CHECK(has("ts_start 1 rc=-5") && has(WOKE));
-    tick(0);
+    tick(50000000LL); /* the chip has just been woken */
     CHECK(event_of(SENSOR_TYPE_ACCELEROMETER) && !event_of(SENSOR_TYPE_STEP_COUNTER));
     CHECK(g_reads == 0);
     clear();
@@ -597,7 +597,7 @@ static void scenario_accel_first_real(void)
     open_dev();
     act(7, 1);
     CHECK(g_regs[0][0x03] == 0 && g_regs[1][0x11] == 0 && g_ts.total == 1234);
-    tick(0);
+    tick(50000000LL);
     CHECK(event_of(SENSOR_TYPE_ACCELEROMETER));
     act(10, 1);
     CHECK((g_regs[0][0x03] & 0x80) && g_regs[1][0x11] == 4);
@@ -608,6 +608,23 @@ static void scenario_accel_first_real(void)
 #endif
 
 #ifndef REAL_TS
+/* The chip is configured, or reset, right before the next sampling pass. */
+static void scenario_settle(void)
+{
+    static const int ops[][2] = { {7, 1}, {10, 1}, {8, 1}, {10, 0} };
+    unsigned i;
+
+    setup();
+    for (i = 0; i < sizeof(ops) / sizeof(ops[0]); i++) {
+        act(ops[i][0], ops[i][1]);
+        tick(0);
+        CHECK(!event_of(SENSOR_TYPE_ACCELEROMETER));
+        CHECK(!event_of(SENSOR_TYPE_GYROSCOPE));
+        tick(50000000LL);
+        CHECK(event_of(SENSOR_TYPE_ACCELEROMETER));
+    }
+}
+
 static int g_change_after;
 
 static void on_wait(void)
@@ -656,7 +673,7 @@ int main(int argc, char **argv)
         { "events", scenario_events }, { "start_failure", scenario_start_failure },
         { "read_failure", scenario_read_failure }, { "reopen", scenario_reopen },
         { "adopt", scenario_adopt }, { "left_running", scenario_left_running },
-        { "poll", scenario_poll },
+        { "poll", scenario_poll }, { "settle", scenario_settle },
 #endif
     };
     for (unsigned i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
