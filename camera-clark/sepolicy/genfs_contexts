@@ -29,3 +29,22 @@ genfscon sysfs /devices/platform/leds                                    u:objec
 genfscon sysfs /devices/leds                                             u:object_r:sysfs_leds:s0
 genfscon sysfs /devices/soc.0/qpnp-flash-led                             u:object_r:sysfs_leds:s0
 genfscon sysfs /devices/soc.0/qcom,camera-flash                          u:object_r:sysfs_leds:s0
+# Hill flash, one entry per parameter. Entries match by prefix: hill_nvm_force
+# needs its own, or it would take the label of hill_nvm.
+genfscon sysfs /module/msm_flash/parameters/hill_stage                   u:object_r:sysfs_talkman_hill:s0
+genfscon sysfs /module/msm_flash/parameters/hill_win_mode                u:object_r:sysfs_talkman_hill:s0
+genfscon sysfs /module/msm_flash/parameters/hill_nvm_dump                u:object_r:sysfs_talkman_hill:s0
+genfscon sysfs /module/msm_flash/parameters/hill_nvm                     u:object_r:sysfs_talkman_hill:s0
+genfscon sysfs /module/msm_flash/parameters/hill_nvm_force               u:object_r:sysfs:s0
+genfscon sysfs /module/msm_flash/parameters/hill_win_table               u:object_r:sysfs_talkman_hill:s0
+genfscon sysfs /module/msm_flash/parameters/flash_cap_ma_total           u:object_r:sysfs_talkman_hill:s0
+genfscon sysfs /module/msm_flash/parameters/hill_win_ms                  u:object_r:sysfs_talkman_hill:s0
+genfscon sysfs /module/msm_flash/parameters/hill_win_torch_level         u:object_r:sysfs_talkman_hill:s0
+genfscon sysfs /module/msm_flash/parameters/hill_win_prime               u:object_r:sysfs_talkman_hill:s0
+genfscon sysfs /module/msm_flash/parameters/flash_sof_sync               u:object_r:sysfs_talkman_hill:s0
+genfscon sysfs /module/msm_flash/parameters/hill_win_require_nvm         u:object_r:sysfs_talkman_hill:s0
+genfscon sysfs /module/msm_flash/parameters/hill_win_ack                 u:object_r:sysfs_talkman_hill:s0
+genfscon sysfs /module/hill/parameters/max_level                         u:object_r:sysfs_talkman_hill:s0
+genfscon sysfs /module/msm_flash/parameters/hill_win_target              u:object_r:sysfs_talkman_hill_target:s0
+genfscon sysfs /module/msm_flash/parameters/hill_win_status              u:object_r:sysfs_talkman_hill_status:s0
+genfscon sysfs /module/msm_flash/parameters/hill_win_mix                 u:object_r:sysfs_talkman_hill_status:s0

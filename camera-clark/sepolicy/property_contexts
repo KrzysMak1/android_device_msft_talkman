@@ -18,5 +18,6 @@ persist.camera.tnr.video                      u:object_r:vendor_talkman_camera_p
 persist.camera.talkman.afroimap               u:object_r:vendor_talkman_camera_prop:s0 exact string
 persist.camera.talkman.                       u:object_r:vendor_talkman_camera_prop:s0 prefix string
 persist.vendor.camera.talkman.re16.           u:object_r:vendor_talkman_camera_prop:s0 prefix string
+persist.vendor.camera.talkman.re16.hillapply  u:object_r:vendor_talkman_camera_hill_prop:s0 exact string
 vendor.camera.talkman.streaming               u:object_r:vendor_talkman_camera_stream_prop:s0 exact bool
 vendor.camera.talkman.arcboost                u:object_r:vendor_talkman_camera_boost_prop:s0 exact bool
