@@ -25,7 +25,17 @@ They are not extra chips.
 ## Evidence from the 19.1 Talkman baseline (2026-11-01)
 
 The handset results below refer to 19.1 (`f076a41`), not to a tested 24.0 ROM.
-This port uses the same HAL source. Recheck all paths on an actual 24.0 boot.
+This experimental port starts from the 19.1 HAL. It is not a superset of
+the original 24.0 HAL at `7315bed`: it omits that implementation’s persisted
+hard/soft-iron magnetometer calibration, stationary gyro bias estimation and
+light sensor auto-ranging. The original 24.0 branch retains those features.
+Compare both HALs on the same handset before promoting this variant.
+
+For its raw AK09912 event, this variant leaves the signed, scaled axes unchanged.
+It reports LOW for a finite nonzero vector, not MEDIUM or calibrated accuracy;
+a zero or nonfinite vector is UNRELIABLE. As before, a not-ready or overflow
+frame generates no event. This does not establish compass precision or a
+working heading on 24.0.
 
 The selected compatibility DTB previously omitted both AP sensor controllers,
 despite this HAL being installed. The verified compatibility snapshot now
