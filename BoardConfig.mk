@@ -261,6 +261,7 @@ BOARD_SEPOLICY_DIRS += $(DEVICE_PATH)/display/sepolicy-patched
 endif
 ifeq ($(TALKMAN_LIVEDISPLAY),true)
 BOARD_SEPOLICY_DIRS += $(DEVICE_PATH)/display/sepolicy-livedisplay
+endif
 # LineageOS Charging control, off by default (device.mk). Do not use
 # battery/charging_enabled: it suspends the USB and DC inputs. The path must be
 # set, otherwise the HAL's own fallback list includes that node.
