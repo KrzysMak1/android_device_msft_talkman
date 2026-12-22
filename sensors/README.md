@@ -96,6 +96,15 @@ From the device tree, run `python3 sensors/check-product.py /path/to/selected.dt
 with `fdtget` from the device-tree-compiler package available on PATH. It
 checks the actual compiled DTB, Android init ownership and product metadata.
 
+To validate this device's sensor feature declarations, run
+`python3 sensors/check-feature-xml.py --frameworks-native /path/to/frameworks/native`.
+The test evaluates the device Make recipe and reads the actual feature XMLs
+from the pinned R1 checkout. Do not advertise a step counter or detector:
+this AP HAL provides neither type, and the R1 sensor service does not add
+one in software. [The 19.1 hardware report](https://github.com/KrzysMak1/talkman-port-notes/blob/c886b756f8826f287242146bcd917c48a3765181/android-19-port/RAPORT-SPRZETU-12L-20261203.md#L134-L146)
+also records step counting as unsupported. Omitting these declarations does
+not implement a pedometer or remove physical acceleration measurements.
+
 On a running 24.0 image, `adb shell dumpsys sensorservice` should list the
 Talkman sensors and their types. Record actual changes in a sensor logger
 while rotating the phone, changing ambient light and covering the proximity
