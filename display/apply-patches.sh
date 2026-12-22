@@ -5,10 +5,12 @@
 # Then build with TALKMAN_DISPLAY_PATCHES=true (docs/port/display.md).
 set -uo pipefail
 here=$(cd -- "$(dirname -- "$0")" && pwd)
+# camera-clark/apply-patches.sh reuses this loop with its own patch directory.
+patches=${TALKMAN_PATCH_DIR:-$here/patches}
 cd "${1:?usage: $0 <lineage-24.0 tree>}" || exit 1
 rc=0
 while IFS= read -r p; do
-	dir=$(dirname "${p#"$here"/patches/}")
+	dir=$(dirname "${p#"$patches"/}")
 	name=$dir/$(basename "$p")
 	if git -C "$dir" apply -R --check "$p" 2>/dev/null; then
 		echo "DONE  $name"
@@ -18,5 +20,5 @@ while IFS= read -r p; do
 		echo "FAIL  $name"
 		rc=1
 	fi
-done < <(find "$here/patches" -name '*.patch' | sort)
+done < <(find "$patches" -name '*.patch' | sort)
 exit $rc
