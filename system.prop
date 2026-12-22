@@ -124,6 +124,15 @@ persist.dbg.allow_ims_off=1
 # Properties for Surfaceflinger: AOSP default durations for a single 60 Hz
 # mode (about two frames less touch latency than the old 27.6 ms values).
 debug.sf.use_phase_offsets_as_durations=1
+# SurfaceFlinger 5.5 ms, app 15.5 ms: one vsync for both, from the Lumia 950
+# measurements on 19.1 (Android 12L). Not measured on Android 17; delete the
+# six lines if frames are missed.
+debug.sf.late.sf.duration=5500000
+debug.sf.late.app.duration=15500000
+debug.sf.early.sf.duration=5500000
+debug.sf.early.app.duration=15500000
+debug.sf.earlyGl.sf.duration=5500000
+debug.sf.earlyGl.app.duration=15500000
 
 # lmkd: PSI monitors with the new strategy. Never set use_psi=false or
 # use_minfree_levels=true here: lmkd would ask for memcg v1, exit and the
