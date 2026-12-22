@@ -72,7 +72,7 @@ all: ; @echo $(PRODUCT_PACKAGE_OVERLAYS)
         def body(key):
             return dump.split('/'+key+'\n', 1)[1].split('resource ', 1)[0]
         for key in KEYS-{'config_availableColorModes'}:
-            value = 'false' if key == 'config_setColorTransformAccelerated' else 'true'
+            value = 'true' if key == 'config_nightDisplayAvailable' else 'false'
             if '() '+value not in body(key):
                 raise SystemExit(f'wrong effective value for {key}: {body(key)}')
         modes = body('config_availableColorModes')

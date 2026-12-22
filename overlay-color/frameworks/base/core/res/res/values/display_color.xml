@@ -3,9 +3,11 @@
 <resources>
     <!-- HWC1 requests client composition for nonidentity color matrices. -->
     <bool name="config_setColorTransformAccelerated">false</bool>
-    <!-- Preserve the existing toggles independently of the HWC capability claim. -->
+    <!-- Night Light works without the capability above. -->
     <bool name="config_nightDisplayAvailable">true</bool>
-    <bool name="config_reduceBrightColorsAvailable">true</bool>
+    <!-- Extra dim gives a black screen without it: ColorDisplayService never builds
+         its matrix. display/overlay-patched turns it on again with the framework fix. -->
+    <bool name="config_reduceBrightColorsAvailable">false</bool>
     <!-- Only the two framework modes offered by the 19.1 Talkman product. -->
     <integer-array name="config_availableColorModes">
         <item>0</item> <!-- Natural -->
