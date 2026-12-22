@@ -19,7 +19,7 @@ def verify_stage(stage):
     digest = hashlib.sha256()
     for path, name in zip(files, names):
         digest.update(name + hashlib.sha256(path.read_bytes()).digest())
-    if digest.hexdigest() != "594175205478057e7816e5802d257e5f069f35091589ef55dfb1ed06f7d7cfc3":
+    if digest.hexdigest() != "063c22a6433736446236b212faba852971c68174ff4f7b8d42609e712a6ed732":
         raise ValueError("staged public sources do not match the reviewed pin and compatibility patch")
 
 

@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import sys
 from inputs import owner_include, source_list, verify_stage
+from platform_flags import lineage_cp2a
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--stage", required=True, type=Path)
@@ -68,12 +69,19 @@ if not (resource/"include/stddef.h").is_file() or not (toolchain/"android_libc++
     parser.error("compiler resource headers or matching ARM platform libc++ configuration are missing")
 if not (toolchain/"include/c++/v1/__config").is_file():
     parser.error("matching platform libc++ common headers are missing")
+platform = a.profile == "lineage-cp2a"
+try:
+    common_flags, cpp_flags, target_flags, late_flags = lineage_cp2a(android) if platform else ([], [], [], [])
+except (OSError, ValueError) as exc:
+    parser.error(str(exc))
+# Platform Android.mk modules set neither LOCAL_SDK_VERSION nor LOCAL_MIN_SDK_VERSION.
+# Make's current-platform target suffix is 10000 (core/binary.mk); not the OS targetSdk.
+target_triple = "armv7a-linux-androideabi" + ("10000" if platform else "37")
 os.umask(0o077)
 a.out.mkdir(mode=0o700, exist_ok=False)
 print(f"Profile: {a.profile}; {c_std}/{cpp_std}; platform libc++ {revision}; "
-      f"Clang {clang_version[1]}; LLD {linker_version[1] if linker_version else 'not requested'}")
-basic = [clang, "-resource-dir=" + str(resource), "--target=armv7a-linux-androideabi37",
-         "-fPIC", "-nostdinc", "-Wall", "-Wextra"]
+      f"Clang {clang_version[1]}; LLD {linker_version[1] if linker_version else 'not requested'}; target {target_triple}")
+basic = [clang, "-resource-dir=" + str(resource), "--target=" + target_triple, "-fPIC", "-nostdinc"]
 system_c = [resource/"include", android/"bionic/libc/include", android/"bionic/libc/kernel/uapi/asm-arm",
             android/"bionic/libc/kernel/uapi", android/"bionic/libc/kernel/android/uapi"]
 system_cxx = [toolchain/"android_libc++/platform/arm/include/c++/v1", toolchain/"include/c++/v1"]
@@ -100,7 +108,12 @@ families = [(q/"stack/mm-camera-interface", ["-DVENUS_PRESENT"], "c", 6,
              "-D__ANDROID_VNDK__", "-D__ANDROID_VENDOR__"], "c", 1, "libtalkman_sensor_ack",
              {"talkman_sensor_ack_latest_v1"})]
 def compile_one(path, label, cpp, flags, prefix=""):
-    cmd = basic.copy()
+    cmd = basic + common_flags + (cpp_flags if cpp else []) + target_flags
+    if platform and cpp:
+        cmd += ["-fno-rtti"]  # build/make core/binary.mk default
+    cmd += ["-Wall", "-Wextra"]
+    if cpp:
+        cmd += ["-Wno-unused-parameter", "-Wno-unreachable-code-loop-increment"]  # donor HAL module
     for header in (system_cxx if cpp else []) + system_c:
         cmd += ["-isystem", str(header)]
     for header in incs + (cxx_incs if cpp else []):
@@ -108,7 +121,7 @@ def compile_one(path, label, cpp, flags, prefix=""):
     if private_include and path == q/"HAL3/QCamera3Channel.cpp":
         cmd += ["-iquote", str(private_include)]
     out = a.out / (prefix + path.stem + ".o")
-    cmd += ["-D_ANDROID_", *flags, "-std=" + (cpp_std if cpp else c_std),
+    cmd += ["-D_ANDROID_", *flags, *late_flags, "-std=" + (cpp_std if cpp else c_std),
             "-MD", "-MF", str(out.with_suffix(".d")), "-c", str(path), "-o", str(out)]
     result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     out.with_suffix(".log").write_bytes(result.stdout)

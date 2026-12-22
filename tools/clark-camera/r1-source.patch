@@ -157,3 +157,9 @@
 @@ -2670 +2670 @@
 -                (uint32_t)(subsecTime.length() + 1), (void *)subsecTime.string());
 +                (uint32_t)(subsecTime.length() + 1), (void *)subsecTime.c_str());
+diff --git a/camera/QCamera2/stack/mm-camera-interface/src/mm_camera_stream.c b/camera/QCamera2/stack/mm-camera-interface/src/mm_camera_stream.c
+--- a/camera/QCamera2/stack/mm-camera-interface/src/mm_camera_stream.c
++++ b/camera/QCamera2/stack/mm-camera-interface/src/mm_camera_stream.c
+@@ -763 +763 @@
+-                snprintf(my_obj->cmd_thread.threadName, THREAD_NAME_SIZE, "CAM_StrmAppData");
++                snprintf(my_obj->cmd_thread.threadName, THREAD_NAME_SIZE, "CAM_StrmAppDat");
