@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the wired playback mixer graphs offline; no ALSA or phone access."""
+"""Check wired playback and combined speaker/SCO PCM routes offline."""
 import argparse
 from pathlib import Path
 import xml.etree.ElementTree as ET
@@ -50,9 +50,26 @@ def check_audio(directory, kernel=None):
             require(controls(f'{stream} {dev}') == {f'{be} Audio Mixer MultiMedia{fe}': '1'}, f'{stream}: wrong {dev} route')
             if driver is not None:
                 require(f'{{"{be} Audio Mixer", "MultiMedia{fe}", "MM_DL{fe}"}}' in driver, f'{stream}: absent kernel DAPM leg {be}')
+    # The 24 MSM8992 CAF HAL appends this product's literal backend suffix to
+    # a single PCM usecase, even though it enables the two endpoints separately.
+    sco = backend['SND_DEVICE_OUT_SPEAKER_AND_BT_SCO']
+    require(sco['interface'] == 'QUAT_MI2S_RX-and-SEC_AUX_PCM_RX', 'unexpected combined SCO interface')
+    for stream, fe in (('low-latency-playback', 5), ('audio-ull-playback', 3), ('deep-buffer-playback', 1)):
+        combo = f"{stream} {sco['backend']}"
+        bt_leg = {f'SEC_AUX_PCM_RX Audio Mixer MultiMedia{fe}': '1'}
+        speaker_leg = {f'QUAT_MI2S_RX Audio Mixer MultiMedia{fe}': '1'}
+        require(controls(f'{stream} bt-sco') == bt_leg, f'{stream}: SCO-only output changed')
+        if combo not in graph:
+            errors.append(f'missing combined PCM mixer path: {combo}')
+        else:
+            require(controls(combo) == {**speaker_leg, **bt_leg},
+                    f'{combo}: expected only speaker and SCO on this frontend')
+        if driver is not None:
+            require(f'{{"SEC_AUX_PCM_RX Audio Mixer", "MultiMedia{fe}", "MM_DL{fe}"}}' in driver,
+                    f'{combo}: absent kernel DAPM leg SEC_AUX_PCM_RX')
     if errors:
         raise SystemExit('\n'.join(errors))
-    print(f'PASS: {len(streams)} playback graphs, mono amp and backend selection (static, not on hardware)')
+    print(f'PASS: {len(streams)} wired and 3 combined SCO playback graphs (static, not on hardware)')
 
 
 if __name__ == '__main__':
