@@ -1,0 +1,5 @@
+# Installed only with TALKMAN_CHARGING_CONTROL=true. The Lineage health HAL runs
+# as system and writes this one node (1 charge, 0 hold the cell, inputs stay on).
+on fs
+    chown system system /sys/class/power_supply/battery/battery_charging_enabled
+    chmod 0664 /sys/class/power_supply/battery/battery_charging_enabled

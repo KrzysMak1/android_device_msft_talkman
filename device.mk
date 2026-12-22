@@ -609,6 +609,15 @@ PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/wifi/WCNSS_qcom_cfg.ini:$(TARGET_COPY_OUT_VENDOR)/firmware/wlan/qca_cld/WCNSS_qcom_cfg.ini \
     $(LOCAL_PATH)/wifi/WCNSS_qcom_cfg.ini:$(TARGET_COPY_OUT_SYSTEM)/etc/firmware/wlan/qca_cld/WCNSS_qcom_cfg.ini
 
+# LineageOS Charging control (Settings > Battery), off unless the build is run
+# with TALKMAN_CHARGING_CONTROL=true. It writes only battery_charging_enabled,
+# which holds the cell and leaves the USB and DC inputs on (BoardConfig.mk).
+ifeq ($(TALKMAN_CHARGING_CONTROL),true)
+PRODUCT_PACKAGES += vendor.lineage.health-service.default
+PRODUCT_COPY_FILES += \
+    $(LOCAL_PATH)/rootdir/etc/init.talkman.chargingcontrol.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/init.talkman.chargingcontrol.rc
+endif
+
 $(call inherit-product-if-exists, hardware/qcom/msm8994/msm8992.mk)
 $(call inherit-product-if-exists, vendor/qcom/gpu/msm8994/msm8994-gpu-vendor.mk)
 
