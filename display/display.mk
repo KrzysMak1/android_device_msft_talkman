@@ -1,4 +1,4 @@
-# Lumia 950 display colour and LiveDisplay options. See docs/port/display.md.
+# Lumia 950 display colour, LiveDisplay and Vulkan options. See docs/port/display.md.
 # All are environment variables, off by default; BoardConfig.mk reads them too.
 
 # Set only after display/apply-patches.sh patched frameworks/base and Settings.
@@ -19,4 +19,14 @@ $(call soong_config_set_bool,livedisplay_sysfs,enable_dcc,true)
 
 PRODUCT_PACKAGES += \
     vendor.lineage.livedisplay-service.sysfs
+endif
+
+# Vulkan 1.0 checks in vulkan/ (on the system partition). The driver and the
+# feature files are there without this.
+ifeq ($(TALKMAN_VULKAN_TESTS),true)
+PRODUCT_PACKAGES += \
+    talkman-vk-probe \
+    talkman-vk-caps \
+    talkman-vk-clear \
+    talkman-vk-tri
 endif

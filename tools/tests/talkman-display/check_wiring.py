@@ -23,7 +23,8 @@ def guarded(text, variable):
 
 mk = read('display/display.mk')
 for var, word in (('TALKMAN_DISPLAY_PATCHES', 'colour_hw'),
-                  ('TALKMAN_LIVEDISPLAY', 'livedisplay-service')):
+                  ('TALKMAN_LIVEDISPLAY', 'livedisplay-service'),
+                  ('TALKMAN_VULKAN_TESTS', 'talkman-vk-')):
     check(word in mk and word not in guarded(mk, var), word + ' only with ' + var)
     check(not re.search(r'^\s*%s\s*[:?]?=' % var,
                         read('device.mk') + read('BoardConfig.mk') + mk, re.M),
