@@ -22,9 +22,11 @@ LOCAL_C_INCLUDES := $(LOCAL_PATH)/../QCamera2 $(LOCAL_PATH)/../QCamera2/HAL3 \
     $(LOCAL_PATH)/../QCamera2/util frameworks/native/include/media/hardware \
     $(LOCAL_PATH)/../mm-image-codec/qomx_core $(LOCAL_PATH)/../mm-image-codec/qexif \
     frameworks/native/include/media/openmax system/media/camera/include \
-    hardware/qcom/media/msm8974/libstagefrighthw hardware/qcom/display/msm8994/libgralloc \
-    hardware/qcom/display/msm8994/libqdutils
-LOCAL_HEADER_LIBRARIES := generated_kernel_headers
-LOCAL_SHARED_LIBRARIES := liblog libutils libcutils libcamera_client libhardware \
+    hardware/qcom-caf/msm8994/media/libstagefrighthw frameworks/av/camera/include \
+    system/media/private/camera/include
+LOCAL_HEADER_LIBRARIES := display_headers generated_kernel_headers media_plugin_headers
+# libcamera_client is a system library; same handling as the HAL.
+LOCAL_SRC_FILES += ../../../../../frameworks/av/camera/CameraMetadata.cpp
+LOCAL_SHARED_LIBRARIES := liblog libutils libcutils libbinder libhardware \
     libui libcamera_metadata libmmcamera_interface
 include $(BUILD_EXECUTABLE)

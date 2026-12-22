@@ -14,6 +14,7 @@ LOCAL_SRC_FILES := qomx_core.c
 
 LOCAL_MODULE := libqomx_core
 LOCAL_SHARED_LIBRARIES := libcutils libdl liblog
+LOCAL_HEADER_LIBRARIES := libutils_headers
 LOCAL_VENDOR_MODULE := true
 
 LOCAL_32_BIT_ONLY := $(BOARD_QTI_CAMERA_32BIT_ONLY)

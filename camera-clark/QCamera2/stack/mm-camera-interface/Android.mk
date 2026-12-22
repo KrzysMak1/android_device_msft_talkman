@@ -19,7 +19,7 @@ LOCAL_CFLAGS += -D_ANDROID_
 LOCAL_C_INCLUDES := \
     $(LOCAL_PATH)/inc \
     $(LOCAL_PATH)/../common \
-    hardware/qcom/media/msm8974/mm-core/inc \
+    hardware/qcom-caf/msm8994/media/mm-core/inc \
     system/media/camera/include
 
 
