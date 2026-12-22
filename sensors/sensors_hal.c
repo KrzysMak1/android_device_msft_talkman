@@ -29,10 +29,13 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/system_properties.h>
 #include <time.h>
 #include <unistd.h>
 
 #include <hardware/sensors.h>
+
+#include "talkman_steps.h"
 
 #define I2C4_PATH "/dev/i2c-4"
 #define I2C7_PATH "/dev/i2c-7"
@@ -51,7 +54,13 @@
 #define HANDLE_ACCEL 7
 #define HANDLE_GYRO 8
 #define HANDLE_TEMP 9
-#define N_SENSORS 9
+#define HANDLE_STEPS 10
+#define N_SENSORS 10
+
+#define STEPS_PROPERTY "persist.vendor.sensors.talkman.steps"
+#define STEPS_PERIOD_NS 1000000000LL
+#define STEPS_MAX_BACKOFF_NS 60000000000LL
+#define IMU_AG_MASK ((1 << HANDLE_ACCEL) | (1 << HANDLE_GYRO))
 
 /* OEM measurements: binary Hall state and internal die temperature. */
 #define TYPE_HALL_FRONT (SENSOR_TYPE_DEVICE_PRIVATE_BASE + 1)
@@ -68,6 +77,8 @@
 #define IMU_ICM 1
 
 #define ICM_REG_WHO 0x00
+#define ICM_REG_USER_CTRL 0x03
+#define ICM_USER_CTRL_DMP_EN 0x80
 #define ICM_REG_LP_CONFIG 0x05
 #define ICM_REG_PWR_MGMT_1 0x06
 #define ICM_REG_PWR_MGMT_2 0x07
@@ -292,6 +303,25 @@ static const struct sensor_t k_gyro = {
     .flags = SENSOR_FLAG_CONTINUOUS_MODE,
 };
 
+/* Listed only with STEPS_PROPERTY set and a usable DMP program file. */
+static const struct sensor_t k_steps = {
+    .name = "ICM-206xx Step Counter",
+    .vendor = "TDK InvenSense",
+    .version = 1,
+    .handle = HANDLE_STEPS,
+    .type = SENSOR_TYPE_STEP_COUNTER,
+    .maxRange = 4294967295.0f,
+    .resolution = 1.0f,
+    .power = 0.1f,
+    .minDelay = 0,
+    .fifoReservedEventCount = 0,
+    .fifoMaxEventCount = 0,
+    .stringType = SENSOR_STRING_TYPE_STEP_COUNTER,
+    .requiredPermission = "android.permission.ACTIVITY_RECOGNITION",
+    .maxDelay = 0,
+    .flags = SENSOR_FLAG_ON_CHANGE_MODE,
+};
+
 static int g_i2c4 = -1;
 static int g_i2c7 = -1;
 static int g_enabled;
@@ -321,6 +351,19 @@ static int g_accel_calibrated;
 static int g_accel_calibration_loaded;
 static struct sensor_t g_list[N_SENSORS];
 static int g_list_n;
+
+/* Step counter. g_have_steps stays 0 unless the feature is active. */
+static struct ts_dev g_ts;
+static int g_steps_image;       /* property set and program file loaded */
+static int g_have_steps;
+static int g_ts_mode = -1;      /* enum ts_mode last started, -1: none */
+static int g_dmp_may_run;       /* DMP may run although g_ts says it does not */
+static int g_imu_fallback;      /* woken for accel/gyro while the DMP is out */
+static int64_t g_backoff_ns;    /* 0: no failure since the last good read */
+static int64_t g_retry_ns;      /* no ts_start before this time */
+static int g_ts_fail_logged;
+static int g_have_count;
+static uint64_t g_last_count;
 
 static sensors_event_t g_q[QMAX];
 static int g_qhead;
@@ -352,6 +395,8 @@ static int64_t mono_ns(void)
 static int handle_index(int handle)
 {
     if (handle >= HANDLE_MAG && handle <= HANDLE_TEMP)
+        return handle;
+    if (handle == HANDLE_STEPS && g_have_steps)
         return handle;
     return -1;
 }
@@ -885,6 +930,73 @@ static int imu_icm_wake(void)
     return gyro_rc == 0 && accel_rc == 0 && read_rc == 0 && config == 0x01 && bank_ok;
 }
 
+/* Bus access for talkman_steps.c, which selects the register bank itself. */
+static int ts_bus_write(void *ctx, uint8_t reg, const uint8_t *data, size_t len)
+{
+    uint8_t buf[1 + 256];
+    (void)ctx;
+    if (len > sizeof(buf) - 1)
+        return -EINVAL;
+    buf[0] = reg;
+    memcpy(buf + 1, data, len);
+    return i2c_xfer(g_i2c4, IMU_ADDR, 0, buf, (uint16_t)(len + 1));
+}
+
+static int ts_bus_read(void *ctx, uint8_t reg, uint8_t *data, size_t len)
+{
+    (void)ctx;
+    if (len > UINT16_MAX)
+        return -EINVAL;
+    return i2c_read_regs(g_i2c4, IMU_ADDR, reg, data, (uint16_t)len);
+}
+
+static void ts_bus_sleep_ms(void *ctx, unsigned ms)
+{
+    (void)ctx;
+    usleep(ms * 1000);
+}
+
+/* Read the property once and check the program file. No bus access. */
+static void load_steps_image(void)
+{
+    static const struct ts_bus bus = {
+        .write = ts_bus_write,
+        .read = ts_bus_read,
+        .sleep_ms = ts_bus_sleep_ms,
+    };
+    static int done;
+    char value[PROP_VALUE_MAX] = "";
+    int rc;
+
+    if (done)
+        return;
+    done = 1;
+    __system_property_get(STEPS_PROPERTY, value);
+    if (strcmp(value, "1") != 0 && strcmp(value, "true") != 0)
+        return;
+    ts_init(&g_ts, &bus);
+    rc = ts_load_image_file(&g_ts, TS_IMAGE_PATH);
+    if (rc != 0) {
+        ALOGE("No step counter: %s: %s", TS_IMAGE_PATH, strerror(-rc));
+        return;
+    }
+    g_steps_image = 1;
+}
+
+/* A HAL restart can find the counter still running. imu_icm_wake() would
+ * overwrite its configuration, so identify the part without it then.
+ */
+static int imu_dmp_running(void)
+{
+    uint8_t who = 0, ctrl = 0;
+
+    return imu_icm_bank(ICM_BANK0)
+        && i2c_read_regs(g_i2c4, IMU_ADDR, ICM_REG_WHO, &who, 1) == 0
+        && who == ICM_WHO_TALKMAN
+        && i2c_read_regs(g_i2c4, IMU_ADDR, ICM_REG_USER_CTRL, &ctrl, 1) == 0
+        && (ctrl & ICM_USER_CTRL_DMP_EN);
+}
+
 static int imu_try_icm(float *ax, float *ay, float *az)
 {
     uint8_t who = 0, raw[6];
@@ -923,6 +1035,11 @@ static int imu_probe(void)
     ALOGI("IMU 0x68 WHO=%02x PWR_MGMT_1=%02x (ICM-206xx, not BMI160)",
           who, pwr1);
 
+    if (g_steps_image && imu_dmp_running()) {
+        ALOGI("IMU map=ICM206xx, step counter already running");
+        g_dmp_may_run = 1;
+        return IMU_ICM;
+    }
     if (imu_try_icm(&ax, &ay, &az)) {
         ALOGI("IMU map=ICM206xx accel=%.2f %.2f %.2f", ax, ay, az);
         return IMU_ICM;
@@ -935,6 +1052,116 @@ static void imu_enable(void)
 {
     if (g_imu_kind == IMU_ICM)
         imu_icm_wake();
+}
+
+/* Stop the DMP if it runs, or may run. */
+static void ts_stop_locked(void)
+{
+    int rc = ts_stop(&g_ts);
+
+    if (rc != 0)
+        ALOGE("step counter stop failed: %s", strerror(-rc));
+    else
+        g_dmp_may_run = 0;
+}
+
+/* The counter is waiting for a retry: accel and gyro go on without the DMP. */
+static void imu_fallback_locked(void)
+{
+    if (g_enabled & IMU_AG_MASK) {
+        ts_stop_locked();
+        imu_icm_wake();
+        g_imu_fallback = 1;
+    } else if (g_imu_fallback) {
+        ts_imu_sleep(&g_ts);
+        g_imu_fallback = 0;
+    }
+}
+
+static void ts_failed_locked(const char *what, int rc)
+{
+    if (!g_ts_fail_logged) {
+        ALOGE("step counter %s failed: %s (retrying)", what, strerror(-rc));
+        g_ts_fail_logged = 1;
+    }
+    g_ts_mode = -1;
+    g_dmp_may_run = 1;
+    g_backoff_ns = g_backoff_ns ? g_backoff_ns * 2 : STEPS_PERIOD_NS;
+    if (g_backoff_ns > STEPS_MAX_BACKOFF_NS)
+        g_backoff_ns = STEPS_MAX_BACKOFF_NS;
+    /* Half a tick early, so that the tick at that time is not just missed. */
+    g_retry_ns = now_ns() + g_backoff_ns - STEPS_PERIOD_NS / 2;
+    /* The failed attempt may have left the chip reset or half configured. */
+    imu_fallback_locked();
+}
+
+/* With the step counter active, the only place that sets the IMU state. */
+static void imu_apply_locked(void)
+{
+    int rc;
+
+    if (g_enabled & (1 << HANDLE_STEPS)) {
+        enum ts_mode mode = TS_MODE_STEPS_ONLY;
+        if (g_enabled & (1 << HANDLE_GYRO))
+            mode = TS_MODE_SHARED_GYRO;
+        else if (g_enabled & (1 << HANDLE_ACCEL))
+            mode = TS_MODE_SHARED_ACCEL;
+        if (g_ts_mode == (int)mode)
+            return;
+        if (now_ns() < g_retry_ns) {
+            imu_fallback_locked();
+            return;
+        }
+        rc = ts_start(&g_ts, mode);
+        if (rc != 0) {
+            ts_failed_locked("start", rc);
+            return;
+        }
+        g_ts_mode = mode;
+        g_dmp_may_run = 0;
+        g_imu_fallback = 0;
+        return;
+    }
+
+    g_ts_mode = -1;
+    g_imu_fallback = 0;
+    if (g_ts.running || g_dmp_may_run)
+        ts_stop_locked();
+    if (g_enabled & IMU_AG_MASK) {
+        imu_icm_wake();
+    } else {
+        rc = ts_imu_sleep(&g_ts);
+        if (rc != 0)
+            ALOGE("IMU sleep failed: %s", strerror(-rc));
+    }
+}
+
+/* Called once a second while the step counter is enabled. */
+static void steps_sample_locked(void)
+{
+    sensors_event_t ev;
+    uint64_t count = 0;
+    int rc;
+
+    if (g_ts_mode < 0 && now_ns() >= g_retry_ns)
+        imu_apply_locked();
+    if (g_ts_mode < 0)
+        return;
+    rc = ts_read(&g_ts, &count);
+    if (rc != 0) {
+        ts_failed_locked("read", rc);
+        return;
+    }
+    g_ts_fail_logged = 0;
+    g_backoff_ns = 0;
+    g_retry_ns = 0;
+    if (g_have_count && count == g_last_count)
+        return;
+    fill_common(&ev, HANDLE_STEPS, SENSOR_TYPE_STEP_COUNTER);
+    ev.u64.step_counter = count;
+    enqueue_locked(&ev);
+    g_last_count = count;
+    g_have_count = 1;
 }
 
 static int imu_read_accel(sensors_event_t *ev)
@@ -993,6 +1220,7 @@ static void ensure_sensor_list(void)
         g_list_n = (int)(sizeof(k_list) / sizeof(k_list[0]));
         return;
     }
+    load_steps_image();
     g_imu_kind = imu_probe();
     g_imu_probed = 1;
     probe_hall_input();
@@ -1011,6 +1239,10 @@ static void ensure_sensor_list(void)
     if (g_imu_kind != IMU_NONE) {
         g_list[g_list_n++] = k_accel;
         g_list[g_list_n++] = k_gyro;
+        if (g_steps_image) {
+            g_list[g_list_n++] = k_steps;
+            g_have_steps = 1;
+        }
     }
 }
 
@@ -1077,6 +1309,10 @@ static void sample_locked(void)
             enqueue_locked(&ev);
         g_next_ns[HANDLE_HALL_BACK] = t + 100000000LL;
     }
+    if ((g_enabled & (1 << HANDLE_STEPS)) && t >= g_next_ns[HANDLE_STEPS]) {
+        steps_sample_locked();
+        g_next_ns[HANDLE_STEPS] = t + STEPS_PERIOD_NS;
+    }
     zpa_sample_locked(t);
 }
 
@@ -1124,7 +1360,13 @@ static int activate(struct sensors_poll_device_t *dev, int handle, int enabled)
             g_zpa_busy = 0;
             g_zpa_saw_busy = 0;
         }
-        if (handle == HANDLE_ACCEL || handle == HANDLE_GYRO)
+        if (handle == HANDLE_STEPS) {
+            g_period_ns[handle] = STEPS_PERIOD_NS;
+            g_have_count = 0;
+            g_backoff_ns = 0; /* asked for again: try now */
+            g_retry_ns = 0;
+        }
+        if (!g_have_steps && (handle == HANDLE_ACCEL || handle == HANDLE_GYRO))
             imu_enable();
     } else {
         g_enabled &= ~(1 << handle);
@@ -1137,6 +1379,9 @@ static int activate(struct sensors_poll_device_t *dev, int handle, int enabled)
         if (handle == HANDLE_HALL_BACK)
             g_have_hall_back = 0;
     }
+    if (g_have_steps && (handle == HANDLE_ACCEL || handle == HANDLE_GYRO ||
+                         handle == HANDLE_STEPS))
+        imu_apply_locked();
     pthread_cond_signal(&g_cv);
     pthread_mutex_unlock(&g_lock);
     ALOGI("activate handle=%d enabled=%d", handle, enabled);
@@ -1157,6 +1402,8 @@ static int set_delay(struct sensors_poll_device_t *dev, int handle,
         period_ns = 5000000;
     if (period_ns > 1000000000LL)
         period_ns = 1000000000LL;
+    if (handle == HANDLE_STEPS)
+        period_ns = STEPS_PERIOD_NS;
     pthread_mutex_lock(&g_lock);
     g_period_ns[handle] = period_ns;
     pthread_mutex_unlock(&g_lock);
@@ -1174,10 +1421,11 @@ static int poll_events(struct sensors_poll_device_t *dev,
     while (g_qcount == 0) {
         struct timespec ts;
         int64_t now = now_ns();
-        int64_t delta = 200000000LL;
+        int64_t delta = g_enabled == (1 << HANDLE_STEPS)
+            ? STEPS_PERIOD_NS : 200000000LL;
         int64_t wake;
         int i;
-        for (i = HANDLE_MAG; i <= HANDLE_TEMP; i++) {
+        for (i = HANDLE_MAG; i <= HANDLE_STEPS; i++) {
             if ((g_enabled & (1 << i)) && g_next_ns[i] > 0) {
                 int64_t d = g_next_ns[i] - now;
                 if (d < delta)
@@ -1244,6 +1492,10 @@ static int close_sensors(struct hw_device_t *dev)
     (void)dev;
     pthread_mutex_lock(&g_lock);
     g_enabled = 0;
+    /* Stop a running counter while the bus is open; its total is kept. */
+    if (g_have_steps && g_ts.running)
+        imu_apply_locked();
+    g_ts_mode = -1;
     if (g_i2c4 >= 0) {
         close(g_i2c4);
         g_i2c4 = -1;
