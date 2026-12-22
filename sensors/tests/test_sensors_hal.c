@@ -140,10 +140,32 @@ static int fake_close(int fd)
     return 0;
 }
 
+/* The volatile step total; "" is unset. Only for an active step counter. */
+static char g_total_prop[92];
+static int g_total_sets;
+
+static void total_name(const char *name)
+{
+    if (strcmp(name, "vendor.sensors.talkman.steps_total") != 0 ||
+        (strcmp(g_prop, "1") != 0 && strcmp(g_prop, "true") != 0))
+        abort();
+}
+
+int __system_property_set(const char *name, const char *value)
+{
+    total_name(name);
+    strcpy(g_total_prop, value);
+    g_total_sets++;
+    return 0;
+}
+
 int __system_property_get(const char *name, char *value)
 {
-    if (strcmp(name, "persist.vendor.sensors.talkman.steps") != 0)
-        abort();
+    if (strcmp(name, "persist.vendor.sensors.talkman.steps") != 0) {
+        total_name(name);
+        strcpy(value, g_total_prop);
+        return (int)strlen(value);
+    }
     strcpy(value, g_prop);
     return (int)strlen(value);
 }
@@ -179,6 +201,12 @@ int ts_load_image_file(struct ts_dev *dev, const char *path)
     return g_load_rc;
 }
 
+void ts_resume(struct ts_dev *dev, const uint64_t *total)
+{
+    if (total != NULL)
+        dev->total = *total;
+}
+
 int ts_start(struct ts_dev *dev, enum ts_mode mode)
 {
     trace("ts_start %d rc=%d\n", mode, g_start_rc);
@@ -208,7 +236,7 @@ int ts_read(struct ts_dev *dev, uint64_t *steps)
     (void)dev;
     g_reads++;
     if (g_read_rc == 0)
-        *steps = g_count;
+        *steps = dev->total = g_count;
     return g_read_rc;
 }
 #else
@@ -576,12 +604,121 @@ static void scenario_accel_first(void)
     CHECK(has("ts_start 1"));
 }
 #else
+static void set_dmp_count(uint32_t v)
+{
+    g_mem[0x360] = (uint8_t)(v >> 24);
+    g_mem[0x361] = (uint8_t)(v >> 16);
+    g_mem[0x362] = (uint8_t)(v >> 8);
+    g_mem[0x363] = (uint8_t)v;
+}
+
+static uint32_t dmp_count(void)
+{
+    return ((uint32_t)g_mem[0x360] << 24) | ((uint32_t)g_mem[0x361] << 16)
+         | ((uint32_t)g_mem[0x362] << 8) | g_mem[0x363];
+}
+
+/* A new HAL process: the property and the chip are what an earlier one left. */
+static void restart(const char *total, int running, uint32_t count)
+{
+    g_prop = "1";
+    strcpy(g_total_prop, total);
+    g_regs[0][0x03] = running ? 0xc0 : 0;
+    g_regs[1][0x50] = 0x08;
+    g_regs[1][0x51] = 0xd0;
+    g_mem[0x8d0] = 0xd8;
+    g_mem[0x8d1] = 0xdc;
+    g_mem[0x8d2] = 0xb8;
+    g_mem[0x8d3] = 0xb0;
+    set_dmp_count(count);
+    load_list();
+    open_dev();
+}
+
+static uint64_t counted(void)
+{
+    const sensors_event_t *e;
+
+    tick(1000000000LL);
+    e = event_of(SENSOR_TYPE_STEP_COUNTER);
+    CHECK(e);
+    return e->u64.step_counter;
+}
+
+static void expect_total(uint64_t total)
+{
+    act(10, 1);
+    CHECK(counted() == total);
+    set_dmp_count(dmp_count() + 2);
+    CHECK(counted() == total + 2);
+}
+
+/* The DMP ran over a reboot: its count is from the last boot. */
+static void scenario_warm_reboot(void)
+{
+    restart("", 1, 1234);
+    expect_total(0);
+    CHECK(g_total_sets >= 1);
+}
+
+static void scenario_warm_reboot_accel(void)
+{
+    restart("", 1, 1234);
+    act(7, 1);
+    CHECK(strcmp(g_total_prop, "0") == 0);
+    expect_total(0);
+}
+
+static void scenario_restart_on(void)
+{
+    restart("1000", 1, 1007);
+    expect_total(1007);
+}
+
+static void scenario_restart_on_accel(void)
+{
+    restart("1000", 1, 1007);
+    act(7, 1);
+    CHECK(strcmp(g_total_prop, "1007") == 0);
+    expect_total(1007);
+}
+
+static void scenario_restart_off(void)
+{
+    restart("1000", 0, 0);
+    expect_total(1000);
+}
+
+/* The chip lost power, or its DMP restarted, while the HAL was away. */
+static void scenario_restart_low(void)
+{
+    restart("1000", 1, 4);
+    expect_total(1000);
+}
+
+static void scenario_total_64bit(void)
+{
+    restart("5000000000", 0, 0);
+    expect_total(5000000000ull);
+}
+
+static void scenario_total_bad(const char *value)
+{
+    restart(value, 1, 1234);
+    expect_total(0);
+}
+
+static void scenario_total_text(void) { scenario_total_bad("12x"); }
+static void scenario_total_sign(void) { scenario_total_bad("-5"); }
+static void scenario_total_huge(void) { scenario_total_bad("18446744073709551616"); }
+
 /* HAL restart with the DMP counting, accelerometer activated first. */
 static void scenario_accel_first_real(void)
 {
     const sensors_event_t *e;
 
     g_prop = "1";
+    strcpy(g_total_prop, "1200");
     g_regs[0][0x03] = 0xc0;
     g_regs[1][0x50] = 0x08;
     g_regs[1][0x51] = 0xd0;
@@ -650,6 +787,29 @@ static void scenario_gyro_scale(void)
     CHECK(e->gyro.z > -10 * rad - 1e-4f && e->gyro.z < -10 * rad + 1e-4f);
 }
 
+static void scenario_total_writes(void)
+{
+    int i;
+
+    setup();
+    act(10, 1);
+    CHECK(g_total_sets == 1); /* marks this boot */
+    tick(0); /* the first event: within a minute of that write */
+    CHECK(g_total_sets == 1);
+    for (i = 0; i < 180; i++) {
+        g_count++;
+        tick(1000000000LL);
+    }
+    CHECK(g_total_sets == 4); /* once a minute while counting */
+    for (i = 0; i < 180; i++)
+        tick(1000000000LL);
+    CHECK(g_total_sets == 4); /* nothing new: nothing written */
+    g_count += 3;
+    tick(1000000000LL);
+    act(10, 0); /* off: the total is kept, and written only if it changed */
+    CHECK(g_total_sets == 5 && strcmp(g_total_prop, "283") == 0);
+}
+
 static void on_wait(void)
 {
     if (g_change_after && g_waits == g_change_after)
@@ -689,6 +849,16 @@ int main(int argc, char **argv)
     static const struct { const char *name; void (*fn)(void); } t[] = {
 #ifdef REAL_TS
         { "accel_first_real", scenario_accel_first_real },
+        { "warm_reboot", scenario_warm_reboot },
+        { "warm_reboot_accel", scenario_warm_reboot_accel },
+        { "restart_on", scenario_restart_on },
+        { "restart_on_accel", scenario_restart_on_accel },
+        { "restart_off", scenario_restart_off },
+        { "restart_low", scenario_restart_low },
+        { "total_64bit", scenario_total_64bit },
+        { "total_text", scenario_total_text },
+        { "total_sign", scenario_total_sign },
+        { "total_huge", scenario_total_huge },
 #else
         { "backoff", scenario_backoff }, { "accel_first", scenario_accel_first },
         { "list", scenario_list }, { "no_image", scenario_no_image },
@@ -696,7 +866,7 @@ int main(int argc, char **argv)
         { "events", scenario_events }, { "start_failure", scenario_start_failure },
         { "read_failure", scenario_read_failure }, { "reopen", scenario_reopen },
         { "adopt", scenario_adopt }, { "left_running", scenario_left_running },
-        { "poll", scenario_poll }, { "settle", scenario_settle }, { "gyro_scale", scenario_gyro_scale },
+        { "poll", scenario_poll }, { "settle", scenario_settle }, { "gyro_scale", scenario_gyro_scale }, { "total_writes", scenario_total_writes },
 #endif
     };
     for (unsigned i = 0; i < sizeof(t) / sizeof(t[0]); i++) {

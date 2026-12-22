@@ -21,6 +21,9 @@ vendor_restricted_prop(vendor_talkman_video_prop)
 
 # Motion sensor step counter switch, read by the passthrough sensors HAL.
 vendor_restricted_prop(vendor_talkman_sensors_prop)
+# Steps counted in this boot, written by the passthrough sensors HAL, which runs
+# in system_server. Public, because a coredomain may not set an internal one.
+vendor_public_prop(vendor_talkman_steps_total_prop)
 
 vendor_internal_prop(vendor_talkman_wifi_version_prop)
 

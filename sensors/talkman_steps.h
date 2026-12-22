@@ -56,9 +56,20 @@ struct ts_dev {
     int have_raw;        /* last_raw is a valid base for the next delta */
     uint32_t last_raw;
     uint64_t total;
+    int stale;           /* a running DMP is from before this boot */
 };
 
 void ts_init(struct ts_dev *dev, const struct ts_bus *bus);
+
+/*
+ * For a process that may not be the first one. total is what was counted in
+ * this boot so far: counting goes on from it, or from the running DMP's count
+ * if that is higher. NULL means that nothing was counted in this boot, so a
+ * DMP that already runs is left over from before a reboot and its count is
+ * dropped. Call right after ts_init(). Without this call a running DMP is
+ * adopted as it is (the probe tool).
+ */
+void ts_resume(struct ts_dev *dev, const uint64_t *total);
 
 /* Read and check the program file. -EINVAL: wrong size or content. */
 int ts_load_image_file(struct ts_dev *dev, const char *path);

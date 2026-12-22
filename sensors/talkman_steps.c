@@ -201,7 +201,7 @@ static void account(struct ts_dev *dev, uint32_t raw)
     if (dev->have_raw) {
         /* A smaller value means that the chip's counter restarted. */
         dev->total += raw >= dev->last_raw ? raw - dev->last_raw : raw;
-    } else if (dev->total == 0) {
+    } else if (raw > dev->total) {
         dev->total = raw; /* adopted a running counter */
     }
     dev->last_raw = raw;
@@ -344,7 +344,7 @@ static int start(struct ts_dev *dev, enum ts_mode mode)
             || (rc = reg_read(dev, REG_USER_CTRL, &user)) != 0)
         return rc;
 
-    if (user & USER_CTRL_DMP_EN) {
+    if ((user & USER_CTRL_DMP_EN) && !dev->stale) {
         rc = check_program(dev, &adopt);
         if (rc == 0 && adopt)
             rc = read_count(dev, &raw); /* take the steps before stopping */
@@ -362,6 +362,7 @@ static int start(struct ts_dev *dev, enum ts_mode mode)
     dev->have_raw = 0;
     if (!adopt && (rc = cold_load(dev)) != 0)
         return rc;
+    dev->stale = 0;
     rc = configure(dev, mode);
     if (rc == 0)
         dev->running = 1;
@@ -372,6 +373,14 @@ void ts_init(struct ts_dev *dev, const struct ts_bus *bus)
 {
     memset(dev, 0, sizeof(*dev));
     dev->bus = *bus;
+}
+
+void ts_resume(struct ts_dev *dev, const uint64_t *total)
+{
+    if (total != NULL)
+        dev->total = *total;
+    else
+        dev->stale = 1;
 }
 
 int ts_load_image_file(struct ts_dev *dev, const char *path)
@@ -425,7 +434,7 @@ int ts_stop(struct ts_dev *dev)
         int ours = dev->running;
 
         /* Left running by an earlier process: its count is still wanted. */
-        if (!ours && dev->total == 0 && dev->have_image)
+        if (!ours && !dev->stale && dev->have_image)
             rc = check_program(dev, &ours);
         if (rc == 0 && ours)
             rc = read_count(dev, &raw);
