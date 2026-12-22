@@ -167,6 +167,13 @@ PRODUCT_PACKAGES += \
 PRODUCT_VENDOR_PROPERTIES += \
     ro.bt.bdaddr_path=/persist/bdaddr.txt
 
+# zram compressor. Unset by default: nothing is set and the kernel's LZO is used.
+# TALKMAN_ZRAM_COMP=lz4 needs a kernel with LZ4 zram (init.talkman.rc).
+ifneq ($(TALKMAN_ZRAM_COMP),)
+PRODUCT_VENDOR_PROPERTIES += \
+    ro.vendor.talkman.zram_comp=$(TALKMAN_ZRAM_COMP)
+endif
+
 # Charger
 PRODUCT_PACKAGES += \
     charger \

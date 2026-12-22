@@ -149,8 +149,10 @@ on init
     chown system system /sys/devices/virtual/graphics/fb0/pcc_format
     chmod 0660 /sys/devices/virtual/graphics/fb0/pcc_format
 
-    # Use the kernel's built-in default (LZO). This driver can accept an
-    # unavailable compressor name and then fail when setting disksize.
+    # zram uses the kernel's default compressor (LZO) unless the build sets
+    # ro.vendor.talkman.zram_comp, see "on init && property:" below. Older
+    # kernels accept an unavailable compressor name and then fail when setting
+    # disksize, so nothing is written to comp_algorithm by default.
     write /sys/block/zram0/max_comp_streams 4
 
     write /proc/sys/vm/swappiness 70
@@ -159,6 +161,12 @@ on init
     # Gadget is g_android (CONFIG_USB_G_ANDROID). init.talkman.usb.rc
     # owns adb/mtp. No CONFIG_USB_CONFIGFS, no PD PHY.
     setprop sys.usb.configfs 0
+
+# Opt-in (TALKMAN_ZRAM_COMP=lz4 at build time), needs a kernel with LZ4 zram.
+# ro.vendor.* is loaded from vendor/build.prop before any action runs, and
+# "init" is over before late-fs runs swapon_all, which sets the disksize.
+on init && property:ro.vendor.talkman.zram_comp=lz4
+    write /sys/block/zram0/comp_algorithm lz4
 
 on fs
     mount_all /vendor/etc/fstab.talkman --early

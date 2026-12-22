@@ -4,6 +4,16 @@ This file is a description of the tree. It is not a procedure.
 
 Purpose, Progress, and differences compared to the community repository stay in [`README.md`](README.md).
 
+### Power HAL fixes and zram compressor switch (2026-12-22, host tests only)
+
+- **Status:** not built with Android, sepolicy not compiled, not run on the phone. Host tests: `power/tests/run.sh`.
+- Camera still render (`re16.arcworker=1`): a power HAL commit no longer undoes the CPU/GPU floors that init raises while `vendor.camera.talkman.arcboost=1` (new `CAMERA_ARC` hint in `powerhint.xml`). Screen off, low power and sustained performance still win.
+- Ceilings (`scaling_max_freq`, `cpu_max_freq`, `max_pwrlevel`) are written only when the HAL's own target changes, or when the node is looser than that target. A touch no longer overwrites a lower cap set by something else. Leaving a mode such as low power still writes the higher value, as before.
+- After battery saver the A53 cores stayed capped at 960 MHz, because the defaults had no A53 maximum. The defaults now set it to 1440 MHz, the top of the kernel table.
+- A repeated interaction or launch hint only extends its deadline; it writes nothing.
+- A GPU floor is kept within the GPU ceiling, and the floors are written again after a ceiling change, because the kernel clamps one to the other.
+- zram: building with `TALKMAN_ZRAM_COMP=lz4` sets `ro.vendor.talkman.zram_comp` and init selects LZ4 before swap is set up. **Off by default** (LZO). It needs a kernel with LZ4 zram; an older kernel accepts the name and then swap fails.
+
 ### Camera RE16: ISP/CPP tuning, native modes, ARC worker, ZSL, AF, flash (2026-12-18..21)
 
 - Source: the same offline method as above. Code comments name the rounds F4..F11, N1..N6, W1..W12 and L1. **Status:** W9..W12 and L1 have only passed offline tests (host tests and ARM emulation); they had not been flashed to the phone when this was written. Earlier rounds were only partly checked on one phone. Unless a line says otherwise every new switch is `persist.vendor.camera.talkman.re16.<name>`, **off by default**, and this tree does not turn it on. Where the code says it is a heuristic (not 1:1 with Windows), it is one.

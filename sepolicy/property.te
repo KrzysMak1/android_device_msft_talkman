@@ -24,6 +24,9 @@ vendor_restricted_prop(vendor_talkman_sensors_prop)
 
 vendor_internal_prop(vendor_talkman_wifi_version_prop)
 
+# zram compressor switch, read by vendor_init's property trigger.
+vendor_internal_prop(vendor_talkman_zram_prop)
+
 # Userdebug boot recorder switch.
 vendor_internal_prop(vendor_talkman_bootlog_prop)
 vendor_internal_prop(vendor_talkman_camera_stream_prop)
