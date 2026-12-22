@@ -35,3 +35,6 @@ awk '
     if (failed || !saw_patch) exit 1
   }
 ' "$patch_log"
+
+# Local 19.1 display regression fix, only for the pinned upstream source.
+python3 "$here/apply-vsync-poll.py" "$PWD/hardware/qcom-caf/msm8994/display"

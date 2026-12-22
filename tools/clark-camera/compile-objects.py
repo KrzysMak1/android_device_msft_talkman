@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -12,7 +13,10 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--stage", required=True, type=Path)
 parser.add_argument("--android", required=True, type=Path, help="pinned R1 source root")
 parser.add_argument("--kernel-include", required=True, type=Path, help="exported usr/include of the selected kernel")
-parser.add_argument("--clang", default="clang", help="host Clang executable with Android ARM target")
+parser.add_argument("--profile", choices=["lineage-cp2a", "aosp-r1", "clang19-diagnostic"], default="lineage-cp2a",
+                    help="default: exact Lineage cp2a toolchain and language dialects")
+parser.add_argument("--clang", help="optional override for compiler binary location (revision checked for R1 profiles)")
+parser.add_argument("--resource-dir", type=Path, help="compiler resource directory for a relocated toolchain")
 parser.add_argument("--relocatable-linker", help="optional ld.lld for separate -r module groups, not shared libraries")
 parser.add_argument("--platform-companions", action="store_true",
                     help="also check the three pinned R1 framework sources used by the 24 vendor camera build")
@@ -37,12 +41,40 @@ if not (kernel / "media/msmb_camera.h").is_file() or not (kernel / "linux/videod
     parser.error("selected kernel's exported CAF and V4L2 UAPIs are required")
 # An owner's local tuning can end up embedded in .o files or named in .d
 # files. Never make these outputs public by default.
+# build/make core/binary.mk consumes Soong's exported standard defaults.
+# The device's cp2a Lineage release flag overrides the AOSP compiler revision,
+# not the C/C++ standards. Neither native Clark camera module overrides them.
+revision, c_std, cpp_std = {
+    "lineage-cp2a": ("r596125", "gnu23", "gnu++20"),
+    "aosp-r1": ("r584948", "gnu23", "gnu++20"),
+    "clang19-diagnostic": ("r584948", "gnu11", "gnu++17"),
+}[a.profile]
+toolchain = android / ("prebuilts/clang/host/linux-x86/clang-" + revision)
+clang = a.clang or ("clang" if a.profile == "clang19-diagnostic" else str(toolchain/"bin/clang"))
+version = subprocess.check_output([clang, "--version"], text=True).splitlines()[0]
+clang_version = re.search(r"\bclang version (\d+\.\d+\.\d+)", version)
+if not clang_version or (a.profile == "clang19-diagnostic" and not clang_version[1].startswith("19.")):
+    parser.error("compiler does not match the requested Clang profile")
+if a.profile != "clang19-diagnostic" and ("based on " + revision + ")") not in version:
+    parser.error("compiler does not match the selected Android revision")
+linker_version = None
+if a.relocatable_linker:
+    linker = subprocess.check_output([a.relocatable_linker, "--version"], text=True).splitlines()[0]
+    linker_version = re.search(r"\bLLD (\d+\.\d+\.\d+)", linker)
+    if not linker_version:
+        parser.error("--relocatable-linker must be ld.lld")
+resource = a.resource_dir or Path(subprocess.check_output([clang, "-print-resource-dir"], text=True).strip())
+if not (resource/"include/stddef.h").is_file() or not (toolchain/"android_libc++/platform/arm/include/c++/v1/__config_site").is_file():
+    parser.error("compiler resource headers or matching ARM platform libc++ configuration are missing")
+if not (toolchain/"include/c++/v1/__config").is_file():
+    parser.error("matching platform libc++ common headers are missing")
 os.umask(0o077)
 a.out.mkdir(mode=0o700, exist_ok=False)
-resource = subprocess.check_output([a.clang, "-print-resource-dir"], text=True).strip()
-toolchain = android / "prebuilts/clang/host/linux-x86/clang-r584948"
-basic = [a.clang, "--target=armv7a-linux-androideabi37", "-fPIC", "-nostdinc", "-Wall", "-Wextra"]
-system_c = [Path(resource)/"include", android/"bionic/libc/include", android/"bionic/libc/kernel/uapi/asm-arm",
+print(f"Profile: {a.profile}; {c_std}/{cpp_std}; platform libc++ {revision}; "
+      f"Clang {clang_version[1]}; LLD {linker_version[1] if linker_version else 'not requested'}")
+basic = [clang, "-resource-dir=" + str(resource), "--target=armv7a-linux-androideabi37",
+         "-fPIC", "-nostdinc", "-Wall", "-Wextra"]
+system_c = [resource/"include", android/"bionic/libc/include", android/"bionic/libc/kernel/uapi/asm-arm",
             android/"bionic/libc/kernel/uapi", android/"bionic/libc/kernel/android/uapi"]
 system_cxx = [toolchain/"android_libc++/platform/arm/include/c++/v1", toolchain/"include/c++/v1"]
 incs = [kernel, q/"stack/common", q/"stack/mm-camera-interface/inc", q/"stack/mm-jpeg-interface/inc",
@@ -76,7 +108,7 @@ def compile_one(path, label, cpp, flags, prefix=""):
     if private_include and path == q/"HAL3/QCamera3Channel.cpp":
         cmd += ["-iquote", str(private_include)]
     out = a.out / (prefix + path.stem + ".o")
-    cmd += ["-D_ANDROID_", *flags, "-std=gnu++17" if cpp else "-std=gnu11",
+    cmd += ["-D_ANDROID_", *flags, "-std=" + (cpp_std if cpp else c_std),
             "-MD", "-MF", str(out.with_suffix(".d")), "-c", str(path), "-o", str(out)]
     result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     out.with_suffix(".log").write_bytes(result.stdout)

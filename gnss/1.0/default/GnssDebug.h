@@ -49,7 +49,7 @@ struct GnssDebug : public IGnssDebug {
      * Constant added for backward compatibility to conventional GPS Hals which
      * returned a debug string.
      */
-    const size_t kMaxDebugStrLen = 2047;
+    static constexpr size_t kMaxDebugStrLen = 2047;
     const GpsDebugInterface* mGnssDebugIface = nullptr;
 };
 
