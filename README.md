@@ -33,7 +33,7 @@ standalone kernel build (not a verified ROM or phone boot). Use a fresh build di
 git clone --branch experiment/talkman-24-integration \
   https://github.com/KrzysMak1/android_device_msft_talkman.git talkman-bootstrap
 device_sha=$(git -C talkman-bootstrap rev-parse --verify HEAD)
-kernel_sha=8acdafb525f38e5f7d60f9faf6bdc116049c174f
+kernel_sha=ba2a58da45c4f2561457bb0007c93197d3b989c7
 talkman-bootstrap/manifests/setup.sh "$HOME/lineage-24-integration" \
   --device-ref "$device_sha" --kernel-ref "$kernel_sha"
 cd "$HOME/lineage-24-integration"
