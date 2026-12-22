@@ -1,3 +1,6 @@
 qmihal/
 libqrtr/
 i2c-tools/
+
+# Operator-supplied NFC input and ABI opt-in markers (never commit).
+/nfc/src/owner-local/
