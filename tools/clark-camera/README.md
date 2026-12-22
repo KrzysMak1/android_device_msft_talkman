@@ -12,8 +12,11 @@ python3 "$TOOL/prepare.py" --repo "$LOCAL_DEVICE_REPO" \
   --owner-include "$OWNER_GENERATED_INCLUDES"
 
 python3 "$TOOL/compile-objects.py" --stage "$WORK/staged" --android "$ANDROID_BUILD_TOP" \
-  --kernel-include "$KERNEL_OUT/usr/include" --clang "$CLANG" \
-  --owner-include "$OWNER_GENERATED_INCLUDES" --relocatable-linker "$LD_LLD" --platform-companions \
+  --kernel-include "$KERNEL_OUT/usr/include" --profile lineage-cp2a \
+  --clang "$ANDROID_BUILD_TOP/prebuilts/clang/host/linux-x86/clang-r596125/bin/clang" \
+  --owner-include "$OWNER_GENERATED_INCLUDES" \
+  --relocatable-linker "$ANDROID_BUILD_TOP/prebuilts/clang/host/linux-x86/clang-r596125/bin/ld.lld" \
+  --platform-companions \
   --out "$WORK/objects"
 ```
 
@@ -64,10 +67,28 @@ Source pins: device 24 `7315bed` (its R1 manifest), kernel `8acdafb`,
 Bionic `ff3bb04`, system/core `65d661b`, system/logging `336e170`,
 libhardware `d7f1327`, frameworks/av `a4cbc7e`, frameworks/native
 `2366c0f`, system/media `f150131`, CAF display `547dcd0` and media
-`e76c745`. The ARM C++ headers and configuration are the platform variant of
-`clang-r584948` from `android-17.0.0_r1`. The isolated cross-compiler/linker
-used for these counts were Clang/LLD 19.1.7, target
-`armv7a-linux-androideabi37`, not a full Soong invocation.
+`e76c745`. The default `lineage-cp2a` preflight uses the product-selected
+Android Clang **r596125** (22.0.2, build 15071444), its platform ARM libc++,
+and C `gnu23` / C++ `gnu++20`. Both Clang and LLD for the results below came
+from that revision of the official
+[Android 17 R1 prebuilt tree](https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+/refs/tags/android-17.0.0_r1/clang-r596125/).
+The common libc++ include tree matched Git ID
+`c411c9d2ba1f37de555323cacdb03714befdb956`; the platform ARM target
+configuration matched `14135fe3214d7b7ce2b8995fb0be917d75ace507`.
+
+Compiler selection comes from the
+[Lineage cp2a release flag](https://github.com/LineageOS/android_vendor_lineage/blob/01802561b81812b6ffb5870d32c21f36d8bbb6de/release/flag_values/cp2a/RELEASE_BUILD_CLANG_VERSION.textproto).
+[Make](https://github.com/LineageOS/android_build/blob/90d006387398ae6899145e6531a304500cfa0f70/core/binary.mk#L471-L485)
+consumes the
+[Soong default standards](https://github.com/LineageOS/android_build_soong/blob/e25cd8c9937ec7a739a209a310986064d4785dce/cc/config/global.go#L427-L430);
+the Clark modules do not select older dialects. Alternative profiles are
+`aosp-r1` (r584948, same dialects) and `clang19-diagnostic` (external Clang 19,
+r584948 platform headers, GNU C11/C++17). They are not substitutes for the
+Lineage-selected toolchain. The verifier reports compiler and optional linker
+versions separately and rejects an incorrect Android compiler revision.
+`--resource-dir` supports a relocated matching compiler with its original
+resource headers. This uses the ARM32 Android API 37 target and the reviewed
+module defines; it is **not the full set of Soong build flags or a product link**.
 
 | Independent module | Public inputs only | With verified local tuning header | Relocatable group's definitions; unresolved external names |
 |---|---:|---:|---|
@@ -92,5 +113,6 @@ daemon's remaining runtime dependency is needed. Also still required:
 actual shared-library and vendor-namespace linking (in
 particular the CameraMetadata/CameraParameters integration), verified Clark
 daemon/sensor/OEM packaging, a 24 product build, provider startup, and RM-1104
-tests of images, autofocus, DNG, video and flash. Passing all 35 object
-compilations or all three relocatable links does not establish hardware parity.
+tests of images, autofocus, DNG, video and flash. Passing the 35 core object
+compilations, the four additional objects or the five relocatable links does
+not establish hardware parity.
