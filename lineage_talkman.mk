@@ -20,7 +20,10 @@
 # Get the long list of APNs
 PRODUCT_COPY_FILES := device/msft/talkman/configs/apns-full-conf.xml:system/etc/apns-conf.xml
 
-# Inherit some common PixelExperience stuff.
+# Keep the device-specific color flags above the common Lineage product overlay.
+PRODUCT_PACKAGE_OVERLAYS += device/msft/talkman/overlay-color
+
+# Inherit the common Lineage phone configuration.
 $(call inherit-product, vendor/lineage/config/common_full_phone.mk)
 
 # Inherit from the common Open Source product configuration
