@@ -22,6 +22,7 @@ H
 cat > "$tmp/inc/sys/system_properties.h" <<'H'
 #define PROP_VALUE_MAX 92
 int __system_property_get(const char *name, char *value);
+int __system_property_set(const char *name, const char *value);
 H
 
 cat > "$tmp/inc/hardware/sensors.h" <<'H'
@@ -140,14 +141,14 @@ for args in "" "0" "false" "1 noimage"; do
 done
 
 for t in list no_image no_imu modes events start_failure read_failure reopen \
-         adopt left_running poll backoff accel_first settle gyro_scale; do
+         adopt left_running poll backoff accel_first settle gyro_scale total_writes; do
     "$tmp/new" "$t"
 done
 
 if [ -f "$src/talkman_steps.c" ]; then
     $cc $flags -c "$src/talkman_steps.c" -o "$tmp/ts.o"
     $cc $flags -c "$src/talkman_steps_probe.c" -o "$tmp/probe.o"
-    printf 'int __system_property_get(const char *n, char *v) { *v = 0; return 0; }\n' > "$tmp/prop.c"
+    printf 'int __system_property_get(const char *n, char *v) { *v = 0; return 0; }\nint __system_property_set(const char *n, const char *v) { return 0; }\n' > "$tmp/prop.c"
     $cc "$tmp/probe.o" "$tmp/ts.o" "$tmp/prop.c" -o "$tmp/probe"
     $cc -shared -fPIC $flags "$src/sensors_hal.c" "$src/talkman_steps.c" "$tmp/prop.c" \
         -Wl,--no-undefined -o "$tmp/hal.so" -lm -lpthread
@@ -155,7 +156,9 @@ if [ -f "$src/talkman_steps.c" ]; then
     $cc $flags -Dfopen=test_fopen -c "$src/talkman_steps.c" -o "$tmp/ts_test.o"
     $cc $flags -DREAL_TS -DHAL_SRC="\"$src/sensors_hal.c\"" \
         "$dir/test_sensors_hal.c" "$tmp/ts_test.o" -o "$tmp/real" -lm -lpthread
-    "$tmp/real" accel_first_real
+    for t in accel_first_real warm_reboot warm_reboot_accel restart_on restart_on_accel restart_off restart_low total_64bit total_text total_sign total_huge; do
+        "$tmp/real" "$t"
+    done
 else
     echo "SKIP: talkman_steps.c not present, real module not compiled"
 fi

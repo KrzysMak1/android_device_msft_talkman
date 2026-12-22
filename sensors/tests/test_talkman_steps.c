@@ -454,6 +454,50 @@ static void test_restart_keeps_total(void)
     CHECK(steps_of(&b) == 56);
 }
 
+/* What an earlier process left: a total, or a count from before the reboot. */
+static void test_resume(void)
+{
+    struct ts_dev a, b;
+    uint64_t saved = 1000;
+
+    chip_new();
+    dev_new(&a);
+    CHECK(ts_start(&a, TS_MODE_STEPS_ONLY) == 0);
+    set_count(1234);
+
+    dev_new(&b); /* first process of this boot */
+    ts_resume(&b, NULL);
+    CHECK(ts_stop(&b) == 0 && steps_of(&b) == 0);
+
+    chip_new();
+    dev_new(&a);
+    CHECK(ts_start(&a, TS_MODE_STEPS_ONLY) == 0);
+    set_count(1234);
+    dev_new(&b);
+    ts_resume(&b, NULL);
+    CHECK(ts_start(&b, TS_MODE_STEPS_ONLY) == 0);
+    CHECK(chip.resets == 2 && steps_of(&b) == 0);
+    set_count(5);
+    CHECK(ts_start(&b, TS_MODE_SHARED_ACCEL) == 0); /* ours now: adopted */
+    CHECK(chip.resets == 2 && steps_of(&b) == 5);
+
+    set_count(1007);
+    dev_new(&a);
+    ts_resume(&a, &saved);
+    CHECK(ts_stop(&a) == 0 && steps_of(&a) == 1007);
+
+    chip_new();
+    dev_new(&a);
+    CHECK(ts_start(&a, TS_MODE_STEPS_ONLY) == 0);
+    set_count(4); /* lower than the saved total */
+    dev_new(&b);
+    ts_resume(&b, &saved);
+    CHECK(ts_start(&b, TS_MODE_STEPS_ONLY) == 0);
+    CHECK(steps_of(&b) == 1000);
+    set_count(6);
+    CHECK(steps_of(&b) == 1002);
+}
+
 /* ts_stop() in a new process, over a DMP that was left running. */
 static void test_stop_left_running(void)
 {
@@ -614,6 +658,7 @@ int main(void)
     test_reset_stop_sleep();
     test_stop_left_running();
     test_restart_keeps_total();
+    test_resume();
     test_faults();
     test_read_repairs();
     unlink(image_path);

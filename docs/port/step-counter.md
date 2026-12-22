@@ -15,7 +15,10 @@ From 19.1 commits 49d25017 and 086ce30d:
 - `sensors/Android.mk`: the extra source file and the `talkman-steps-probe`
   module (not part of the ROM image);
 - sepolicy: `persist.vendor.sensors.talkman.steps`, readable by `system_server`
-  and `hal_sensors_default`.
+  and `hal_sensors_default`, and `vendor.sensors.talkman.steps_total`, which
+  both may also set. The HAL runs in `system_server` (only the passthrough
+  `-impl` is packaged), so that type is `vendor_public_prop`; a
+  `vendor_internal_prop` could not be set from there.
 
 The third 19.1 commit (3b1110de, stop declaring step features) needed nothing:
 this tree does not declare them.
@@ -25,11 +28,29 @@ this tree does not declare them.
 - The HAL keeps this tree's raw AK09912 confidence (LOW or UNRELIABLE).
 - There is no `extract/` directory here; `tools/extract-talkman-dmp.py` does
   the one cutting step, and `device.mk` installs the result if it exists.
-- Two fixes made during review, also wanted on 19.1:
+- Fixes made during review, also wanted on 19.1:
   - accelerometer and gyroscope samples are not reported for 50 ms after the
     counter feature resets or reconfigures the chip;
   - a reload of the DMP writes the current step total into it instead of 0, so
-    a HAL restart does not report fewer steps than before.
+    a HAL restart does not report fewer steps than before;
+  - the gyroscope runs at the +/-2000 dps the HAL reports, not +/-250 dps (this
+    one applies with the step counter off too);
+  - the step total is kept per boot (below).
+
+## Steps per boot
+
+`vendor.sensors.talkman.steps_total` is volatile: a reboot clears it, a
+framework restart does not.
+
+- Unset: the first HAL start of this boot. A DMP that is still running counted
+  before the reboot; it is reset and its count is not reported.
+- A number: the HAL restarted. Counting continues from it, or from the running
+  DMP's count if that is higher.
+- Anything else is logged and treated as unset.
+
+It is written when the counter is started, switched between modes or stopped,
+and with a step event at most once a minute. If the DMP loses its count and the
+HAL restarts at once, up to a minute of steps can be lost.
 
 ## Getting the DMP image
 
@@ -58,8 +79,10 @@ copy the same file a second time.
    reboot. `adb shell dumpsys sensorservice` should list the step counter.
 4. With an app that has the activity recognition permission: walk with the
    screen on and off; turn the screen (accelerometer on/off) while walking;
-   restart the framework (`stop`; `start`) and check the value does not drop;
-   reboot and check whether it starts from zero.
+   restart the framework (`stop`; `start`), with the counter in use and not,
+   and check the value does not drop; reboot and check it starts from zero.
+   Turn the phone quickly and check the gyroscope reads more than 250 dps
+   (4.4 rad/s).
 5. Check `dmesg` and `logcat -s TalkmanSensors` for I2C errors and SELinux
    denials, and compare standby drain with the property off.
 
@@ -78,10 +101,6 @@ python3 tools/test-extract-talkman-dmp.py
 
 - Nothing about the DMP on real hardware: counting, accuracy, counting during
   suspend, power use, and counting on from a written total.
-- If the chip keeps power and the DMP keeps running over a reboot, the HAL
-  adopts the old count, so the counter would not restart at zero as Android
-  requires.
-- A HAL restart while the counter is switched off loses the total.
 - Switching the accelerometer or gyroscope on or off while counting reads the
   whole program back over I2C, and the first load takes a few hundred ms. Both
   happen while the HAL lock is held, so other sensor samples pause.

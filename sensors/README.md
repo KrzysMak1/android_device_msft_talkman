@@ -153,6 +153,12 @@ it from your own Windows file and the build installs it as
 `/vendor/etc/sensors/talkman-icm-dmp3.bin` (see `docs/port/step-counter.md`). Without the property or without a
 valid file the sensor is not listed and the HAL behaves as before.
 
+The count starts from zero after a phone reboot: a counter found running at the
+first HAL start of a boot is reset, not reported. The total of this boot is kept
+in the volatile property `vendor.sensors.talkman.steps_total`, written when the
+counter is switched or stopped and at most once a minute while counting, so a
+framework restart continues from it.
+
 Limits:
 
 - While the accelerometer or gyroscope is in use it shares the chip with the

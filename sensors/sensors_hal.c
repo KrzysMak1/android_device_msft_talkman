@@ -58,6 +58,9 @@
 #define N_SENSORS 10
 
 #define STEPS_PROPERTY "persist.vendor.sensors.talkman.steps"
+/* Steps of this boot, for a HAL restart. Volatile: a reboot clears it. */
+#define STEPS_TOTAL_PROPERTY "vendor.sensors.talkman.steps_total"
+#define STEPS_SAVE_NS 60000000000LL
 #define STEPS_PERIOD_NS 1000000000LL
 #define STEPS_MAX_BACKOFF_NS 60000000000LL
 /* Accelerometer and gyroscope start-up time (datasheet: 20 and 35 ms). */
@@ -366,6 +369,9 @@ static int64_t g_retry_ns;      /* no ts_start before this time */
 static int g_ts_fail_logged;
 static int g_have_count;
 static uint64_t g_last_count;
+static int g_saved;             /* g_saved_total is in the property */
+static uint64_t g_saved_total;
+static int64_t g_save_next_ns;  /* no periodic save before this time */
 
 static sensors_event_t g_q[QMAX];
 static int g_qhead;
@@ -959,6 +965,51 @@ static void ts_bus_sleep_ms(void *ctx, unsigned ms)
     usleep(ms * 1000);
 }
 
+/* Decimal digits only, and they must fit. */
+static int parse_total(const char *text, uint64_t *total)
+{
+    uint64_t value = 0;
+
+    if (*text == '\0')
+        return 0;
+    for (; *text != '\0'; text++) {
+        unsigned digit = (unsigned)(*text - '0');
+        if (digit > 9 || value > (UINT64_MAX - digit) / 10)
+            return 0;
+        value = value * 10 + digit;
+    }
+    *total = value;
+    return 1;
+}
+
+static void save_total_locked(void)
+{
+    char value[PROP_VALUE_MAX];
+
+    g_save_next_ns = now_ns() + STEPS_SAVE_NS;
+    if (g_saved && g_saved_total == g_ts.total)
+        return;
+    snprintf(value, sizeof(value), "%llu", (unsigned long long)g_ts.total);
+    if (__system_property_set(STEPS_TOTAL_PROPERTY, value) != 0) {
+        ALOGE("cannot set %s", STEPS_TOTAL_PROPERTY);
+        return;
+    }
+    g_saved = 1;
+    g_saved_total = g_ts.total;
+}
+
+/* Continue from an earlier HAL process of this boot, if there was one. */
+static void load_total(void)
+{
+    char value[PROP_VALUE_MAX] = "";
+
+    __system_property_get(STEPS_TOTAL_PROPERTY, value);
+    g_saved = parse_total(value, &g_saved_total);
+    if (!g_saved && value[0] != '\0')
+        ALOGE("ignoring %s=%s", STEPS_TOTAL_PROPERTY, value);
+    ts_resume(&g_ts, g_saved ? &g_saved_total : NULL);
+}
+
 /* Read the property once and check the program file. No bus access. */
 static void load_steps_image(void)
 {
@@ -983,6 +1034,7 @@ static void load_steps_image(void)
         ALOGE("No step counter: %s: %s", TS_IMAGE_PATH, strerror(-rc));
         return;
     }
+    load_total();
     g_steps_image = 1;
 }
 
@@ -1062,10 +1114,12 @@ static void ts_stop_locked(void)
 {
     int rc = ts_stop(&g_ts);
 
-    if (rc != 0)
+    if (rc != 0) {
         ALOGE("step counter stop failed: %s", strerror(-rc));
-    else
-        g_dmp_may_run = 0;
+        return;
+    }
+    g_dmp_may_run = 0;
+    save_total_locked();
 }
 
 /* The chip was just reset or reconfigured: its data registers are not valid
@@ -1133,6 +1187,7 @@ static void imu_apply_locked(void)
         g_dmp_may_run = 0;
         g_imu_fallback = 0;
         imu_settle_locked();
+        save_total_locked();
         return;
     }
 
@@ -1176,6 +1231,8 @@ static void steps_sample_locked(void)
     enqueue_locked(&ev);
     g_last_count = count;
     g_have_count = 1;
+    if (now_ns() >= g_save_next_ns)
+        save_total_locked();
 }
 
 static int imu_read_accel(sensors_event_t *ev)
