@@ -11,6 +11,7 @@
 #include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
+#include "talkman_arc_face.h"
 
 #define ARC_PREWARM_PROP         "persist.vendor.camera.talkman.re16.arcprewarm"
 #define ARC_FEEDOPT_PROP         "persist.vendor.camera.talkman.re16.arcfeedopt"
@@ -97,10 +98,16 @@ static inline int arc_lifecycle_valid(const struct arc_lifecycle_msg *m)
  *    wire layout used whenever re16.arcwin1to1=0 and for SHUTDOWN.
  *  - v2 (ARC_WORKER_JOB_VERSION_V2=2, 184 B struct arc_worker_job_v2): v1
  *    prefix + 16 B N6 extension, sent ONLY when ARC_WFLAG_WIN1TO1 is active.
- *  Worker accepts both v1 (168 B) and v2 (184 B) via arc_worker_job_decode(). */
+ *  - v3 (ARC_WORKER_JOB_VERSION_V3=3, 200 B struct arc_worker_job_v3): v2
+ *    layout + 16 B face box (B01), sent ONLY with ARC_WFLAG_FACE_ROI. The N6
+ *    fields are zero unless ARC_WFLAG_WIN1TO1 is also set. An older worker
+ *    rejects the size (status 11, sequence 0) before it touches any fd.
+ *  Worker accepts all three sizes via arc_worker_job_decode_any(). */
 #define ARC_WORKER_JOB_MAGIC      0x4A4B5741u /* "AWKJ" */
 #define ARC_WORKER_JOB_VERSION    1u
 #define ARC_WORKER_JOB_VERSION_V2 2u
+#define ARC_WORKER_JOB_VERSION_V3 3u
+#define ARC_WORKER_STATUS_BAD_JOB 11u
 
 enum arc_worker_flags {
     ARC_WFLAG_WIN_3A     = 1u << 0,
@@ -113,6 +120,7 @@ enum arc_worker_flags {
     ARC_WFLAG_PREWARM    = 1u << 9, /* v1, no fds, no reply */
     ARC_WFLAG_SHUTDOWN   = 1u << 7,
     ARC_WFLAG_WIN1TO1    = 1u << 8, /* N6: exact Windows ISOValue, FlashPower, EXIF bias/flash, orient */
+    ARC_WFLAG_FACE_ROI   = 1u << 10, /* B01: v3 only */
 };
 
 enum arc_worker_win_flags {
@@ -146,6 +154,12 @@ struct arc_worker_job_v2 {
     uint8_t  win_flags;
 };
 
+struct arc_worker_job_v3 {
+    struct arc_worker_job_v2 v2;
+    float face[4]; /* left, top, width, height: fractions of the RAW frame */
+};
+
+typedef char arc_worker_job_v3_size_check[sizeof(struct arc_worker_job_v3) == 200 ? 1 : -1];
 typedef char arc_worker_job_v1_size_check[sizeof(struct arc_worker_job) == 168 ? 1 : -1];
 typedef char arc_worker_job_v2_size_check[sizeof(struct arc_worker_job_v2) == 184 ? 1 : -1];
 
@@ -170,6 +184,14 @@ struct arc_worker_reply {
     uint64_t init_us;
 };
 
+/* The reply of a worker that could not decode the job: it was refused before any
+ * fd was read or written (sequence 0), so the same job may be sent again. */
+static inline int arc_worker_reply_is_bad_job(const struct arc_worker_reply *r, long received)
+{
+    return r && received == (long)sizeof(*r) && r->magic == ARC_WORKER_JOB_MAGIC &&
+           r->status == ARC_WORKER_STATUS_BAD_JOB && r->sequence == 0u;
+}
+
 static inline int arc_worker_job_base_fields_valid(const struct arc_worker_job *j)
 {
     if (j->flags & ARC_WFLAG_SHUTDOWN)
@@ -187,7 +209,7 @@ static inline int arc_worker_job_valid(const struct arc_worker_job *j)
 {
     if (!j || j->magic != ARC_WORKER_JOB_MAGIC || j->version != ARC_WORKER_JOB_VERSION)
         return 0;
-    if (!(j->flags & ARC_WFLAG_SHUTDOWN) && (j->flags & ARC_WFLAG_WIN1TO1))
+    if (!(j->flags & ARC_WFLAG_SHUTDOWN) && (j->flags & (ARC_WFLAG_WIN1TO1 | ARC_WFLAG_FACE_ROI)))
         return 0;
     return arc_worker_job_base_fields_valid(j);
 }
@@ -200,12 +222,31 @@ static inline int arc_worker_job_v2_valid(const struct arc_worker_job_v2 *j)
         return 0;
     if (j->base.flags & ARC_WFLAG_SHUTDOWN)
         return 1;
-    if (!(j->base.flags & ARC_WFLAG_WIN1TO1))
+    if (!(j->base.flags & ARC_WFLAG_WIN1TO1) || (j->base.flags & ARC_WFLAG_FACE_ROI))
         return 0;
     if (j->win_iso_value > 51200u || j->flash_power > 100u ||
         j->orient_flip > 1u || j->orient_mirror > 1u)
         return 0;
     return 1;
+}
+
+static inline int arc_worker_job_v3_valid(const struct arc_worker_job_v3 *j)
+{
+    if (!j || j->v2.base.magic != ARC_WORKER_JOB_MAGIC ||
+        j->v2.base.version != ARC_WORKER_JOB_VERSION_V3)
+        return 0;
+    if ((j->v2.base.flags & (ARC_WFLAG_SHUTDOWN | ARC_WFLAG_PREWARM)) ||
+        !(j->v2.base.flags & ARC_WFLAG_FACE_ROI) || !arc_worker_job_base_fields_valid(&j->v2.base))
+        return 0;
+    if (j->v2.base.flags & ARC_WFLAG_WIN1TO1) {
+        if (j->v2.win_iso_value > 51200u || j->v2.flash_power > 100u ||
+            j->v2.orient_flip > 1u || j->v2.orient_mirror > 1u)
+            return 0;
+    } else if (j->v2.win_iso_value || j->v2.exif_flash_mode || j->v2.flash_power ||
+               j->v2.orient_flip || j->v2.orient_mirror || j->v2.win_flags) {
+        return 0;
+    }
+    return talkman_arc_face_box_valid(j->face[0], j->face[1], j->face[2], j->face[3]);
 }
 
 /* Decodes either a v1 (168 B) or v2 (184 B) job message into a zeroed v2 struct.
@@ -224,6 +265,28 @@ static inline int arc_worker_job_decode(const void *buf, size_t len, struct arc_
         return arc_worker_job_v2_valid(out);
     }
     return 0;
+}
+
+/* As above, plus v3 (200 B). v1 and v2 leave the face box zero. */
+static inline int arc_worker_job_decode_any(const void *buf, size_t len, struct arc_worker_job_v3 *out)
+{
+    if (!buf || !out)
+        return 0;
+    memset(out, 0, sizeof(*out));
+    if (len != sizeof(struct arc_worker_job_v3))
+        return arc_worker_job_decode(buf, len, &out->v2);
+    memcpy(out, buf, sizeof(struct arc_worker_job_v3));
+    return arc_worker_job_v3_valid(out);
+}
+
+/* Turns a face job back into the job an older worker accepts; returns its size. */
+static inline size_t arc_worker_job_drop_face(struct arc_worker_job_v3 *j)
+{
+    const int win = (j->v2.base.flags & ARC_WFLAG_WIN1TO1) != 0;
+    j->v2.base.flags &= ~(uint32_t)ARC_WFLAG_FACE_ROI;
+    j->v2.base.version = win ? ARC_WORKER_JOB_VERSION_V2 : ARC_WORKER_JOB_VERSION;
+    memset(j->face, 0, sizeof(j->face));
+    return win ? sizeof(struct arc_worker_job_v2) : sizeof(struct arc_worker_job);
 }
 
 static inline int arc_parse_kb_field(const char *text, const char *key, uint64_t *out_kb)

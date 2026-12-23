@@ -25,6 +25,11 @@
  * Version 7: version 1 for full rear RAW with a third fd containing 17x13 sites of
  * four interleaved little-endian float gains (R/G-even/G-odd/B), from the same
  * Camera2 capture result. Icaros receives this as an optional input grid.
+ * Version 11 (B01, persist.vendor.camera.talkman.re16.arcface=1): face hint, sent on the same
+ * connection just before a render request (v1/v2/v4/v7/v10): camera, packet_bytes zero and one
+ * memfd of exactly 40 bytes (struct talkman_arc_face_hint, talkman_arc_face.h). Reply version 11,
+ * status 0 = kept, otherwise ignored. It is used by that one render only, and only when camera and
+ * raw_ns equal those of its reference (first) packet. A v6 reply height bit 8 reports the property.
  * Any failure keeps the native JPEG in the HAL. */
 #ifndef TALKMAN_ARC_PROTOCOL_H
 #define TALKMAN_ARC_PROTOCOL_H
