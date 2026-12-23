@@ -743,6 +743,11 @@ static int wmgr_connect_worker(uint32_t camera, uint64_t deadline, uint64_t t0)
     return sock;
 }
 
+/* B01 face hint of the current request; the daemon sets it (tentative
+ * definitions, so this file also builds on its own). */
+static int arc_face_active;
+static float arc_face_box[4];
+
 /* 0 success, -1 safe to retry, -2 output ownership unknown. */
 static int run_persistent_analyzer(uint32_t camera, int packet, int output,
                                    uint32_t w, uint32_t h, uint32_t *elapsed,
@@ -943,11 +948,24 @@ static int run_persistent_analyzer(uint32_t camera, int packet, int output,
         }
     }
 
+    /* B01: a face job is v3. A worker built before B01 refuses it untouched and
+     * gets the v1/v2 job again, so the photo is rendered without the face. */
+    struct arc_worker_job_v3 job3;
+    memset(&job3, 0, sizeof(job3));
+    job3.v2 = job2;
+    int face = arc_face_active;
+    if (face) {
+        job3.v2.base.version = ARC_WORKER_JOB_VERSION_V3;
+        job3.v2.base.flags |= ARC_WFLAG_FACE_ROI;
+        memcpy(job3.face, arc_face_box, sizeof(job3.face));
+        job_send_len = sizeof(job3);
+    }
+
     int send_fds[3] = {packet, output, lsc_fd};
     unsigned nfd = lsc_fd >= 0 ? 3u : 2u;
     char control[CMSG_SPACE(3 * sizeof(int))];
     memset(control, 0, sizeof(control));
-    struct iovec iov = {&job2, job_send_len};
+    struct iovec iov = {&job3, job_send_len};
     struct msghdr m = {
         .msg_iov = &iov, .msg_iovlen = 1,
         .msg_control = control, .msg_controllen = CMSG_SPACE(nfd * sizeof(int)),
@@ -959,12 +977,28 @@ static int run_persistent_analyzer(uint32_t camera, int packet, int output,
     memcpy(CMSG_DATA(c), send_fds, nfd * sizeof(int));
 
     struct arc_worker_reply rep;
-    memset(&rep, 0, sizeof(rep));
-    ssize_t sn = wmgr_wait_io(sock, POLLOUT, job_deadline) ?
-            sendmsg(sock, &m, MSG_NOSIGNAL) : -1;
-    ssize_t rn = sn == (ssize_t)job_send_len && wmgr_wait_io(sock, POLLIN, job_deadline) ?
-            recv(sock, &rep, sizeof(rep), MSG_TRUNC) : -1;
-    close(sock);
+    ssize_t sn, rn;
+    for (;;) {
+        memset(&rep, 0, sizeof(rep));
+        sn = wmgr_wait_io(sock, POLLOUT, job_deadline) ? sendmsg(sock, &m, MSG_NOSIGNAL) : -1;
+        rn = sn == (ssize_t)job_send_len && wmgr_wait_io(sock, POLLIN, job_deadline) ?
+                recv(sock, &rep, sizeof(rep), MSG_TRUNC) : -1;
+        close(sock);
+        if (!face || !arc_worker_reply_is_bad_job(&rep, (long)rn))
+            break;
+        LOG("RE16_ARC_FACE seq=%u camera=%u worker=old reason=job-v3-refused sent=0", seq, camera);
+        face = 0;
+        job_send_len = arc_worker_job_drop_face(&job3);
+        iov.iov_len = job_send_len;
+        sock = wmgr_connect_worker(camera, job_deadline, now_ms());
+        if (sock < 0) {
+            sn = -1; /* refused job: nobody owns the output, a retry is safe */
+            rn = -1;
+            break;
+        }
+    }
+    if (face)
+        LOG("RE16_ARC_FACE seq=%u camera=%u sent=1 via=job-v3", seq, camera);
     send_lifecycle_msg(ARC_LIFECYCLE_BOOST_REL, camera);
     *elapsed = (uint32_t)(now_ms() - t0);
 

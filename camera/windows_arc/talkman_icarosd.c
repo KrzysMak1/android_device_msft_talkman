@@ -31,6 +31,7 @@
 #include "talkman_arc_protocol.h"
 #include "talkman_arc_worker_protocol.h"
 #include "talkman_arc_win1to1.h"
+#include "talkman_arc_face.h"
 #include "talkman_hwjpeg_core.h"
 #include "talkman_arc_hal_lsc.h"
 #include "arc_raw_stats.h"
@@ -150,6 +151,9 @@ static int check_packet(int fd,uint32_t camera,uint32_t bytes,uint32_t *w,uint32
 }
 static int prop_on(const char *name){char v[PROP_VALUE_MAX]={0};__system_property_get(name,v);return !strcmp(v,"1");}
 static int raw_lsc_active; /* per connection child */
+/* B01: face box of the render being served (matched v11 hint), per connection child. */
+static int arc_face_active;
+static float arc_face_box[4];
 static int arc_win_3a_enabled(uint32_t camera)
 {
  return camera < 2 && prop_on(camera ? ARC_FRONT_COLOR_PROP : ARC_WIN_3A_PROP);
@@ -348,7 +352,7 @@ static int run_pipe_z(const char *exe,uint32_t camera,const int *packets,unsigne
  mkdir(WORK_DIR,0750);if(mkdir(dir,0750))return 30;
  const int win_3a=!zoom&&count==1&&!strcmp(exe,ANALYZER_EXE)&&(frame_active||raw_lsc_active||prop_on(ARC_WIN1TO1_PROP)||arc_win_3a_enabled(camera));
  const int has_trial_worker=!zoom&&count==1&&!strcmp(exe,ANALYZER_EXE)&&
-                  (keep_metadata||lsc_fd>=0||win_3a||prop_on(ARC_DIRECT_PROP))&&!access(DIRECT_ANALYZER_EXE,X_OK);
+                  (keep_metadata||lsc_fd>=0||win_3a||arc_face_active||prop_on(ARC_DIRECT_PROP))&&!access(DIRECT_ANALYZER_EXE,X_OK);
  if(camera==1&&win_3a)
   LOG("RE16_FRONT_COLOR camera=1 analyzer=%s",has_trial_worker?"windows-3a":"worker-unavailable");
  const int direct=has_trial_worker&&prop_on(ARC_DIRECT_PROP);
@@ -360,6 +364,11 @@ static int run_pipe_z(const char *exe,uint32_t camera,const int *packets,unsigne
  /* The caller can pre-size the memfd. Clear it for the direct path so an
   * old worker ignoring the fd cannot make an empty render look valid. */
  if(direct&&ftruncate(output,0)){rmdir(dir);return 19;}
+ /* Windows writes the face on every still frame (MFT CreateStillMetadata 0x1001f6e8). Only
+  * Analyzer (zoom too), HDR and FnF get it here. A renderer built before B01 ignores the
+  * variable, so this reports what was sent, not what was applied. */
+ const int send_face=arc_face_active&&(!strcmp(exe,ANALYZER_EXE)||!strcmp(exe,HDR_EXE)||!strcmp(exe,FNF_EXE));
+ if(send_face)LOG("RE16_ARC_FACE camera=%u sent=1 via=env frames=%u",camera,count);
  enum arcfast_mode fast=fast_mode();
  uint64_t origin=keep_metadata?now_us():0;
  uint64_t start=now_ms();
@@ -371,6 +380,12 @@ static int run_pipe_z(const char *exe,uint32_t camera,const int *packets,unsigne
   for(unsigned i=0;i<count;i++)fcntl(packets[i],F_SETFD,0);
   int null=open("/dev/null",O_RDWR);if(null>=0){dup2(null,0);dup2(null,1);dup2(null,2);}
   if(hdr_config)setenv("TALKMAN_HDR_CONFIG",hdr_config,1);
+  unsetenv(TALKMAN_ARC_FACE_ENV);
+  if(send_face){
+   char face[64];
+   if(!talkman_arc_face_format(arc_face_box,face,sizeof face)||setenv(TALKMAN_ARC_FACE_ENV,face,1))
+    unsetenv(TALKMAN_ARC_FACE_ENV);
+  }
   if(zoom)setenv("TALKMAN_ARC_ZOOM",zoom,1);
   int dng=!strcmp(exe,DNG_EXE);
   if(dng){setenv("TALKMAN_DNG_MAKE","Microsoft",1);setenv("TALKMAN_DNG_MODEL","Lumia 950",1);}
@@ -678,7 +693,7 @@ int main(void){
  /* With the trial disabled, use the deployed v19 service byte for byte. */
  if(!(prop_on(FRONT_DNG_PROP)&&prop_on("persist.vendor.camera.talkman.re16.dngwin"))&&
     !prop_on(TALKMAN_TEMP_PROP)&&!prop_on(ARC_GAIN_PROP)&&!prop_on(ARC_DIAG_PROP)&&
-    !prop_on(ARC_FRAME_PROP)&&!prop_on(ARC_RAW_LSC_PROP)&&!prop_on(ARC_LSC_PROP)&&!prop_on(ARC_WIN_3A_PROP)&&!prop_on(TALKMAN_ARC_HAL_LSC_PROP)&&!prop_on(ARC_DIRECT_PROP)&&!prop_on(ARC_APP_FAST_PROP)&&!prop_on(ARC_VIDEO_START_PROP)&&!prop_on(TALKMAN_REAR_STILL_PROPERTY)&&!prop_on(ARC_HWJPEG_PROP)&&!prop_on(ARC_FRONT_COLOR_PROP)&&!prop_on(ARC_WORKER_PROP)&&!prop_on(ARC_WIN1TO1_PROP)){
+    !prop_on(ARC_FRAME_PROP)&&!prop_on(ARC_RAW_LSC_PROP)&&!prop_on(ARC_LSC_PROP)&&!prop_on(ARC_WIN_3A_PROP)&&!prop_on(TALKMAN_ARC_HAL_LSC_PROP)&&!prop_on(ARC_DIRECT_PROP)&&!prop_on(ARC_APP_FAST_PROP)&&!prop_on(ARC_VIDEO_START_PROP)&&!prop_on(TALKMAN_REAR_STILL_PROPERTY)&&!prop_on(ARC_HWJPEG_PROP)&&!prop_on(ARC_FRONT_COLOR_PROP)&&!prop_on(ARC_WORKER_PROP)&&!prop_on(ARC_WIN1TO1_PROP)&&!prop_on(TALKMAN_ARC_FACE_PROP)){
   execl("/vendor/bin/talkman-icaros-stock","/vendor/bin/talkman-icarosd",(char *)NULL);
   LOG("ARC_SENSOR_TEMP stock-exec-error errno=%d",errno);
   return 127;
@@ -740,8 +755,9 @@ int main(void){
   close(server);if(apps>=0)close(apps);if(hal_lsc>=0)close(hal_lsc);if(g_wmgr.ready_fd>=0){close(g_wmgr.ready_fd);g_wmgr.ready_fd=-1;}
   if(supervise)wmgr_child_reset_signals();else signal(SIGCHLD,SIG_DFL);
   struct timeval tv={60,0};setsockopt(client,SOL_SOCKET,SO_RCVTIMEO,&tv,sizeof(tv));
+  struct talkman_arc_face_hint face_hint={0};int face_pending=0; /* until the next render request */
   for(;;){
-   raw_lsc_active=frame_active=wmgr_active_f2_valid=0;
+   raw_lsc_active=frame_active=wmgr_active_f2_valid=arc_face_active=0;
    struct talkman_arc_request q;char control[CMSG_SPACE(4*sizeof(int))];
    struct iovec iov={&q,sizeof(q)};struct msghdr m={.msg_iov=&iov,.msg_iovlen=1,.msg_control=control,.msg_controllen=sizeof(control)};
    ssize_t n=recvmsg(client,&m,MSG_CMSG_CLOEXEC);if(n<=0)break;
@@ -781,6 +797,23 @@ int main(void){
    int dng_req=n==(ssize_t)sizeof(q)&&q.magic==TALKMAN_ARC_MAGIC&&q.version==5&&nfd==2&&q.camera<=1&&prop_on("persist.camera.talkman.arc_dng");
    /* v8 (E8): ARC render NV12 + output memfd + parameter block -> baseline JPEG from the hardware encoder. */
    const int hw_req=n==(ssize_t)sizeof(q)&&q.magic==TALKMAN_ARC_MAGIC&&q.version==TALKMAN_HWJPEG_VERSION&&nfd==3&&from_apps&&prop_on(ARC_HWJPEG_PROP);
+   /* B01: the hint is consumed by the next render request, used or not. */
+   const int render_req=n==(ssize_t)sizeof(q)&&q.magic==TALKMAN_ARC_MAGIC&&
+       (q.version==TALKMAN_ARC_VERSION||q.version==2||q.version==4||q.version==7||q.version==10);
+   const int face_taken=render_req&&face_pending;
+   if(render_req)face_pending=0;
+   if(n==(ssize_t)sizeof(q)&&q.magic==TALKMAN_ARC_MAGIC&&q.version==TALKMAN_ARC_FACE_VERSION&&
+      prop_on(TALKMAN_ARC_FACE_PROP)){
+    struct stat st;
+    r.version=TALKMAN_ARC_FACE_VERSION;
+    face_pending=0;
+    if(q.camera>1||q.packet_bytes||nfd!=1||fstat(fds[0],&st)||st.st_size!=(off_t)sizeof(face_hint)||
+       pread(fds[0],&face_hint,sizeof(face_hint),0)!=(ssize_t)sizeof(face_hint))r.status=2;
+    else if(!talkman_arc_face_hint_valid(&face_hint,q.camera))r.status=3;
+    else{r.status=0;face_pending=1;}
+    LOG("RE16_ARC_FACE seq=%u camera=%u hint=%s count=%u peer=%u",q.sequence,q.camera,
+        r.status?"rejected":"kept",r.status?0u:face_hint.count,peer.uid);
+   }else
    if(n==(ssize_t)sizeof(q)&&q.magic==TALKMAN_ARC_MAGIC&&q.version==6
       &&q.camera==0&&q.packet_bytes==0&&nfd==0){
     r.version=6;
@@ -791,7 +824,8 @@ int main(void){
     r.height=prop_on("persist.vendor.camera.talkman.re16.shottime") |
              (prop_on("persist.vendor.camera.talkman.re16.fastshot")<<1) |
              (prop_on("persist.vendor.camera.talkman.re16.rawfd")<<2) |
-             (prop_on("persist.vendor.camera.talkman.re16.cafwait")<<7); /* W13: app assure-focus */
+             (prop_on("persist.vendor.camera.talkman.re16.cafwait")<<7) | /* W13: app assure-focus */
+             (prop_on(TALKMAN_ARC_FACE_PROP)<<8); /* B01: v11 face hint accepted */
     // Only the HAL-internal, non-native, full RAW session can defer JPEG.
     char native[PROP_VALUE_MAX]={0}, history_mode[PROP_VALUE_MAX]={0};
     __system_property_get("persist.vendor.camera.talkman.re16.nativemodes",native);
@@ -872,6 +906,18 @@ int main(void){
      LOG("RE16_ZSL_APP frame=%u raw_ns=%llu reason=%s",q.sequence,
          wmgr_active_f2_valid?(unsigned long long)wmgr_active_f2.raw_ns:0ULL,
          check?"metadata-mismatch":"bound");
+    }
+    if(face_taken&&!check&&face_hint.count){
+     uint64_t raw_ns=0;
+     if(pread(fds[0],&raw_ns,sizeof raw_ns,40)!=sizeof raw_ns)raw_ns=0;
+     if(talkman_arc_face_match(&face_hint,camera,raw_ns)&&use_analyzer()){
+      arc_face_box[0]=face_hint.left;arc_face_box[1]=face_hint.top;
+      arc_face_box[2]=face_hint.width;arc_face_box[3]=face_hint.height;
+      arc_face_active=1;
+     }
+     LOG("RE16_ARC_FACE seq=%u camera=%u raw_ns=%llu matched=%d roi=%.4f,%.4f,%.4f,%.4f",q.sequence,camera,
+         (unsigned long long)raw_ns,arc_face_active,(double)face_hint.left,(double)face_hint.top,
+         (double)face_hint.width,(double)face_hint.height);
     }
     uint64_t packet_us=trace?now_us()-request_start:0;
     if(check)r.status=check==9?1001:10+check;
