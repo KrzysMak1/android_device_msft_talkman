@@ -123,40 +123,71 @@
          Software implementation will be used if config_hardware_auto_brightness_available is not set -->
     <bool name="config_automatic_brightness_available">true</bool>
 
-    <!-- Array of light sensor LUX values to define our levels for auto backlight brightness support.
-         The N entries of this array define N  1 zones as follows:
-         Zone 0:        0 <= LUX < array[0]
-         Zone 1:        array[0] <= LUX < array[1]
-         ...
-         Zone N:        array[N - 1] <= LUX < array[N]
-         Zone N + 1     array[N] <= LUX < infinity
-         Must be overridden in platform specific overlays -->
+    <!-- Automatic brightness as in Windows 10 Mobile on this phone.
+         Source: MmoPanel\Parameters\Settings\LIGHT_LuxToNitD_* (lux to nit, piecewise
+         linear: 0:16 2:32 10:60 40:90 100:130 250:160 500:180 1000:225 3000:300 and above)
+         and the panel mapping of oempanel.sys, DCS 0x51 = (nit * 65535 / 300) / 256.
+         Android draws a monotone cubic spline through these points, so the extra points keep
+         it within 1 step of the Windows curve. The lux values are the calibrated ones
+         reported by sensors.talkman. Levels above 300 nit need the panel HBM mode, which
+         is not implemented, so the top stays at the previous maximum of 255. -->
     <integer-array name="config_autoBrightnessLevels">
-        <item>15</item>
+        <item>2</item>
+        <item>3</item>
+        <item>7</item>
+        <item>10</item>
+        <item>13</item>
         <item>40</item>
-        <item>190</item>
-        <item>350</item>
-        <item>600</item>
+        <item>70</item>
+        <item>100</item>
+        <item>138</item>
+        <item>228</item>
+        <item>250</item>
+        <item>300</item>
+        <item>500</item>
+        <item>946</item>
         <item>1000</item>
-        <item>1600</item>
+        <item>1176</item>
+        <item>1384</item>
+        <item>1781</item>
         <item>3000</item>
-        <item>10000</item>
     </integer-array>
 
-    <!-- Array of output values for LCD backlight corresponding to the LUX values
-         in the config_autoBrightnessLevels array.  This array should have size one greater
-         than the size of the config_autoBrightnessLevels array. -->
+    <!-- One entry more than config_autoBrightnessLevels; the first one is for 0 lux. -->
     <integer-array name="config_autoBrightnessLcdBacklightValues">
-        <item>10</item>   <!-- 0-15 -->
-        <item>20</item>   <!-- 15-40 -->
-        <item>40</item>   <!-- 40-190 -->
-        <item>55</item>   <!-- 190-350 -->
-        <item>88</item>   <!-- 350-600 -->
-        <item>130</item>  <!-- 600-1000 -->
-        <item>167</item>  <!-- 1000-1600 -->
-        <item>204</item>  <!-- 1600-3000 -->
-        <item>240</item>  <!-- 3000-10000 -->
-        <item>255</item>  <!-- 10000+ -->
+        <item>13</item>
+        <item>27</item>
+        <item>29</item>
+        <item>41</item>
+        <item>51</item>
+        <item>53</item>
+        <item>76</item>
+        <item>93</item>
+        <item>110</item>
+        <item>116</item>
+        <item>132</item>
+        <item>136</item>
+        <item>139</item>
+        <item>153</item>
+        <item>187</item>
+        <item>191</item>
+        <item>197</item>
+        <item>203</item>
+        <item>216</item>
+        <item>255</item>
+    </integer-array>
+
+    <!-- Windows waits 500 ms before brightening and 8000 ms before dimming. -->
+    <integer name="config_autoBrightnessBrighteningLightDebounce">500</integer>
+    <integer name="config_autoBrightnessDarkeningLightDebounce">8000</integer>
+
+    <!-- Windows applies every new target of its curve, without a second hysteresis on the
+         screen level. The ambient lux thresholds stay at the Android defaults. -->
+    <integer-array name="config_screenBrighteningThresholds">
+        <item>0</item>
+    </integer-array>
+    <integer-array name="config_screenDarkeningThresholds">
+        <item>0</item>
     </integer-array>
 
     <!-- Array of output values for button backlight corresponding to the LUX values
@@ -488,4 +519,25 @@
     <!-- LMK: last minfree slot 256 MiB instead of 315 MiB so more apps stay cached on 3 GB
          (android-19-port/memory-user-build/README.md). Other slots scale proportionally. -->
     <integer name="config_lowMemoryKillerMinFreeKbytesAbsolute">262144</integer>
+
+    <!-- Notification vibration as on Windows 10 Mobile: the default toast script
+         (EventSounds "v0.2w0.3v0.2w0.1v0.2", seconds: v = on, w = wait). Android
+         has a second array for vibrate mode; Windows has only the one script. -->
+    <integer-array name="config_defaultNotificationVibePattern">
+        <item>0</item>
+        <item>200</item>
+        <item>300</item>
+        <item>200</item>
+        <item>100</item>
+        <item>200</item>
+    </integer-array>
+    <integer-array name="config_notificationFallbackVibePattern">
+        <item>0</item>
+        <item>200</item>
+        <item>300</item>
+        <item>200</item>
+        <item>100</item>
+        <item>200</item>
+    </integer-array>
+
 </resources>

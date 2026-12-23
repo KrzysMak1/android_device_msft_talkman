@@ -410,18 +410,22 @@ on post-fs
 
 on post-fs-data
     # Lumia colour profile: factory display calibration from the DPP partition (read-only FAT).
-    # Mounted ro only to copy the two files for system_server, then unmounted. Never written.
+    # Mounted ro only to copy the files for system_server, then unmounted. Never written.
+    # The third file is this handset's light sensor calibration (read by sensors.talkman).
     mkdir /mnt/vendor/dpp 0500 root root
     # fmask/dmask: vfat shows 0777 otherwise and init's copy skips group/world-writable files.
     mount vfat /dev/block/platform/soc.0/f9824900.sdhci/by-name/DPP /mnt/vendor/dpp ro nosuid nodev noexec context=u:object_r:talkman_dpp_file:s0,uid=0,gid=0,fmask=0133,dmask=0022
     mkdir /data/system/lumia 0750 system system
     copy /mnt/vendor/dpp/MMO/Display/linearDispCalProd.bin /data/system/lumia/linearDispCalProd.bin
     copy /mnt/vendor/dpp/MMO/Display/pureDispCalProd.bin /data/system/lumia/pureDispCalProd.bin
+    copy /mnt/vendor/dpp/MMO/Sensors/ALS_AVAGO_QPDST900.bin /data/system/lumia/als_qpds_t900.bin
     umount /mnt/vendor/dpp
     chown system system /data/system/lumia/linearDispCalProd.bin
     chown system system /data/system/lumia/pureDispCalProd.bin
     chmod 0440 /data/system/lumia/linearDispCalProd.bin
     chmod 0440 /data/system/lumia/pureDispCalProd.bin
+    chown system system /data/system/lumia/als_qpds_t900.bin
+    chmod 0440 /data/system/lumia/als_qpds_t900.bin
 
     # boot time fs tune
     write /sys/block/mmcblk0/queue/iostats 0

@@ -34,6 +34,8 @@
 
 #include <hardware/sensors.h>
 
+#include "talkman_als.h"
+
 #define I2C4_PATH "/dev/i2c-4"
 #define I2C7_PATH "/dev/i2c-7"
 
@@ -76,6 +78,9 @@
 #define ICM_REG_GYRO_CONFIG_1 0x01
 #define ICM_REG_ACCEL_CONFIG 0x14
 #define ICM_REG_BANK_SEL 0x7f
+/* FS_SEL=3 (+-2000 dps, the advertised range), low-pass filter on. */
+#define ICM_GYRO_CONFIG_2000DPS 0x07
+#define ICM_GYRO_LSB_PER_DPS 16.4f
 #define ICM_BANK0 0x00
 #define ICM_BANK2 0x20
 #define ICM_WHO_TALKMAN 0xab
@@ -132,6 +137,10 @@
 #define APDS_ENABLE_PEN 0x04
 #define APDS_ID_VAL 0x39
 #define APDS_PROX_NEAR 80
+#define APDS_ATIME_CYCLES 37            /* ATIME 0xdb, about 101 ms */
+#define APDS_CONTROL_BASE 0x20          /* 100 mA LED, CH1 photodiode, PGAIN 1x */
+#define APDS_ALS_SETTLE_NS 250000000LL
+#define APDS_ALS_CAL_PATH "/data/system/lumia/als_qpds_t900.bin"
 
 static const struct sensor_t k_list[] = {
     {
@@ -174,7 +183,7 @@ static const struct sensor_t k_list[] = {
         .version = 1,
         .handle = HANDLE_LIGHT,
         .type = SENSOR_TYPE_LIGHT,
-        .maxRange = 60000.0f,
+        .maxRange = ALS_LUX_SATURATED,
         .resolution = 1.0f,
         .power = 0.2f,
         .minDelay = 0,
@@ -281,7 +290,7 @@ static const struct sensor_t k_gyro = {
     .handle = HANDLE_GYRO,
     .type = SENSOR_TYPE_GYROSCOPE,
     .maxRange = 34.9066f,
-    .resolution = 0.001f,
+    .resolution = 0.001064f, /* one count: 1/16.4 dps */
     .power = 0.5f,
     .minDelay = 5000,
     .fifoReservedEventCount = 0,
@@ -303,6 +312,12 @@ static int g_have_hall_front;
 static int g_have_hall_back;
 static float g_last_prox;
 static float g_last_light;
+static struct als_cal g_als_cal;
+static unsigned g_als_gain = 2;         /* 16x, as Windows starts */
+static unsigned g_als_want_gain = 2;
+static int g_als_restart;               /* the ALS still has to be (re)started */
+static int64_t g_als_settle_ns;
+static struct als_state g_als_state;
 static float g_last_hall_front;
 static float g_last_hall_back;
 static int g_zpa_busy;
@@ -747,9 +762,27 @@ static int apds_read(uint8_t reg, uint8_t *buf, uint16_t len)
     return i2c_read_regs(g_i2c7, APDS_ADDR, (uint8_t)(APDS_AUTO | reg), buf, len);
 }
 
+/* Factory calibration of this handset, copied from the DPP partition at boot. */
+static void load_als_calibration(void)
+{
+    uint8_t buf[ALS_DPP_SIZE];
+    size_t n = 0;
+    FILE *fp = fopen(APDS_ALS_CAL_PATH, "re");
+    als_cal_defaults(&g_als_cal);
+    if (fp) {
+        n = fread(buf, 1, sizeof(buf), fp);
+        fclose(fp);
+    }
+    if (als_cal_parse(&g_als_cal, buf, n) == 0)
+        ALOGI("ALS: factory calibration from DPP");
+    else
+        ALOGW("ALS: no valid DPP calibration (%zu bytes), using driver defaults", n);
+}
+
 static int apds_init(void)
 {
     uint8_t id = 0;
+    load_als_calibration();
     if (i2c_read_regs(g_i2c7, APDS_ADDR, (uint8_t)(APDS_CMD | APDS_ID), &id, 1) != 0)
         return -1;
     if (id != APDS_ID_VAL)
@@ -757,27 +790,43 @@ static int apds_init(void)
     else
         ALOGI("APDS-9930 ID ok");
     apds_write(APDS_ENABLE, 0x00);
-    apds_write(APDS_ATIME, 0xdb);
+    apds_write(APDS_ATIME, (uint8_t)(256 - APDS_ATIME_CYCLES));
     apds_write(APDS_PTIME, 0xff);
     apds_write(APDS_WTIME, 0xff);
     apds_write(APDS_PPULSE, 0x08);
-    apds_write(APDS_CONTROL, 0x20);
+    apds_write(APDS_CONTROL, (uint8_t)(APDS_CONTROL_BASE | g_als_gain));
     return 0;
 }
 
-static float apds_lux(uint16_t ch0, uint16_t ch1)
+static int apds_write_retry(uint8_t reg, uint8_t val)
 {
-    float iac1;
-    float iac2;
-    float iac;
-    if (ch0 == 0)
-        return 0.0f;
-    iac1 = (float)ch0 - 1.862f * (float)ch1;
-    iac2 = 0.630f * (float)ch0 - (float)ch1;
-    iac = iac1 > iac2 ? iac1 : iac2;
-    if (iac < 0)
-        return 0.0f;
-    return iac * 0.52f;
+    int i;
+    for (i = 0; i < 3; i++) {
+        if (apds_write(reg, val) == 0)
+            return 0;
+    }
+    return -1;
+}
+
+/*
+ * Restart the ALS integration with g_als_want_gain so that the next sample uses
+ * only that gain. After an I2C error g_als_restart stays set and the next poll
+ * tries again; g_als_gain always is what the chip was last told.
+ */
+static void apds_restart_als(void)
+{
+    g_als_restart = 1;
+    if (apds_write_retry(APDS_ENABLE, APDS_ENABLE_PON | APDS_ENABLE_PEN) != 0 ||
+        apds_write_retry(APDS_ATIME, (uint8_t)(256 - APDS_ATIME_CYCLES)) != 0 ||
+        apds_write_retry(APDS_CONTROL,
+                         (uint8_t)(APDS_CONTROL_BASE | g_als_want_gain)) != 0)
+        return;
+    g_als_gain = g_als_want_gain;
+    if (apds_write_retry(APDS_ENABLE, APDS_ENABLE_PON | APDS_ENABLE_AEN |
+                                      APDS_ENABLE_PEN) != 0)
+        return;
+    g_als_restart = 0;
+    g_als_settle_ns = now_ns() + APDS_ALS_SETTLE_NS;
 }
 
 static int apds_read_both(int *got_prox, sensors_event_t *prox,
@@ -787,15 +836,18 @@ static int apds_read_both(int *got_prox, sensors_event_t *prox,
     uint16_t ch0, ch1, pdata;
     float distance;
     float lux;
+    float step;
+    unsigned next_gain;
     *got_prox = 0;
     *got_light = 0;
+    if (g_als_restart)
+        apds_restart_als();
     if (apds_read(APDS_CDATAL, raw, 6) != 0)
         return -1;
     ch0 = (uint16_t)(raw[0] | (raw[1] << 8));
     ch1 = (uint16_t)(raw[2] | (raw[3] << 8));
     pdata = (uint16_t)(raw[4] | (raw[5] << 8));
     distance = pdata >= APDS_PROX_NEAR ? 0.0f : 5.0f;
-    lux = apds_lux(ch0, ch1);
     if ((g_enabled & (1 << HANDLE_PROX)) &&
         (!g_have_prox || distance != g_last_prox)) {
         fill_common(prox, HANDLE_PROX, SENSOR_TYPE_PROXIMITY);
@@ -804,13 +856,26 @@ static int apds_read_both(int *got_prox, sensors_event_t *prox,
         g_have_prox = 1;
         *got_prox = 1;
     }
-    if ((g_enabled & (1 << HANDLE_LIGHT)) &&
-        (!g_have_light || fabsf(lux - g_last_light) >= 1.0f)) {
-        fill_common(light, HANDLE_LIGHT, SENSOR_TYPE_LIGHT);
-        light->light = lux;
-        g_last_light = lux;
-        g_have_light = 1;
-        *got_light = 1;
+    if (!(g_enabled & (1 << HANDLE_LIGHT)) || g_als_restart ||
+        now_ns() < g_als_settle_ns)
+        return 0;
+    next_gain = als_next_gain(ch0, ch1, APDS_ATIME_CYCLES, g_als_gain);
+    if (!als_skip_sample(ch0, ch1, APDS_ATIME_CYCLES, g_als_gain) &&
+        als_lux(&g_als_cal, &g_als_state, ch0, ch1, APDS_ATIME_CYCLES,
+                g_als_gain, &lux) == 0) {
+        /* Near darkness the brightness curve is steep: report smaller steps. */
+        step = lux < 2.0f || g_last_light < 2.0f ? 0.1f : 1.0f;
+        if (!g_have_light || fabsf(lux - g_last_light) >= step) {
+            fill_common(light, HANDLE_LIGHT, SENSOR_TYPE_LIGHT);
+            light->light = lux;
+            g_last_light = lux;
+            g_have_light = 1;
+            *got_light = 1;
+        }
+    }
+    if (next_gain != g_als_gain) {
+        g_als_want_gain = next_gain;
+        apds_restart_als();
     }
     return 0;
 }
@@ -868,7 +933,7 @@ static int imu_icm_wake(void)
         return 0;
     if (!imu_icm_bank(ICM_BANK2))
         return 0;
-    int gyro_rc = i2c_write_reg(g_i2c4, IMU_ADDR, ICM_REG_GYRO_CONFIG_1, 0x01);
+    int gyro_rc = i2c_write_reg(g_i2c4, IMU_ADDR, ICM_REG_GYRO_CONFIG_1, ICM_GYRO_CONFIG_2000DPS);
     int accel_rc = i2c_write_reg(g_i2c4, IMU_ADDR, ICM_REG_ACCEL_CONFIG, 0x01);
     uint8_t config = 0;
     int read_rc = i2c_read_regs(g_i2c4, IMU_ADDR, ICM_REG_ACCEL_CONFIG, &config, 1);
@@ -963,9 +1028,9 @@ static int imu_read_gyro(sensors_event_t *ev)
         return -1;
     if (i2c_read_regs(g_i2c4, IMU_ADDR, ICM_REG_GYRO_XOUT_H, raw, 6) != 0)
         return -1;
-    gx = be16(raw) / 131.0f * dps_to_rad;
-    gy = be16(raw + 2) / 131.0f * dps_to_rad;
-    gz = be16(raw + 4) / 131.0f * dps_to_rad;
+    gx = be16(raw) / ICM_GYRO_LSB_PER_DPS * dps_to_rad;
+    gy = be16(raw + 2) / ICM_GYRO_LSB_PER_DPS * dps_to_rad;
+    gz = be16(raw + 4) / ICM_GYRO_LSB_PER_DPS * dps_to_rad;
     fill_common(ev, HANDLE_GYRO, SENSOR_TYPE_GYROSCOPE);
     ev->gyro.x = gx;
     ev->gyro.y = gy;
@@ -1104,6 +1169,11 @@ static int activate(struct sensors_poll_device_t *dev, int handle, int enabled)
                        APDS_ENABLE_PON | APDS_ENABLE_AEN | APDS_ENABLE_PEN);
             g_have_prox = 0;
             g_have_light = 0;
+            if (handle == HANDLE_LIGHT) {
+                /* Every activation starts at 16x, as Windows does. */
+                g_als_want_gain = 2;
+                apds_restart_als();
+            }
         }
         if (handle == HANDLE_HALL_FRONT)
             g_have_hall_front = 0;
