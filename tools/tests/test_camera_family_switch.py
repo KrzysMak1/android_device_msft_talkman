@@ -249,6 +249,33 @@ class CameraFamilySwitch(unittest.TestCase):
         finally:
             shutil.rmtree(assets)
 
+    def test_default_follows_the_extraction(self):
+        default = self.product(None)
+        self.assertIn('AparatLumia', default['PACKAGE'])
+        explicit = self.product('angler')
+        self.assertNotIn('AparatLumia', explicit['PACKAGE'])
+        hidden = self.top / 'missing-vendor'
+        self.clark_vendor.rename(hidden)
+        try:
+            run = self.make('product.mk', None)
+        finally:
+            hidden.rename(self.clark_vendor)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn('PACKAGE Arco', run.stdout)
+        self.assertNotIn('PACKAGE AparatLumia', run.stdout)
+
+    def test_the_choice_is_printed_once_by_the_board_config(self):
+        board = (ROOT / 'BoardConfig.mk').read_text()
+        self.assertEqual(board.count('$(info talkman camera family:'), 1)
+        for family, reason in ((None, 'found, set TALKMAN_CAMERA_FAMILY=angler'),
+                               ('angler', 'set by TALKMAN_CAMERA_FAMILY')):
+            (self.top / 'say.mk').write_text(
+                'include device/msft/talkman/camera-family.mk\n'
+                'include device/msft/talkman/camera-family.mk\n'
+                '$(info $(TALKMAN_CAMERA_FAMILY_REASON))\nall:\n\t@:\n')
+            run = self.make('say.mk', family)
+            self.assertIn(reason, run.stdout)
+
     def test_wrong_values_fail(self):
         for value in ('', 'Clark', 'cityman', 'angler clark', '%'):
             for makefile in ('product.mk', 'build.mk'):
