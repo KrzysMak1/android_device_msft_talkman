@@ -4,6 +4,10 @@ This file is a description of the tree. It is not a procedure.
 
 Purpose, Progress, and differences compared to the community repository stay in [`README.md`](README.md).
 
+### Cover picture of HDR and flash/no-flash shots (2026-12-23, NOT yet on a phone)
+
+- `re16.cover`, default 0. After a successful FnF render the photo service also renders the first frame alone and saves a mix of the two, with the weights Windows uses for the visible picture (`1`: half and half; `2`: the first frame only, the Windows result when Rich Capture auto mode is supported). HDR with `2`: the first frame only (Windows does this when the sensor is flagged "high quality"). HDR with `1` is not mixed yet: Windows chooses by exposure statistics that are not measured here. Which value matches a Lumia 950 under Windows is not known. Not 1:1: the first frame is a separate single-frame render, not the reference output of the multi-frame pipeline. Costs one more render. Restart the service after turning it on.
+
 ### Touch metering region for the original AEC (2026-12-23, NOT yet on a phone)
 
 `persist.vendor.camera.talkman.re16.touchae` (default 0). Works only with `persist.debug.lumia.face3a=0` (the default is 1): with it the app writes the face into the same field. The stock app already sends `AE_REGIONS` on a tap, but the native AEC core ignores that parameter (type 58), so the original Windows engine never saw it. With the property on, the bridge maps the rectangle to the statistics grid and the engine passes it to `0x48deb4` as a touch region (type 0), as the Windows driver does: it has priority over a face for exposure, and `0x48db90` releases it when the region goes away. White balance does not follow a touch (Windows offers no white balance region). Request protocol 3 appends the four grid edges; without a region the request is unchanged. A host test covers the mapping. Coordinate space and the parameter layout are read from the native libraries, not observed on a phone.

@@ -32,6 +32,7 @@
 #include "talkman_arc_worker_protocol.h"
 #include "talkman_arc_win1to1.h"
 #include "talkman_arc_face.h"
+#include "talkman_arc_cover.h"
 #include "talkman_hwjpeg_core.h"
 #include "talkman_arc_hal_lsc.h"
 #include "arc_raw_stats.h"
@@ -541,6 +542,46 @@ static int run_pipe_z(const char *exe,uint32_t camera,const int *packets,unsigne
 static int run_analyzer(uint32_t camera,int packet,int output,uint32_t w,uint32_t h,uint32_t *elapsed,int lsc_fd,uint64_t deadline){
  return run_pipe_z(ANALYZER_EXE,camera,&packet,1,output,w,h,elapsed,NULL,0,NULL,lsc_fd,deadline);
 }
+static int cover_mode(void){
+ char v[PROP_VALUE_MAX]={0};__system_property_get(TALKMAN_ARC_COVER_PROP,v);return talkman_cover_mode(v);
+}
+/* re16.cover: after a successful HDR or FnF render, turn the first NV12 image of the output into
+ * the Windows cover. The reference is an Analyzer render of packets[0], run after the multi-frame
+ * worker has exited (not the pipeline's own Reference node: not 1:1). Any failure leaves the
+ * output as it was. */
+static void cover_apply(uint32_t camera,uint32_t mode,const int *packets,unsigned count,int output,
+                        uint32_t w,uint32_t h,uint32_t *elapsed,uint64_t deadline,uint32_t seq){
+ const int m=cover_mode();
+ struct talkman_cover c;
+ if(!m||!use_analyzer())return;
+ if(mode==2&&count==2)c=talkman_cover_fnf(m==2);
+ else if(mode==3&&count==3){
+  if(m!=2){ /* the HDRCover thresholds need OPS.AEC.NF statistics, not measured for HDR yet */
+   LOG("RE16_ARC_COVER seq=%u camera=%u mode=hdr skipped=no-statistics",seq,camera);return;
+  }
+  c=talkman_cover_hdr(0,0,0.f,0.f,0,0.f,1);
+ }else return;
+ if(!c.reference)return;
+ const size_t bytes=(size_t)w*h*3/2;
+ uint32_t ms=0;int rc=-1,applied=0;
+ int ref=memfd_create("arc-cover",MFD_CLOEXEC);
+ if(ref>=0&&!ftruncate(ref,(off_t)bytes))rc=run_analyzer(camera,packets[0],ref,w,h,&ms,-1,deadline);
+ *elapsed+=ms;
+ struct stat rs,os;
+ if(!rc&&!fstat(ref,&rs)&&rs.st_size==(off_t)bytes&&!fstat(output,&os)&&os.st_size>=(off_t)bytes){
+  uint8_t *src=mmap(NULL,bytes,PROT_READ,MAP_SHARED,ref,0);
+  uint8_t *dst=mmap(NULL,bytes,PROT_READ|PROT_WRITE,MAP_SHARED,output,0);
+  if(src!=MAP_FAILED&&dst!=MAP_FAILED){
+   if(c.rendered)talkman_cover_blend(dst,src,bytes,c);else memcpy(dst,src,bytes);
+   applied=1;
+  }
+  if(src!=MAP_FAILED)munmap(src,bytes);
+  if(dst!=MAP_FAILED)munmap(dst,bytes);
+ }
+ if(ref>=0)close(ref);
+ LOG("RE16_ARC_COVER seq=%u camera=%u mode=%s reference=%u rendered=%u status=%d applied=%d elapsed_ms=%u",
+     seq,camera,mode==3?"hdr":"fnf",c.reference,c.rendered,rc,applied,ms);
+}
 static int run_child(uint32_t camera,int packet,int output,uint32_t *elapsed){
  if(camera==0&&prop_on(TALKMAN_TEMP_PROP))
   LOG("ARC_SENSOR_TEMP source=T20 reason=default-pipe");
@@ -716,7 +757,7 @@ int main(void){
  /* With the trial disabled, use the deployed v19 service byte for byte. */
  if(!(prop_on(FRONT_DNG_PROP)&&prop_on("persist.vendor.camera.talkman.re16.dngwin"))&&
     !prop_on(TALKMAN_TEMP_PROP)&&!prop_on(ARC_GAIN_PROP)&&!prop_on(ARC_DIAG_PROP)&&
-    !prop_on(ARC_FRAME_PROP)&&!prop_on(ARC_RAW_LSC_PROP)&&!prop_on(ARC_LSC_PROP)&&!prop_on(ARC_WIN_3A_PROP)&&!prop_on(TALKMAN_ARC_HAL_LSC_PROP)&&!prop_on(ARC_DIRECT_PROP)&&!prop_on(ARC_APP_FAST_PROP)&&!prop_on(ARC_VIDEO_START_PROP)&&!prop_on(TALKMAN_REAR_STILL_PROPERTY)&&!prop_on(ARC_HWJPEG_PROP)&&!prop_on(ARC_FRONT_COLOR_PROP)&&!prop_on(ARC_WORKER_PROP)&&!prop_on(ARC_WIN1TO1_PROP)&&!prop_on(TALKMAN_ARC_FACE_PROP)&&!prop_on(TALKMAN_FNF_PROP)){
+    !prop_on(ARC_FRAME_PROP)&&!prop_on(ARC_RAW_LSC_PROP)&&!prop_on(ARC_LSC_PROP)&&!prop_on(ARC_WIN_3A_PROP)&&!prop_on(TALKMAN_ARC_HAL_LSC_PROP)&&!prop_on(ARC_DIRECT_PROP)&&!prop_on(ARC_APP_FAST_PROP)&&!prop_on(ARC_VIDEO_START_PROP)&&!prop_on(TALKMAN_REAR_STILL_PROPERTY)&&!prop_on(ARC_HWJPEG_PROP)&&!prop_on(ARC_FRONT_COLOR_PROP)&&!prop_on(ARC_WORKER_PROP)&&!prop_on(ARC_WIN1TO1_PROP)&&!prop_on(TALKMAN_ARC_FACE_PROP)&&!prop_on(TALKMAN_FNF_PROP)&&!cover_mode()){
   execl("/vendor/bin/talkman-icaros-stock","/vendor/bin/talkman-icarosd",(char *)NULL);
   LOG("ARC_SENSOR_TEMP stock-exec-error errno=%d",errno);
   return 127;
@@ -981,6 +1022,7 @@ int main(void){
        munmap(hdr_temperature,sizeof(*hdr_temperature));
        hdr_temperature=NULL;
       }
+      if(!r.status&&!llf)cover_apply(camera,mode,fds,count,output,w,h,&r.elapsed_ms,deadline,q.sequence);
      }else if(zoom[0]){
       w=zw;h=zh; /* output = the scaler's LowRes target */
       if(ftruncate(output,(off_t)w*h*3/2))r.status=19;
