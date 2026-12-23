@@ -7,3 +7,6 @@ trap 'rm -rf "$out"' EXIT
 "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -g -fsanitize=address,undefined \
     -fno-sanitize-recover=all "$here/fnf_stats_test.c" -o "$out/fnf_stats_test"
 "$out/fnf_stats_test" "$out/record.bin"
+"${CC:-cc}" -std=c11 -Wall -Wextra -Werror -g -fsanitize=address,undefined \
+    -fno-sanitize-recover=all "$here/touch_roi_test.c" -o "$out/touch_roi_test"
+"$out/touch_roi_test"

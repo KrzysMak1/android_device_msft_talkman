@@ -1,6 +1,7 @@
 #ifndef TALKMAN_ORIGINAL_AEC_ENGINE_H
 #define TALKMAN_ORIGINAL_AEC_ENGINE_H
 #include "front_face.h"
+#include "touch_roi.h"
 #include "rear_still.h"
 #include <fcntl.h>
 #include <time.h>
@@ -19,6 +20,8 @@ struct original_aec_engine {
  uint32_t factory_iso,configured;
  int run3a,run_awb_controls,logged_awb_controls;
  unsigned face_active;
+ /* Touch region of this frame (protocol 3, touch_roi.h); zero = none. */
+ uint16_t touch_edges[4];
  struct tone_shadow *tone_shadow;
  /* Windows Nips3A bracketing (CNips3A::Run3A tail): frame info object, applied
   * TMultiframeMode (1 = OFF as after the original constructor). */
@@ -232,6 +235,11 @@ static int original_aec_frame(struct original_aec_engine *e,const struct talkman
     q->ev_sixths< -18||q->ev_sixths>18)return 1;
  if(!e->configured){int status=original_aec_construct(e,&q->limits);if(status)return 10+status;}
  if(memcmp(&e->limits,&q->limits,sizeof(e->limits)))return 2;
+ /* Region gone: 0x48db90 clears the AE list and the touch latch. It runs before the
+  * face call so that a face returns on the same frame. The latch is set only by
+  * the touch call below, so without protocol 3 nothing happens here. */
+ if(!talkman_touch_present(e->touch_edges)&&*(uint8_t *)(e->wb.settings+0x1e0))
+  FN(f1,0x48db90)(e->wb.settings);
  if(face_active||e->face_active){
   uintptr_t s=e->wb.settings;
   /* The face selector flag (r3=1) yields to the original touch-ROI lock.
@@ -247,6 +255,9 @@ static int original_aec_frame(struct original_aec_engine *e,const struct talkman
    FN(f3,0x499478)(e->wb.adapter,UINT32_MAX,0);
   e->face_active=face_active;
  }
+ struct talkman_windows_face_roi touch;
+ if(talkman_touch_present(e->touch_edges)&&talkman_touch_troi(&q->statistics.grid,e->touch_edges,&touch))
+  FN(f4,0x48deb4)(e->wb.settings,1,(uintptr_t)&touch,0);
  struct talkman_awb_reply wb={0};int status=original_awb_statistics(&e->wb,&q->statistics);if(status)return 100+status;
  uintptr_t d=e->config,r=e->results,s=e->wb.settings,st=e->wb.statistics;
  if(still_limit){

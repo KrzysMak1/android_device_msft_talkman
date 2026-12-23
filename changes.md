@@ -4,6 +4,10 @@ This file is a description of the tree. It is not a procedure.
 
 Purpose, Progress, and differences compared to the community repository stay in [`README.md`](README.md).
 
+### Touch metering region for the original AEC (2026-12-23, NOT yet on a phone)
+
+`persist.vendor.camera.talkman.re16.touchae` (default 0). Works only with `persist.debug.lumia.face3a=0` (the default is 1): with it the app writes the face into the same field. The stock app already sends `AE_REGIONS` on a tap, but the native AEC core ignores that parameter (type 58), so the original Windows engine never saw it. With the property on, the bridge maps the rectangle to the statistics grid and the engine passes it to `0x48deb4` as a touch region (type 0), as the Windows driver does: it has priority over a face for exposure, and `0x48db90` releases it when the region goes away. White balance does not follow a touch (Windows offers no white balance region). Request protocol 3 appends the four grid edges; without a region the request is unchanged. A host test covers the mapping. Coordinate space and the parameter layout are read from the native libraries, not observed on a phone.
+
 ### ASF 9x9 filter of enlarged frames (2026-12-23, NOT yet on a phone)
 
 - `re16.asfds` (default 0): when the frame is enlarged more than 1.43x in total (VFE and CPP, so digital zoom), the fifth ASF 9x9 filter is replaced by the one the Windows CPP packer uses. It only replaces a Windows tuned filter, so it needs `cppdyn=1` (or `cpp=1`), and the header `talkman_asf_ds_data.h` from the extraction; without either nothing changes. The log says `RE16_ASFDS`.
