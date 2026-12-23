@@ -199,6 +199,7 @@
     <!-- usb headset end -->
     <!-- fm -->
     <ctl name="SLIMBUS_0_RX Port Mixer PRI_MI2S_TX" value="0" />
+    <ctl name="QUAT_MI2S_RX Port Mixer PRI_MI2S_TX" value="0" />
     <ctl name="SLIMBUS_DL_HL Switch" value="0" />
     <ctl name="MultiMedia1 Mixer PRI_MI2S_TX" value="0" />
     <ctl name="MultiMedia2 Mixer PRI_MI2S_TX" value="0" />
@@ -1212,6 +1213,14 @@
         <ctl name="SLIMBUS_DL_HL Switch" value="1" />
     </path>
 
+    <!-- FM on the TAS2553: the HAL only prepares a MultiMedia2 stream to power
+         the back end; the sound comes from the AFE loopback of PRI MI2S. -->
+    <path name="play-fm speaker">
+        <ctl name="PRI MI2S LOOPBACK Volume" value="1" />
+        <ctl name="QUAT_MI2S_RX Port Mixer PRI_MI2S_TX" value="1" />
+        <ctl name="QUAT_MI2S_RX Audio Mixer MultiMedia2" value="1" />
+    </path>
+
     <path name="incall-rec-uplink">
         <ctl name="MultiMedia1 Mixer VOC_REC_UL" value="1" />
     </path>
@@ -1706,6 +1715,25 @@
         <ctl name="TAS2552 Input Channel Mux" value="Mono" />
         <ctl name="TAS2552 Mute" value="0" />
         <ctl name="TAS2552 Volume" value="18" />  <!-- PGA 11 dB; preserve the tested conservative amplifier gain. -->
+    </path>
+
+    <!-- Opt-in gain steps (persist.vendor.audio.talkman.spk_pga = 19..22),
+         applied by the HAL after a speaker path. PGA = value - 7 dB;
+         22 (15 dB) is what Windows 10 Mobile programs (DSDT HPAM). -->
+    <path name="talkman-spk-pga-19">
+        <ctl name="TAS2552 Volume" value="19" />
+    </path>
+
+    <path name="talkman-spk-pga-20">
+        <ctl name="TAS2552 Volume" value="20" />
+    </path>
+
+    <path name="talkman-spk-pga-21">
+        <ctl name="TAS2552 Volume" value="21" />
+    </path>
+
+    <path name="talkman-spk-pga-22">
+        <ctl name="TAS2552 Volume" value="22" />
     </path>
 
     <path name="speaker-safe">
@@ -2395,14 +2423,76 @@
     </path>
 
 
-    <path name="deep-buffer-playback bt-sco-and-speaker">
+    <!-- Ringtone on the loudspeaker and a Bluetooth headset. The HAL names these
+         "<use case> <backend of SPEAKER_AND_BT_SCO>" (audio_platform_info.xml). -->
+    <path name="deep-buffer-playback speaker-and-bt-sco">
         <path name="deep-buffer-playback bt-sco" />
         <path name="deep-buffer-playback speaker" />
     </path>
 
-    <path name="low-latency-playback bt-sco-and-speaker">
+    <path name="low-latency-playback speaker-and-bt-sco">
         <path name="low-latency-playback bt-sco" />
         <path name="low-latency-playback speaker" />
+    </path>
+
+    <path name="audio-ull-playback speaker-and-bt-sco">
+        <path name="audio-ull-playback bt-sco" />
+        <path name="audio-ull-playback speaker" />
+    </path>
+
+    <path name="voice-call speaker-and-bt-sco">
+        <path name="voice-call bt-sco" />
+        <ctl name="QUAT_MI2S_RX_Voice Mixer CSVoice" value="1" />
+    </path>
+
+    <path name="voice2-call speaker-and-bt-sco">
+        <path name="voice2-call bt-sco" />
+        <ctl name="QUAT_MI2S_RX_Voice Mixer Voice2" value="1" />
+    </path>
+
+    <path name="volte-call speaker-and-bt-sco">
+        <path name="volte-call bt-sco" />
+        <ctl name="QUAT_MI2S_RX_Voice Mixer VoLTE" value="1" />
+    </path>
+
+    <path name="vowlan-call speaker-and-bt-sco">
+        <path name="vowlan-call bt-sco" />
+        <ctl name="QUAT_MI2S_RX_Voice Mixer VoWLAN" value="1" />
+    </path>
+
+    <path name="deep-buffer-playback speaker-and-bt-sco-wb">
+        <path name="deep-buffer-playback bt-sco-wb" />
+        <path name="deep-buffer-playback speaker" />
+    </path>
+
+    <path name="low-latency-playback speaker-and-bt-sco-wb">
+        <path name="low-latency-playback bt-sco-wb" />
+        <path name="low-latency-playback speaker" />
+    </path>
+
+    <path name="audio-ull-playback speaker-and-bt-sco-wb">
+        <path name="audio-ull-playback bt-sco-wb" />
+        <path name="audio-ull-playback speaker" />
+    </path>
+
+    <path name="voice-call speaker-and-bt-sco-wb">
+        <path name="voice-call bt-sco-wb" />
+        <ctl name="QUAT_MI2S_RX_Voice Mixer CSVoice" value="1" />
+    </path>
+
+    <path name="voice2-call speaker-and-bt-sco-wb">
+        <path name="voice2-call bt-sco-wb" />
+        <ctl name="QUAT_MI2S_RX_Voice Mixer Voice2" value="1" />
+    </path>
+
+    <path name="volte-call speaker-and-bt-sco-wb">
+        <path name="volte-call bt-sco-wb" />
+        <ctl name="QUAT_MI2S_RX_Voice Mixer VoLTE" value="1" />
+    </path>
+
+    <path name="vowlan-call speaker-and-bt-sco-wb">
+        <path name="vowlan-call bt-sco-wb" />
+        <ctl name="QUAT_MI2S_RX_Voice Mixer VoWLAN" value="1" />
     </path>
 
     <path name="deep-buffer-playback bt-sco-and-headphones">
@@ -2427,21 +2517,6 @@
         <path name="low-latency-playback speaker" />
     </path>
 
-    <path name="voice-call bt-sco-and-speaker">
-        <path name="voice-call bt-sco" />
-        <path name="voice-call speaker" />
-    </path>
-
-    <path name="deep-buffer-playback bt-sco-wb-and-speaker">
-        <path name="deep-buffer-playback bt-sco-wb" />
-        <path name="deep-buffer-playback speaker" />
-    </path>
-
-    <path name="low-latency-playback bt-sco-wb-and-speaker">
-        <path name="low-latency-playback bt-sco-wb" />
-        <path name="low-latency-playback speaker" />
-    </path>
-
     <path name="deep-buffer-playback bt-sco-wb-and-headphones">
         <path name="deep-buffer-playback bt-sco-wb" />
         <path name="deep-buffer-playback" />
@@ -2462,11 +2537,6 @@
         <path name="low-latency-playback bt-sco-wb" />
         <path name="low-latency-playback headphones" />
         <path name="low-latency-playback speaker" />
-    </path>
-
-    <path name="voice-call bt-sco-wb-and-speaker">
-        <path name="voice-call bt-sco-wb" />
-        <path name="voice-call speaker" />
     </path>
 
     <!-- voip loopback -->

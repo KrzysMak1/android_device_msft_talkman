@@ -26,8 +26,16 @@
 <!-- IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.                          -->
 <audio_platform_info>
     <acdb_ids>
-        <device name="SND_DEVICE_IN_BT_SCO_MIC_NREC" acdb_id="122"/>
-        <device name="SND_DEVICE_IN_BT_SCO_MIC_WB_NREC" acdb_id="123"/>
+        <!-- BT SCO uses the secondary AUX PCM port; the Windows ACDB devices
+             of that port are 78 (speaker), 77 (mic with EC/NS) and 81 (mic
+             without EC/NS). "_NREC" is selected when the headset asks the
+             phone to run EC/NS (bt_headset_nrec=on). -->
+        <device name="SND_DEVICE_OUT_BT_SCO" acdb_id="78"/>
+        <device name="SND_DEVICE_OUT_BT_SCO_WB" acdb_id="78"/>
+        <device name="SND_DEVICE_IN_BT_SCO_MIC" acdb_id="81"/>
+        <device name="SND_DEVICE_IN_BT_SCO_MIC_WB" acdb_id="81"/>
+        <device name="SND_DEVICE_IN_BT_SCO_MIC_NREC" acdb_id="77"/>
+        <device name="SND_DEVICE_IN_BT_SCO_MIC_WB_NREC" acdb_id="77"/>
         <device name="SND_DEVICE_IN_VOICE_DMIC_TMUS" acdb_id="6"/>
         <device name="SND_DEVICE_IN_HEADSET_MIC_AEC" acdb_id="8"/>
         <device name="SND_DEVICE_IN_VOICE_REC_HEADSET_MIC" acdb_id="8"/>
@@ -122,13 +130,15 @@
         <param key="operator_info" value="uscellular;311220;311580"/>
     </config_params>
     <operator_specific>
-        <device name="SND_DEVICE_IN_VOICE_DMIC" operator="verizon" mixer_path="voice-dmic-ef-vzwusc" acdb_id="130"/>
-        <device name="SND_DEVICE_IN_VOICE_DMIC" operator="uscellular" mixer_path="voice-dmic-ef-vzwusc" acdb_id="130"/>
-        <device name="SND_DEVICE_OUT_VOICE_HANDSET" operator="verizon" mixer_path="voice-handset-vzwusc" acdb_id="131"/>
-        <device name="SND_DEVICE_OUT_VOICE_HANDSET" operator="uscellular" mixer_path="voice-handset-vzwusc" acdb_id="131"/>
-        <device name="SND_DEVICE_IN_VOICE_HEADSET_MIC" operator="verizon" mixer_path="voice-headset-mic-vzwusc" acdb_id="132"/>
-        <device name="SND_DEVICE_IN_VOICE_HEADSET_MIC" operator="uscellular" mixer_path="voice-headset-mic-vzwusc" acdb_id="132"/>
-        <device name="SND_DEVICE_OUT_VOICE_HEADPHONES" operator="verizon" mixer_path="voice-headphones-vzwusc" acdb_id="133"/>
-        <device name="SND_DEVICE_OUT_VOICE_HEADPHONES" operator="uscellular" mixer_path="voice-headphones-vzwusc" acdb_id="133"/>
+        <!-- The generic ids 130-133 do not exist in the Lumia calibration;
+             these operators get the same devices as everyone else. -->
+        <device name="SND_DEVICE_IN_VOICE_DMIC" operator="verizon" mixer_path="voice-dmic-ef-vzwusc" acdb_id="6"/>
+        <device name="SND_DEVICE_IN_VOICE_DMIC" operator="uscellular" mixer_path="voice-dmic-ef-vzwusc" acdb_id="6"/>
+        <device name="SND_DEVICE_OUT_VOICE_HANDSET" operator="verizon" mixer_path="voice-handset-vzwusc" acdb_id="7"/>
+        <device name="SND_DEVICE_OUT_VOICE_HANDSET" operator="uscellular" mixer_path="voice-handset-vzwusc" acdb_id="7"/>
+        <device name="SND_DEVICE_IN_VOICE_HEADSET_MIC" operator="verizon" mixer_path="voice-headset-mic-vzwusc" acdb_id="8"/>
+        <device name="SND_DEVICE_IN_VOICE_HEADSET_MIC" operator="uscellular" mixer_path="voice-headset-mic-vzwusc" acdb_id="8"/>
+        <device name="SND_DEVICE_OUT_VOICE_HEADPHONES" operator="verizon" mixer_path="voice-headphones-vzwusc" acdb_id="10"/>
+        <device name="SND_DEVICE_OUT_VOICE_HEADPHONES" operator="uscellular" mixer_path="voice-headphones-vzwusc" acdb_id="10"/>
     </operator_specific>
 </audio_platform_info>
