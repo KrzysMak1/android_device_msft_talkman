@@ -17,3 +17,6 @@ vendor.cityman.otg                 u:object_r:vendor_otg_prop:s0 exact bool
 # Motion sensor step counter switch (sensors/README.md)
 persist.vendor.sensors.talkman.steps  u:object_r:vendor_talkman_sensors_prop:s0 exact bool
 vendor.sensors.talkman.steps_total    u:object_r:vendor_talkman_steps_total_prop:s0 exact uint
+
+# Vibrator tuning (vibrator/)
+ro.vendor.talkman.vib.             u:object_r:vendor_talkman_vibrator_prop:s0 prefix string

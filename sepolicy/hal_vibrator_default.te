@@ -1,0 +1,3 @@
+# Vibrator HAL (vibrator/). The platform gives hal_vibrator the sysfs_vibrator
+# files and device/lineage/sepolicy labels the whole timed_output device.
+get_prop(hal_vibrator_default, vendor_talkman_vibrator_prop)

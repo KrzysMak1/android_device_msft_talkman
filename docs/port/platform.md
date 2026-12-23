@@ -41,7 +41,7 @@ fetched projects. Four AOSP projects were not checked.
 | Charging control on `battery_charging_enabled` | ported, off, needs phone | `TALKMAN_CHARGING_CONTROL=true m`. Lineage AIDL health service, `sepolicy-chargingcontrol/`. Never `charging_enabled`; no limit is changed. |
 | Boot log | ported in part, off | `TALKMAN_BOOTLOG=true m` logs to `/data/vendor/bootlog` from the first boot. The 19.1 `/cache` and pstore logger is open. |
 | Dumpstate board dump | open | Needs a new AIDL service. Not needed to boot. |
-| Vibrator amplitude (`vtg_level`) | open | The pinned adapter is already patched by `apply-vibrator-effect-list.py`; amplitude needs a second patch on it or an own AIDL HAL, and a phone to tune. |
+| Vibrator amplitude (`vtg_level`) | ported, needs phone | Own AIDL HAL in `vibrator/` replaces the legacy adapter and its patch; see `hardware.md`. |
 | Off-mode charging | needs phone | `on charger` and `/system/bin/charger` exist in `init.talkman.rc`. |
 | `updater/`, `microg/`, `freezer/` | open or other port work | Not needed to boot. |
 | `apps/` | camera | `apps/lumiacamera`, clark camera family only. |
@@ -105,4 +105,4 @@ Doubtful, not changed (no proof that 24 is wrong):
 
 `tools/tests/test_talkman_vendor_files.py`, `tools/tests/test_check_copy_sources.py`,
 `manifests/tests/` (set `TALKMAN_TEST_AUDIO_GIT` and the other donors, see
-`manifests/patches/README.md`).
+`manifests/patches/README.md`). Vibrator: `vibrator/tests/run.sh`.

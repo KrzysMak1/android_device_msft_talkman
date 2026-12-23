@@ -68,11 +68,12 @@
          rather than the uevent framework. -->
     <bool name="config_useDevInputEventForAudioJack">true</bool>
 
+    <!-- Vibration patterns (ms). The ERM motor is not felt below roughly 40 ms
+         (an estimate). Played when the HAL cannot perform the effect. -->
     <!-- Vibrator pattern for feedback about a long screen/key press -->
     <integer-array name="config_longPressVibePattern">
         <item>0</item>
-        <item>5</item>
-        <item>10</item>
+        <item>60</item>
     </integer-array>
 
     <!-- Make things go fast -->
@@ -81,13 +82,7 @@
     <!-- Vibrator pattern for feedback about touching a virtual key -->
     <integer-array name="config_virtualKeyVibePattern">
         <item>0</item>
-        <item>5</item>
-        <item>10</item>
-    </integer-array>
-
-    <!-- Vibrator pattern for a very short but reliable vibration for soft keyboard tap -->
-    <integer-array name="config_keyboardTapVibePattern">
-        <item>10</item>
+        <item>40</item>
     </integer-array>
 
     <!-- MMS user agent string -->
