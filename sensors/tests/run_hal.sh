@@ -162,3 +162,12 @@ if [ -f "$src/talkman_steps.c" ]; then
 else
     echo "SKIP: talkman_steps.c not present, real module not compiled"
 fi
+
+# Both actual module variants, with a synthetic APDS and independent proximity.
+for profile in stock nominal; do
+    cflag=
+    if [ "$profile" = nominal ]; then cflag=-DTALKMAN_ALS_NOMINAL=1; fi
+    $cc $flags $cflag -DHAL_SRC="\"$src/sensors_hal.c\"" \
+        "$dir/test_als_hal.c" "$src/talkman_steps.c" -lm -lpthread -o "$tmp/als-$profile"
+    "$tmp/als-$profile"
+done

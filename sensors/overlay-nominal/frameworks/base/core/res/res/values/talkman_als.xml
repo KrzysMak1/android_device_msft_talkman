@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Automatic brightness as in Windows 10 Mobile on this phone.
+         Source: MmoPanel\Parameters\Settings\LIGHT_LuxToNitD_* (lux to nit, piecewise
+         linear: 0:16 2:32 10:60 40:90 100:130 250:160 500:180 1000:225 3000:300 and above)
+         and the panel mapping of oempanel.sys, DCS 0x51 = (nit * 65535 / 300) / 256.
+         Android draws a monotone cubic spline through these points, so the extra points keep
+         it within 1 step of the Windows curve. The opt-in HAL reports nominal lux
+         without per-handset calibration. Levels above 300 nit need the panel HBM mode, which
+         is not implemented, so the top stays at the previous maximum of 255. -->
+    <integer-array name="config_autoBrightnessLevels">
+        <item>2</item>
+        <item>3</item>
+        <item>7</item>
+        <item>10</item>
+        <item>13</item>
+        <item>40</item>
+        <item>70</item>
+        <item>100</item>
+        <item>138</item>
+        <item>228</item>
+        <item>250</item>
+        <item>300</item>
+        <item>500</item>
+        <item>946</item>
+        <item>1000</item>
+        <item>1176</item>
+        <item>1384</item>
+        <item>1781</item>
+        <item>3000</item>
+    </integer-array>
+
+    <!-- One entry more than config_autoBrightnessLevels; the first one is for 0 lux. -->
+    <integer-array name="config_autoBrightnessLcdBacklightValues">
+        <item>13</item>
+        <item>27</item>
+        <item>29</item>
+        <item>41</item>
+        <item>51</item>
+        <item>53</item>
+        <item>76</item>
+        <item>93</item>
+        <item>110</item>
+        <item>116</item>
+        <item>132</item>
+        <item>136</item>
+        <item>139</item>
+        <item>153</item>
+        <item>187</item>
+        <item>191</item>
+        <item>197</item>
+        <item>203</item>
+        <item>216</item>
+        <item>255</item>
+    </integer-array>
+
+    <!-- Windows waits 500 ms before brightening and 8000 ms before dimming. -->
+    <integer name="config_autoBrightnessBrighteningLightDebounce">500</integer>
+    <integer name="config_autoBrightnessDarkeningLightDebounce">8000</integer>
+
+    <!-- Windows applies every new target of its curve, without a second hysteresis on the
+         screen level. The ambient lux thresholds stay at the Android defaults. -->
+    <integer-array name="config_screenBrighteningThresholds">
+        <item>0</item>
+    </integer-array>
+    <integer-array name="config_screenDarkeningThresholds">
+        <item>0</item>
+    </integer-array>
+    <!-- No panel button backlight. Same number of entries as the luminance curve. -->
+    <integer-array name="config_autoBrightnessButtonBacklightValues">
+        <item>0</item>
+        <item>0</item>
+        <item>0</item>
+        <item>0</item>
+        <item>0</item>
+        <item>0</item>
+        <item>0</item>
+        <item>0</item>
+        <item>0</item>
+        <item>0</item>
+        <item>0</item>
+        <item>0</item>
+        <item>0</item>
+        <item>0</item>
+        <item>0</item>
+        <item>0</item>
+        <item>0</item>
+        <item>0</item>
+        <item>0</item>
+        <item>0</item>
+    </integer-array>
+</resources>

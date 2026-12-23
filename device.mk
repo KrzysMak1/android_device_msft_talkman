@@ -478,8 +478,10 @@ PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/nfc/nfcee_access.xml:system/etc/nfcee_access.xml
 
 # Overlay
+include $(LOCAL_PATH)/sensors/als-option.mk
 DEVICE_PACKAGE_OVERLAYS := \
-    $(LOCAL_PATH)/overlay
+    $(LOCAL_PATH)/overlay \
+    $(LOCAL_PATH)/sensors/overlay-$(_talkman_als_variant)
 
 # Privapp Whitelist
 PRODUCT_COPY_FILES += \
