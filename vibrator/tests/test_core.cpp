@@ -188,6 +188,8 @@ void kickTiming() {
     EXPECT_LOG(f, "vtg_level=2300");
     CHECK_EQ(f.done, 0);
     f.advance(150);
+    CHECK_EQ(f.done, 0);
+    f.advance(kCallbackSlackMs);
     CHECK_EQ(f.done, 1);
     f.advance(1000);
     CHECK_EQ(f.done, 1);
@@ -275,7 +277,7 @@ void zeroAndBadAmplitude() {
     EXPECT_LOG(f);
     CHECK(f.core->on(0, f.count()) == Result::OK);
     EXPECT_LOG(f, "enable=0");
-    f.advance(0);
+    f.advance(kCallbackSlackMs);
     CHECK_EQ(f.done, 1);
 }
 
@@ -293,9 +295,9 @@ void minimumPulse() {
     Fixture f;
     f.core->on(5, f.count());
     EXPECT_LOG(f, "vtg_level=2300", "enable=40");
-    f.advance(39);
+    f.advance(40);
     CHECK_EQ(f.done, 0);
-    f.advance(1);
+    f.advance(kCallbackSlackMs);
     CHECK_EQ(f.done, 1);
 
     // The framework's off() after its own 5 ms must not cut the pulse.
@@ -463,7 +465,7 @@ void effects() {
             // The motor stops exactly when the reported time is over.
             int64_t stops = 0;
             int pulses = 0;
-            for (int t = 0; t <= want[strength]; ++t) {
+            for (int t = 0; t <= want[strength] + kCallbackSlackMs; ++t) {
                 if (t) f.advance(1);
                 for (const auto& entry : f.take()) {
                     if (entry.rfind("enable=", 0) == 0) {
@@ -471,7 +473,7 @@ void effects() {
                         ++pulses;
                     }
                 }
-                CHECK_EQ(f.done - before, t == want[strength] ? 1 : 0);
+                CHECK_EQ(f.done - before, t == want[strength] + kCallbackSlackMs ? 1 : 0);
             }
             CHECK_EQ(stops, want[strength]);
             CHECK_EQ(pulses, effect == 1 ? 2 : 1);
@@ -516,9 +518,9 @@ void longRequests() {
         Fixture f;
         CHECK(f.core->on(request, f.count()) == Result::OK);
         EXPECT_LOG(f, "vtg_level=2300", "enable=15000");
-        f.advance(14999);
+        f.advance(15000);
         CHECK_EQ(f.done, 0);
-        f.advance(1);
+        f.advance(kCallbackSlackMs);
         CHECK_EQ(f.done, 1);
     }
 }
@@ -543,8 +545,16 @@ void threaded() {
     {
         Core core(io, std::make_shared<SteadyClock>(), config);
         std::atomic<int> once{0};
-        core.on(20, [&] { ++once; });
+        const auto start = std::chrono::steady_clock::now();
+        std::atomic<int64_t> elapsedUs{0};
+        core.on(20, [&] {
+            elapsedUs = std::chrono::duration_cast<std::chrono::microseconds>(
+                                std::chrono::steady_clock::now() - start)
+                                .count();
+            ++once;
+        });
         for (int i = 0; i < 200 && once == 0; ++i) usleep(5000);
+        CHECK(elapsedUs >= 20000);  // never early
         usleep(20000);
         CHECK_EQ(once.load(), 1);
 

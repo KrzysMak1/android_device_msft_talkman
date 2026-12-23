@@ -228,7 +228,7 @@ Result Core::on(uint32_t timeoutMs, Callback done) {
         mRequestEnd = now + requested;
         if (done) {
             mDone = std::move(done);
-            mDoneAt = now + requested;
+            mDoneAt = now + requested + kCallbackSlackMs;
         }
         lock.unlock();
         mWake.notify_all();
@@ -255,7 +255,7 @@ Result Core::on(uint32_t timeoutMs, Callback done) {
     mRequestEnd = now + requested;
     if (done) {
         mDone = std::move(done);
-        mDoneAt = now + ms;
+        mDoneAt = now + ms + kCallbackSlackMs;
     }
     lock.unlock();
     mWake.notify_all();
@@ -349,7 +349,7 @@ Result Core::perform(int32_t effect, int32_t strength, uint32_t* totalMs, Callba
     mRequestEnd = now + total;
     if (done) {
         mDone = std::move(done);
-        mDoneAt = now + total;
+        mDoneAt = now + total + kCallbackSlackMs;
     }
     lock.unlock();
     mWake.notify_all();
@@ -373,7 +373,7 @@ Core::Callback Core::runDueLocked(int64_t now) {
         const int64_t late = now - mStepAt;
         mStepAt = -1;
         if (late <= kStaleStepMs && startPulseLocked(now, mStep.ms, mStep.amplitude)) {
-            if (mDoneAt >= 0) mDoneAt = std::max(mDoneAt, mEnd);
+            if (mDoneAt >= 0) mDoneAt = std::max(mDoneAt, mEnd + kCallbackSlackMs);
         }
     }
     Callback done;

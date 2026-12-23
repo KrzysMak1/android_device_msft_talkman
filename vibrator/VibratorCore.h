@@ -37,6 +37,9 @@ constexpr int kMinGapMs = 30;
 // A second pulse of an effect that is this late (suspend) is not played.
 constexpr int kStaleStepMs = 200;
 constexpr int kLegacyClickMs = 20;
+// The clock drops the fraction of a millisecond; without this a callback could
+// come just before the requested time, which VTS rejects.
+constexpr int kCallbackSlackMs = 1;
 
 constexpr int kFullAmplitude = 255;
 
