@@ -52,7 +52,13 @@ class Power : public IPower {
   private:
     using clock = std::chrono::steady_clock;
 
+    static constexpr int kNeverWritten = -1;
+
     void commitLocked();
+    void commitStateLocked(bool cameraArc);
+    int writeCeilingLocked(const char *path, int target, bool lowerIsFaster, int *last,
+                           bool *wrote);
+    int writeBigMaxLocked(int khz, bool *wrote);
     int applyDeltaLocked(const talkman::power::HintDelta &d);
     void armTimerLocked();
     void timerLoop();
@@ -68,6 +74,12 @@ class Power : public IPower {
     bool mLaunch = false;
     bool mInteraction = false;
     bool mStop = false;
+
+    /* Last value written successfully to each ceiling node. */
+    int mLastLittleMax = kNeverWritten;
+    int mLastBigMax = kNeverWritten;
+    int mLastPerfMax = kNeverWritten;
+    int mLastGpuMax = kNeverWritten;
 
     clock::time_point mLaunchUntil = clock::time_point::max();
     clock::time_point mInteractionUntil = clock::time_point::max();

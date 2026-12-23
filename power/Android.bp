@@ -27,6 +27,7 @@ cc_binary {
         "Sysfs.cpp",
     ],
     shared_libs: [
+        "libbase",
         "libhidlbase",
         "liblog",
         "libutils",

@@ -4,7 +4,7 @@
      live on DEVICE_MANIFEST manifest.xml) or
      android.hardware.biometrics.fingerprint (no FPC).
 
-     GNSS 1.0, vibrator 1.0, radio 1.1 and camera.provider 2.4 are vendor
+     GNSS 1.0, vibrator 1.3, radio 1.1 and camera.provider 2.4 are vendor
      HALs on DEVICE_MANIFEST (manifest.xml + vintf fragments). They do not
      belong here. -->
 <compatibility-matrix version="1.0" type="device">

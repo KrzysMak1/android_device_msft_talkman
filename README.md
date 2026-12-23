@@ -62,8 +62,11 @@ phone at run time and checks its structure.
 | Modem, SIM, LTE registration and mobile data | works (see telephony notes) |
 | Calls, SMS, MMS | tested with a second phone; DTMF, call waiting and long or Unicode SMS not tested |
 | VoLTE / Wi-Fi Calling | **not possible** with this modem firmware (IMS bridge runs; the modem has no IMS profile for the tested carrier) |
-| Audio: loudspeaker (TAS2553) | works; earpiece, microphones and headset are not all verified (see `audio/`, `changes.md`) |
-| USB charging, battery percent | works |
+| Audio: loudspeaker (TAS2553) | works; earpiece, microphones, headset and Bluetooth calls are not all verified (see `audio/`, `changes.md`) |
+| USB charging, battery percent | works; reduced current below 15 °C, none below 0 °C (kernel, cold range not tested) |
+| Vibration | HIDL 1.3 service with the levels, start pulse and notification pattern of Windows; runs on the phone, strength not compared |
+| Automatic brightness | Windows curve and the light sensor's factory calibration, read from the phone's own DPP partition; not compared with a lux meter |
+| microSD | FAT32, exFAT, NTFS, ext4; also as internal storage. Read speed is about 22 MB/s for now, see the kernel README |
 | Off-mode (power-off) charging | not working: an experiment caused a boot loop and is disabled (see `power/README.md`) |
 | Qi charging, USB-PD, USB OTG, Display Dock, Continuum | not working / not started (hardware has no PD) |
 | Rear camera (IMX230): preview, stills, Windows-derived AE/AWB/LSC/gamma/colour/ARC, OIS, flash (on/off only) | works, quality work continues |
@@ -71,9 +74,9 @@ phone at run time and checks its structure.
 | Front camera | preview works; image quality work continues |
 | Iris scanner | not supported |
 | Sensors (accelerometer, light, proximity, magnetometer, gyroscope, barometer) | work; calibration of several not verified |
-| Step counter (SensorCore on the DSP) | not working |
+| Step counter | not working (not declared any more); a DMP based counter is being prepared |
 | NFC (PN547) | enables; tags and HCE not verified |
-| GPS | GNSS engine runs; a fix outdoors is not verified |
+| GPS | GNSS engine runs; a fix outdoors is not verified. NMEA text is now read within the length the modem reports |
 | Encryption (FBE) | not enabled |
 | SELinux | permissive (rules are being collected) |
 | Android 13+ | not possible: the 3.10 kernel has no eBPF |
@@ -93,7 +96,8 @@ work), per-component READMEs (`camera/*/README.md`, `power/README.md`, `telephon
 * The prebuilt camera helpers under `camera/**/rom/` and the camera app APK
   (`apps/lumiacamera/AparatLumia.apk`) are binaries; sources are in this tree and in `talkman_camera_app`.
   This APK contains no Microsoft fonts, sounds or icons: it reads them from `/vendor/etc/lumiacamera/`,
-  where `extract-all.sh` puts them. This build is **not yet tested on a phone**.
+  where `extract-all.sh` puts them. This build (9668) is **not yet tested on a phone**; the phone runs a local build of 9670
+  from the same sources plus the files above.
 * Some documents (`changes.md`, `docs/xphone-*`) still describe the 18.1 branch; the 18.1 install
   procedure is kept as `docs/INSTALL-18.1-historical.md`.
 * Camera constants measured on one unit (DNG matrices, noise model) are used as defaults for all units.

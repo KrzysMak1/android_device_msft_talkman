@@ -7,8 +7,11 @@ on post-fs-data
     chmod 0444 /sys/class/timed_output/vibrator/vtg_max
     chmod 0444 /sys/class/timed_output/vibrator/vtg_default
 
-service vendor.vibrator-1-0 /vendor/bin/hw/android.hardware.vibrator@1.0-service.talkman
+service vendor.vibrator-1-3 /vendor/bin/hw/android.hardware.vibrator@1.3-service.talkman
     interface android.hardware.vibrator@1.0::IVibrator default
+    interface android.hardware.vibrator@1.1::IVibrator default
+    interface android.hardware.vibrator@1.2::IVibrator default
+    interface android.hardware.vibrator@1.3::IVibrator default
     class hal
     user system
     group system

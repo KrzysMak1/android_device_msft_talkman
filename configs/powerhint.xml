@@ -60,7 +60,8 @@
   </Opp>
 
   <Defaults>
-    <Little min_khz="384000" hispeed_khz="960000"/>
+    <!-- max_khz is the top of the OPP table: it lifts the LOW_POWER cap again. -->
+    <Little min_khz="384000" hispeed_khz="960000" max_khz="1440000"/>
     <Big min_khz="384000" hispeed_khz="1248000" max_khz="1824000"/>
     <Gpu min_pwrlevel="5" max_pwrlevel="0" default_pwrlevel="4"/>
     <InputBoost freq="0:960000 4:1248000 5:1248000" ms="1500"/>
@@ -70,6 +71,16 @@
     <Little min_khz="960000"/>
     <Big min_khz="1248000"/>
     <Gpu min_pwrlevel="4"/>
+  </Hint>
+
+  <!-- Camera still render (ARC boost): the same floors as init.talkman.camera.rc,
+       so that a HAL commit does not undo them. Applied while both
+       persist.vendor.camera.talkman.re16.arcworker and
+       vendor.camera.talkman.arcboost are 1. -->
+  <Hint name="CAMERA_ARC">
+    <Little min_khz="1248000"/>
+    <Big min_khz="1248000"/>
+    <Gpu min_pwrlevel="2"/>
   </Hint>
 
   <Hint name="LAUNCH" duration_ms="2000">

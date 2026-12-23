@@ -28,3 +28,7 @@ allow hal_power_default sysfs_thermal:file rw_file_perms;
 # Double tap to wake: Synaptics RMI4 wake_gesture node
 type sysfs_touch_wake_gesture, fs_type, sysfs_type;
 allow hal_power_default sysfs_touch_wake_gesture:file rw_file_perms;
+
+# Camera ARC boost state: the HAL keeps init's floors while it is active.
+get_prop(hal_power_default, vendor_talkman_camera_boost_prop)
+get_prop(hal_power_default, vendor_talkman_camera_prop)

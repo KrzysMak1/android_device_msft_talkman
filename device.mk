@@ -55,8 +55,6 @@ PRODUCT_COPY_FILES += \
     frameworks/native/data/etc/android.hardware.sensor.light.xml:$(TARGET_COPY_OUT_SYSTEM)/etc/permissions/android.hardware.sensor.light.xml \
     frameworks/native/data/etc/android.hardware.sensor.proximity.xml:$(TARGET_COPY_OUT_SYSTEM)/etc/permissions/android.hardware.sensor.proximity.xml \
     frameworks/native/data/etc/android.hardware.sensor.barometer.xml:$(TARGET_COPY_OUT_SYSTEM)/etc/permissions/android.hardware.sensor.barometer.xml \
-    frameworks/native/data/etc/android.hardware.sensor.stepcounter.xml:$(TARGET_COPY_OUT_SYSTEM)/etc/permissions/android.hardware.sensor.stepcounter.xml \
-    frameworks/native/data/etc/android.hardware.sensor.stepdetector.xml:$(TARGET_COPY_OUT_SYSTEM)/etc/permissions/android.hardware.sensor.stepdetector.xml \
     frameworks/native/data/etc/android.hardware.touchscreen.multitouch.jazzhand.xml:$(TARGET_COPY_OUT_SYSTEM)/etc/permissions/android.hardware.touchscreen.multitouch.jazzhand.xml \
     frameworks/native/data/etc/android.software.sip.voip.xml:$(TARGET_COPY_OUT_SYSTEM)/etc/permissions/android.software.sip.voip.xml \
     frameworks/native/data/etc/android.hardware.usb.accessory.xml:$(TARGET_COPY_OUT_SYSTEM)/etc/permissions/android.hardware.usb.accessory.xml \
@@ -531,11 +529,10 @@ PRODUCT_SYSTEM_PROPERTIES += \
     ro.oem_unlock_supported=1
 
 # Vibrator HAL — qpnp-haptic timed_output (/sys/class/timed_output/vibrator/enable)
-# HIDL 1.0 is the sysfs service (hwbinder). AOSP 1.0-impl is passthrough
-# and would collide with android.hardware.vibrator@1.0-service.talkman.
+# HIDL 1.3 (with 1.0-1.2) is the sysfs service (hwbinder). AOSP 1.0-impl is
+# passthrough and would collide with it.
 PRODUCT_PACKAGES += \
-    vibrator.talkman \
-    android.hardware.vibrator@1.0-service.talkman
+    android.hardware.vibrator@1.3-service.talkman
 
 # Wi-Fi — QCA6174 on PCIe0.
 # CNSS (cnss_pci.c QCA6174_FW_3_0/3_2) request_firmware("qwlan30.bin") with

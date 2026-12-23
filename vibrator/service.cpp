@@ -14,14 +14,16 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#define LOG_TAG "android.hardware.vibrator@1.0-service.talkman"
+#define LOG_TAG "android.hardware.vibrator@1.3-service.talkman"
 
-#include <android/hardware/vibrator/1.0/IVibrator.h>
+#include <android-base/properties.h>
 #include <hidl/HidlSupport.h>
 #include <hidl/HidlTransportSupport.h>
 #include <log/log.h>
 #include <utils/Errors.h>
 #include <utils/StrongPointer.h>
+
+#include <memory>
 
 #include "Vibrator.h"
 
@@ -29,19 +31,24 @@ using android::OK;
 using android::sp;
 using android::hardware::configureRpcThreadpool;
 using android::hardware::joinRpcThreadpool;
-using android::hardware::vibrator::V1_0::IVibrator;
-using android::hardware::vibrator::V1_0::implementation::Vibrator;
+using android::hardware::vibrator::V1_3::implementation::Vibrator;
+using talkman::vibrator::Core;
 
 int main() {
-    sp<Vibrator> vibrator = new Vibrator();
-    if (!vibrator->usable()) {
+    const auto config = talkman::vibrator::parseConfig(
+            [](const char* name) { return android::base::GetProperty(name, ""); });
+    auto core = std::make_shared<Core>(std::make_shared<talkman::vibrator::SysfsIo>(),
+                                       std::make_shared<talkman::vibrator::SteadyClock>(), config);
+    if (!core->usable()) {
         ALOGE("qpnp-haptic timed_output not usable; not registering IVibrator");
         return 1;
     }
 
+    sp<Vibrator> vibrator = new Vibrator(core);
     configureRpcThreadpool(1, true /* callerWillJoin */);
+    // Registers 1.3 together with the interfaces it extends.
     if (vibrator->registerAsService() != OK) {
-        ALOGE("Could not register android.hardware.vibrator@1.0::IVibrator");
+        ALOGE("Could not register android.hardware.vibrator@1.3::IVibrator");
         return 1;
     }
     joinRpcThreadpool();

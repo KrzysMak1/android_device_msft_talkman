@@ -532,3 +532,23 @@ Owner color processing now prefers the complete112-byte original AWB output and 
 - Feed both cameras' original owner-calibrated AWB with actual manual register PROGRAM gains/integration. Preserve V1 snapshots and add optional V2 coarse/shift/FLL detail. Rear long-integration rounding is included; sensor gain calculations and every programmed register remain unchanged.
 - Derive slow-frame result validity from actual programmed FLL/shift and reject results when the current exposure/gain/frame program changes. Keep the short math deadline, nonblocking MCT, session/mode guards and original WB color/LSC transport.
 - Tests cover unchanged original register/gain calculations, public AUTO/manual/AUTO, rear0.8/1/2/4s and10ms return, front0.8s, independent original-PE/native AWB replay and both-camera public AF/JPEG/calibration regressions. Full Windows AEC actuation, processing and optical parity remain incomplete; no partition/NVM writes.
+
+## 2026-12-23: sound, automatic brightness, vibration, sensors, camera diagnostics
+
+State flashed on the test phone on 23 December 2026. The phone boots, takes photos and the services
+run; what was not compared or measured is said below.
+
+- Camera (W13, W13b, L2): optional diagnostic recording of AE, AF, ISP, CPP and gyroscope data
+  (`persist.vendor.camera.talkman.re16.diagpack`, off by default); optional wait for focus
+  (`re16.cafwait`); the Hill flash can be tied to the sensor frame (`re16.flashesensor`). The flash stays
+  disabled until it is acknowledged by hand after every boot.
+- Audio: Bluetooth calls use the Windows calibration ids; 14 mixer paths for a ringtone on the speaker
+  and Bluetooth at the same time; an FM route, off by default (patches/hardware/qcom/audio/0002).
+- Automatic brightness: the lux to nit curve of Windows and the light sensor's factory calibration of
+  each phone, copied at boot from its DPP partition. Not compared with a lux meter.
+- Vibrator: HIDL 1.3 with the Windows levels (1972 mV, 3596 mV start pulse for 20 ms). The start pulse
+  needs 100 ms of rest first; that limit is ours, NOT 1:1 with Windows.
+- Power HAL: caps are lifted again after low-power mode; the camera boost is not undone by a hint.
+- GNSS: NMEA is copied within the length given by the modem (one byte past the buffer was read before).
+- Gyroscope: the register and the scale now both say +-2000 degrees/s.
+- Step counter and detector are not declared any more, because no HAL provided them.

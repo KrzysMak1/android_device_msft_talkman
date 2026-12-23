@@ -17,6 +17,7 @@
 #define LOG_TAG "GnssHAL_GnssInterface"
 
 #include "Gnss.h"
+#include "NmeaSentence.h"
 #include <GnssUtils.h>
 
 namespace android {
@@ -278,39 +279,11 @@ void Gnss::nmeaCb(GpsUtcTime timestamp, const char* nmea, int length) {
         ALOGE("%s: GNSS Callback Interface configured incorrectly", __func__);
         return;
     }
-    if (nmea == nullptr) {
+    const std::string sentence = talkman_gnss::copyNmea(nmea, length);
+    if (sentence.empty()) {
         return;
     }
-
-    // CAF loc_eng_nmea_put_checksum (msm8994) skips '$' then returns
-    // payload+checksum, one short of the C string. AOSP
-    // hidl_string::setToExternal(nmea, length) does
-    // LOG_ALWAYS_FATAL_IF(data[size] != '\0') and SIGABRTs because
-    // data[length] is '\n'. MPSS QMI NMEA may also omit the terminator.
-    // Copy into an owned buffer. Never setToExternal on the CAF pointer.
-    // Never use CAF's length as the HIDL size.
-    static constexpr size_t kMaxNmea = 256;  // CAF NMEA_SENTENCE_MAX_LENGTH is 200
-    char owned[kMaxNmea];
-    const size_t cap = kMaxNmea - 1;
-    size_t limit = cap;
-    if (length > 0) {
-        // One extra byte covers the omitted last character ('\n').
-        size_t want = static_cast<size_t>(length) + 1;
-        if (want < cap) {
-            limit = want;
-        }
-    }
-    size_t n = 0;
-    while (n < limit && nmea[n] != '\0') {
-        owned[n] = nmea[n];
-        ++n;
-    }
-    owned[n] = '\0';
-    if (n == 0) {
-        return;
-    }
-
-    android::hardware::hidl_string nmeaString(owned, n);
+    const android::hardware::hidl_string nmeaString(sentence);
     auto ret = sGnssCbIface->gnssNmeaCb(timestamp, nmeaString);
     if (!ret.isOk()) {
         ALOGE("%s: Unable to invoke callback", __func__);

@@ -21,10 +21,12 @@
 
 #include "Sysfs.h"
 
+#include <android-base/properties.h>
 #include <errno.h>
 #include <log/log.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <algorithm>
@@ -45,6 +47,7 @@ using talkman::power::loadPowerHintConfig;
 using talkman::power::nodeExists;
 using talkman::power::readFile;
 using talkman::power::readIntNode;
+using talkman::power::readNode;
 using talkman::power::snapDown;
 using talkman::power::writeIntNode;
 using talkman::power::writeNode;
@@ -69,28 +72,35 @@ static const char kRpmStats[] = "/sys/kernel/debug/rpm_stats";
 static constexpr const char* kTapToWake =
         "/sys/devices/soc.0/f9923000.i2c/i2c-1/1-004b/wake_gesture";
 
-static int writeBigMax(int khz) {
-    int fused = 0;
-    if (readIntNode(kBigCpuinfoMax, &fused) == 0 && fused > 0) {
-        if (fused > kA57CeilingKhz)
-            ALOGW("cpuinfo_max_freq %d kHz above A57 ceiling %d, clamping", fused,
-                  kA57CeilingKhz);
-        khz = clampBigKhz(khz, fused);
-    } else {
-        khz = clampBigKhz(khz, kA57CeilingKhz);
-    }
+/* Set by the camera around a still render, see init.talkman.camera.rc. */
+static const char kArcWorkerProp[] = "persist.vendor.camera.talkman.re16.arcworker";
+static const char kArcBoostProp[] = "vendor.camera.talkman.arcboost";
+static constexpr int kArcRecommits = 3;
 
-    int rc = writeIntNode(kBigMax, khz);
-    if (rc == -ENOENT)
-        rc = 0;
-    char vote[64];
-    snprintf(vote, sizeof(vote), "4:%d 5:%d", khz, khz);
-    int rc2 = writeNode(kPerfMax, vote);
-    if (rc2 == -ENOENT)
-        rc2 = 0;
-    if (rc < 0 && rc2 < 0)
-        return rc;
-    return 0;
+/* Same condition as the init trigger that raises the floors. */
+static bool cameraArcBoost() {
+    return android::base::GetProperty(kArcWorkerProp, "") == "1" &&
+           android::base::GetProperty(kArcBoostProp, "") == "1";
+}
+
+/* True when a "cpu:khz ..." msm_performance vote lets an A57 go above khz. */
+static bool perfVoteAbove(int khz) {
+    std::string vote;
+    if (!nodeExists(kPerfMax) || readNode(kPerfMax, &vote) < 0)
+        return false;
+    size_t pos = 0;
+    while (pos < vote.size()) {
+        unsigned cpu = 0;
+        unsigned long long value = 0;
+        if (sscanf(vote.c_str() + pos, "%u:%llu", &cpu, &value) == 2 && (cpu == 4 || cpu == 5) &&
+            value > static_cast<unsigned long long>(khz))
+            return true;
+        pos = vote.find(' ', pos);
+        if (pos == std::string::npos)
+            break;
+        pos++;
+    }
+    return false;
 }
 
 Power::Power() {
@@ -129,6 +139,59 @@ const HintDelta *Power::hintNamed(const char *name) const {
     return &it->second;
 }
 
+/*
+ * Write a ceiling (cpufreq max or kgsl max_pwrlevel) only when our own target
+ * changed, or when the node is looser than the target (boot script, hotplug, a
+ * kernel clamp of an earlier write). A tighter value set by somebody else, such
+ * as a thermal cap, stays. *last keeps the last value written successfully.
+ */
+int Power::writeCeilingLocked(const char *path, int target, bool lowerIsFaster, int *last,
+                              bool *wrote) {
+    if (target == *last) {
+        int cur = 0;
+        if (!nodeExists(path) || readIntNode(path, &cur) < 0 ||
+            (lowerIsFaster ? cur >= target : cur <= target))
+            return 0;
+    }
+    int rc = writeIntNode(path, target);
+    if (rc == 0) {
+        *last = target;
+        *wrote = true;
+    } else {
+        *last = kNeverWritten;
+    }
+    return rc;
+}
+
+int Power::writeBigMaxLocked(int khz, bool *wrote) {
+    int fused = 0;
+    if (readIntNode(kBigCpuinfoMax, &fused) == 0 && fused > 0) {
+        if (fused > kA57CeilingKhz)
+            ALOGW("cpuinfo_max_freq %d kHz above A57 ceiling %d, clamping", fused,
+                  kA57CeilingKhz);
+        khz = clampBigKhz(khz, fused);
+    } else {
+        khz = clampBigKhz(khz, kA57CeilingKhz);
+    }
+
+    int rc = writeCeilingLocked(kBigMax, khz, false, &mLastBigMax, wrote);
+    if (rc == -ENOENT)
+        rc = 0;
+
+    int rc2 = 0;
+    if (khz != mLastPerfMax || perfVoteAbove(khz)) {
+        char vote[64];
+        snprintf(vote, sizeof(vote), "4:%d 5:%d", khz, khz);
+        rc2 = writeNode(kPerfMax, vote);
+        mLastPerfMax = rc2 == 0 ? khz : kNeverWritten;
+        if (rc2 == -ENOENT)
+            rc2 = 0;
+    }
+    if (rc < 0 && rc2 < 0)
+        return rc;
+    return 0;
+}
+
 int Power::applyDeltaLocked(const HintDelta &d) {
     int failed = 0;
     int ok = 0;
@@ -148,31 +211,66 @@ int Power::applyDeltaLocked(const HintDelta &d) {
             failed++;
     };
 
-    if (d.has_little_min)
-        oneInt(kLittleMin, snapDown(mCfg.little.table, d.little_min_khz), true);
+    bool littleMaxWritten = false;
+    bool bigMaxWritten = false;
+    bool gpuMaxWritten = false;
+
+    auto littleMin = [&]() {
+        if (d.has_little_min)
+            oneInt(kLittleMin, snapDown(mCfg.little.table, d.little_min_khz), true);
+    };
+    auto bigMin = [&]() {
+        if (d.has_big_min)
+            oneInt(kBigMin,
+                   snapDown(mCfg.big.table, clampBigKhz(d.big_min_khz, kA57CeilingKhz)), false);
+    };
+    auto gpuMin = [&]() {
+        if (d.has_gpu_min)
+            oneInt(kGpuMinPwr, d.gpu_min_pwrlevel, false);
+    };
+    auto ceiling = [&](const char *path, int v, bool lowerIsFaster, int *last, bool *wrote,
+                       bool required) {
+        int rc = writeCeilingLocked(path, v, lowerIsFaster, last, wrote);
+        if (rc == 0)
+            ok++;
+        else if (required || rc != -ENOENT)
+            failed++;
+    };
+
+    littleMin();
     if (d.has_little_max)
-        oneInt(kLittleMax, snapDown(mCfg.little.table, d.little_max_khz), true);
+        ceiling(kLittleMax, snapDown(mCfg.little.table, d.little_max_khz), false, &mLastLittleMax,
+                &littleMaxWritten, true);
     if (d.has_little_hispeed)
         oneInt(kLittleHispeed, snapDown(mCfg.little.table, d.little_hispeed_khz), false);
 
-    if (d.has_big_min)
-        oneInt(kBigMin, snapDown(mCfg.big.table, clampBigKhz(d.big_min_khz, kA57CeilingKhz)),
-               false);
+    bigMin();
     if (d.has_big_hispeed)
         oneInt(kBigHispeed, snapDown(mCfg.big.table, clampBigKhz(d.big_hispeed_khz, kA57CeilingKhz)),
                false);
     if (d.has_big_max) {
-        int rc = writeBigMax(snapDown(mCfg.big.table, d.big_max_khz));
+        int rc = writeBigMaxLocked(snapDown(mCfg.big.table, d.big_max_khz), &bigMaxWritten);
         if (rc < 0)
             failed++;
         else
             ok++;
     }
 
+    gpuMin();
     if (d.has_gpu_max)
-        oneInt(kGpuMaxPwr, d.gpu_max_pwrlevel, false);
-    if (d.has_gpu_min)
-        oneInt(kGpuMinPwr, d.gpu_min_pwrlevel, false);
+        ceiling(kGpuMaxPwr, d.gpu_max_pwrlevel, true, &mLastGpuMax, &gpuMaxWritten, false);
+
+    /*
+     * The kernel clamps a floor to the current ceiling and a kgsl ceiling to the
+     * current floor. Floor, ceiling, floor gives the wanted pair in both
+     * directions.
+     */
+    if (littleMaxWritten)
+        littleMin();
+    if (bigMaxWritten)
+        bigMin();
+    if (gpuMaxWritten)
+        gpuMin();
     if (d.has_gpu_default)
         oneInt(kGpuDefPwr, d.gpu_default_pwrlevel, false);
 
@@ -192,6 +290,21 @@ int Power::applyDeltaLocked(const HintDelta &d) {
 }
 
 void Power::commitLocked() {
+    /*
+     * init writes the floors itself when arcboost changes and may do so between
+     * our property read and our writes. Read again afterwards and recommit.
+     */
+    bool arc = cameraArcBoost();
+    for (int attempt = 0; attempt <= kArcRecommits; attempt++) {
+        commitStateLocked(arc);
+        bool now = cameraArcBoost();
+        if (now == arc)
+            break;
+        arc = now;
+    }
+}
+
+void Power::commitStateLocked(bool cameraArc) {
     HintDelta d = mCfg.defaults;
     auto overlay = [&](const char *name, bool on) {
         if (!on)
@@ -204,6 +317,7 @@ void Power::commitLocked() {
     overlay("VIDEO_ENCODE", mVideoEncode);
     overlay("LAUNCH", mLaunch && mInteractive);
     overlay("INTERACTION", mInteraction && mInteractive);
+    overlay("CAMERA_ARC", cameraArc && mInteractive);
     overlay("SUSTAINED_PERFORMANCE", mSustained);
     overlay("VR_MODE", mVr);
     overlay("LOW_POWER", mLowPower);
@@ -213,6 +327,9 @@ void Power::commitLocked() {
         d.little_min_khz = d.little_max_khz;
     if (d.has_big_min && d.has_big_max && d.big_min_khz > d.big_max_khz)
         d.big_min_khz = d.big_max_khz;
+    /* pwrlevel: a lower index is faster, so the floor index is >= the max index. */
+    if (d.has_gpu_min && d.has_gpu_max && d.gpu_min_pwrlevel < d.gpu_max_pwrlevel)
+        d.gpu_min_pwrlevel = d.gpu_max_pwrlevel;
 
     int rc = applyDeltaLocked(d);
     if (rc < 0)
@@ -281,29 +398,34 @@ Return<void> Power::powerHint(PowerHint hint, int32_t data) {
             ms = h->duration_ms;
         if (data > 1)
             ms = data;
+        const clock::time_point end = clock::now() + std::chrono::milliseconds(ms);
+        if (*flag) {
+            /*
+             * Already applied: only move the deadline, never earlier. The timer
+             * wakes at the old one, finds it moved and sleeps again.
+             */
+            *until = std::max(*until, end);
+            return false;
+        }
         *flag = true;
-        *until = clock::now() + std::chrono::milliseconds(ms);
+        *until = end;
         armTimerLocked();
+        return true;
     };
 
     switch (hint) {
         case PowerHint::VSYNC:
             return Void();
         case PowerHint::INTERACTION:
-            enableTimed(&mInteraction, &mInteractionUntil, "INTERACTION", 1500);
+            if (!enableTimed(&mInteraction, &mInteractionUntil, "INTERACTION", 1500))
+                return Void();
             break;
         case PowerHint::LAUNCH:
             if (data == 0) {
                 mLaunch = false;
                 mLaunchUntil = clock::time_point::max();
-            } else if (data == 1) {
-                const HintDelta *h = hintNamed("LAUNCH");
-                int ms = (h && h->duration_ms > 0) ? h->duration_ms : 2000;
-                mLaunch = true;
-                mLaunchUntil = clock::now() + std::chrono::milliseconds(ms);
-                armTimerLocked();
-            } else {
-                enableTimed(&mLaunch, &mLaunchUntil, "LAUNCH", data);
+            } else if (!enableTimed(&mLaunch, &mLaunchUntil, "LAUNCH", 2000)) {
+                return Void();
             }
             break;
         case PowerHint::VIDEO_ENCODE:
