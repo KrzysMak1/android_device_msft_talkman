@@ -168,7 +168,8 @@ def run(front, workdir):
 
 if __name__ == '__main__':
     work = sys.argv[1] if len(sys.argv) > 1 else tempfile.mkdtemp(prefix='tkaec-')
-    for front in (0, 1):
+    # optional second argument: rear or front, so that both can run at the same time
+    for front in {'rear': (0,), 'front': (1,)}.get(sys.argv[2] if len(sys.argv) > 2 else '', (0, 1)):
         run(front, work)
     print('FAILURES', len(failures))
     sys.exit(1 if failures else 0)

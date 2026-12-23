@@ -30,7 +30,8 @@ def run(front, level, want, richon, workdir):
 
 if __name__ == '__main__':
     work = sys.argv[1] if len(sys.argv) > 1 else tempfile.mkdtemp(prefix='tkaec-')
-    for front in (0, 1):
+    # optional second argument: rear or front, so that both can run at the same time
+    for front in {'rear': (0,), 'front': (1,)}.get(sys.argv[2] if len(sys.argv) > 2 else '', (0, 1)):
         bright = 800 if front else 200  # the front camera's lux index is higher at the same level
         for level in (bright, 60, 2):
             off = run(front, level, 10, None, work)        # prop unset: 10 is refused like before
