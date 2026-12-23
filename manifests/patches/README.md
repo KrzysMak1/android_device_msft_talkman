@@ -16,7 +16,6 @@ From the device tree, point the fixtures at an existing local checkout of the pu
 
 ```sh
 export TALKMAN_TEST_DISPLAY_GIT=/absolute/path/to/hardware_qcom_display
-export TALKMAN_TEST_VIBRATOR_GIT=/absolute/path/to/android_hardware_lineage_interfaces
 export TALKMAN_TEST_AUDIO_GIT=/absolute/path/to/android_hardware_qcom_audio
 python3 -B -m unittest discover -s manifests/tests -p 'test_*.py'
 ```
@@ -26,21 +25,3 @@ This runs the actual setup entry point with stubbed sync/third-party patch repor
 ## Verification scope
 
 The complete changed `hwc_vsync.cpp` was compiled as ARM32 and ARM64 objects for API 37 using the Android 17 R1 `r596125` Clang 22.0.2 (build 15071444), its Android libc++ headers, Bionic, the device kernel UAPI and the selected display HAL headers, with `-O2 -D_FORTIFY_SOURCE=3`. The compiled call on both ABIs uses 24 entries (8 display slots × 3 events). This is not a full Soong HAL link or a boot/display test. The 19.1 observation is historical; a failure or a successful display on 24 has not been observed on a phone.
-
-
-## Legacy vibrator: return an empty list rather than a query failure
-
-The selected Lineage [legacy AIDL adapter](https://github.com/LineageOS/android_hardware_lineage_interfaces/blob/17defbdde35213d2fe2cb64815b128b0b690b10f/vibrator/aidl-legacy/Vibrator.cpp)
-does not implement any predefined effects. Android 17’s
-[`ValidateEffect` test](https://github.com/LineageOS/android_hardware_interfaces/blob/a0221f11248a924532444fc7de85d41998b9fe1e/vibrator/aidl/vts/VtsHalVibratorTargetTest.cpp)
-expects a successful list query, then tests only the effects that the list reports as supported.
-The patch returns a successful **empty** result; it does not advertise CLICK, change
-`perform`, or alter any actuator, capability, intensity, callback, or timing behavior.
-It is not a port of the 19.1 haptic effects.
-
-After the display stage, setup patches only the exact pinned Lineage interfaces checkout.
-An unreviewed `--latest` revision is left alone with an explicit skip message. On the
-reviewed revision, unrecognized edits to the target stop setup without overwriting them.
-The offline tests use both local donors above and a host compiler: the actual method
-body is exercised with a real C++ vector and minimal stand-ins for Binder status and
-effect type. This is not a run of VTS on a device.

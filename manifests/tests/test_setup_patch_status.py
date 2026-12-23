@@ -31,11 +31,6 @@ case "$1" in
             # No real pinned donor available. The local stage must reject this fixture.
             mkdir -p "$display"
         fi
-        lineage_interfaces=hardware/lineage/interfaces
-        if [[ -n ${TALKMAN_TEST_VIBRATOR_GIT:-} ]]; then
-            git clone -q --shared --no-checkout "$TALKMAN_TEST_VIBRATOR_GIT" "$lineage_interfaces"
-            git -C "$lineage_interfaces" checkout -q --detach 17defbdde35213d2fe2cb64815b128b0b690b10f
-        fi
         audio=hardware/qcom/audio
         if [[ -n ${TALKMAN_TEST_AUDIO_GIT:-} ]]; then
             git clone -q --shared --no-checkout "$TALKMAN_TEST_AUDIO_GIT" "$audio"
@@ -77,17 +72,12 @@ class SetupPatchStatusTest(unittest.TestCase):
                 result = self.run_setup(report)
                 if os.environ.get("TALKMAN_TEST_DISPLAY_GIT"):
                     self.assertIn("vsync-poll: applied", result.stdout)
-                    if os.environ.get("TALKMAN_TEST_VIBRATOR_GIT"):
-                        self.assertIn("vibrator-effect-list: applied", result.stdout)
-                        if os.environ.get("TALKMAN_TEST_AUDIO_GIT"):
-                            self.assertEqual(result.returncode, 0, result.stderr)
-                            self.assertIn("audio-gain-cal: applied", result.stdout)
-                        else:
-                            self.assertNotEqual(result.returncode, 0)
-                            self.assertIn("audio-gain-cal:", result.stderr)
+                    if os.environ.get("TALKMAN_TEST_AUDIO_GIT"):
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertIn("audio-gain-cal: applied", result.stdout)
                     else:
                         self.assertNotEqual(result.returncode, 0)
-                        self.assertIn("vibrator-effect-list:", result.stderr)
+                        self.assertIn("audio-gain-cal:", result.stderr)
                 else:
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn("vsync-poll:", result.stderr)
