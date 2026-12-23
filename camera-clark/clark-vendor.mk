@@ -22,6 +22,9 @@ talkman_clark_need := \
         actuators/talkman_bu24210/libactuator_talkman_bu24210_camcorder.c \
         actuators/talkman_bu24210/rom/libactuator_talkman_bu24210_camera.so \
         windows_arc/rom/talkman-icarosd \
+        windows_arc/rom/talkman-icaros-gpu \
+        windows_arc/rom/talkman-icaros-hdr-pair \
+        windows_arc/rom/talkman-icaros-direct-analyzer \
         windows_arc/rom/talkman-icaros-arc \
         windows_color/windows-rear-color.lcm \
         windows_color/windows-front-color.lcm \
