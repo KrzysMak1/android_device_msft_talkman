@@ -18,3 +18,6 @@ vendor_restricted_prop(vendor_talkman_sensors_prop)
 # Steps counted in this boot, written by the passthrough sensors HAL, which runs
 # in system_server. Public, because a coredomain may not set an internal one.
 vendor_public_prop(vendor_talkman_steps_total_prop)
+
+# Vibrator tuning (vibrator/VibratorCore.cpp), read once by the HAL.
+vendor_internal_prop(vendor_talkman_vibrator_prop)

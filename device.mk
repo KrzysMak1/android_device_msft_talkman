@@ -616,10 +616,9 @@ PRODUCT_PACKAGES += \
 PRODUCT_PROPERTY_OVERRIDES += \
     ro.oem_unlock_supported=1
 
-# Vibrator HAL: AIDL adapter over the legacy timed_output module
+# Vibrator HAL: own AIDL service for qpnp-haptic timed_output (vibrator/)
 PRODUCT_PACKAGES += \
-    android.hardware.vibrator-service.legacy \
-    vibrator.default
+    android.hardware.vibrator-service.talkman
 
 # Wi-Fi
 PRODUCT_PACKAGES += \
