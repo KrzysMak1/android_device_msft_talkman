@@ -1,0 +1,2 @@
+# TALKMAN_CAMERA_FAMILY=clark only (camera-clark/BoardConfigCamera.mk).
+user=_app seinfo=lumia_camera name=org.lineageos.lumiacamera domain=lumia_camera_app type=app_data_file levelFrom=all

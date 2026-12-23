@@ -48,7 +48,7 @@ inherit-product-if-exists =
 include device/msft/talkman/camera-family.mk
 # Only the camera-relevant part of the product: device.mk and the vendor choice.
 # As in product config, LOCAL_PATH is the directory of the inherited makefile.
-inherit-product = $(if $(filter %talkman-vendor.mk %clark-vendor.mk,$(1)),$(eval LOCAL_PATH := $(patsubst %/,%,$(dir $(1))))$(eval include $(1)))
+inherit-product = $(if $(filter %talkman-vendor.mk %clark-vendor.mk %talkman-lumiacamera.mk,$(1)),$(eval LOCAL_PATH := $(patsubst %/,%,$(dir $(1))))$(eval include $(1)))
 LOCAL_PATH := device/msft/talkman
 include device/msft/talkman/device.mk
 $(eval $(shell sed -n '/^include device\/msft\/talkman\/camera-family.mk/,/^endif/p' device/msft/talkman/lineage_talkman.mk | sed 's/$$/\n/' >vendor-choice.mk))
@@ -225,6 +225,29 @@ class CameraFamilySwitch(unittest.TestCase):
         self.assertNotIn('persist.camera.CDS=Off', clark['SYSPROP'])
         self.assertFalse([p for p in clark['SYSPROP'] + clark['VENPROP'] if 'hillflash' in p
                           or 'hillapply' in p], 'Hill flash stays opt-in')
+
+    def test_clark_has_one_camera_app_as_on_19_1(self):
+        angler, clark = self.product('angler'), self.product('clark')
+        self.assertIn('Arco', angler['PACKAGE'])
+        self.assertNotIn('AparatLumia', angler['PACKAGE'])
+        self.assertIn('AparatLumia', clark['PACKAGE'])
+        self.assertNotIn('Arco', clark['PACKAGE'])
+        app = (ROOT / 'apps/lumiacamera/Android.mk').read_text()
+        self.assertIn('LOCAL_OVERRIDES_PACKAGES := Snap Camera2 Aperture Arco', app)
+        import hashlib
+        apk = (ROOT / 'apps/lumiacamera/AparatLumia.apk').read_bytes()
+        self.assertIn(hashlib.sha256(apk).hexdigest(), (ROOT / 'apps/lumiacamera/README.md').read_text())
+
+    def test_missing_app_assets_are_skipped(self):
+        assets = self.clark_vendor / 'proprietary/vendor/etc/lumiacamera'
+        copies = lambda: [c for c in self.product('clark')['COPY'] if 'etc/lumiacamera/' in c]
+        self.assertEqual(copies(), [])
+        (assets / 'fonts').mkdir(parents=True)
+        (assets / 'fonts/segoeui.ttf').touch()
+        try:
+            self.assertEqual([c.split(':')[1] for c in copies()], ['VENDOR/etc/lumiacamera/fonts/segoeui.ttf'])
+        finally:
+            shutil.rmtree(assets)
 
     def test_wrong_values_fail(self):
         for value in ('', 'Clark', 'cityman', 'angler clark', '%'):

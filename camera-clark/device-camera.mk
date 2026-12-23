@@ -57,6 +57,14 @@ PRODUCT_PACKAGES += \
     libtalkman_wineis_observer \
     libtalkman_wineis_warp
 
+# The camera app of lineage-19.1, and the only one of a clark build (its module
+# overrides the others). The Microsoft fonts, sounds and icons it can use come
+# from the owner's phone and are optional.
+PRODUCT_PACKAGES += AparatLumia
+ifneq ($(wildcard vendor/msft/talkman-camera-clark/talkman-lumiacamera.mk),)
+$(call inherit-product, vendor/msft/talkman-camera-clark/talkman-lumiacamera.mk)
+endif
+
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/camera-clark/actuators/talkman-ois.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/talkman-ois.rc
 

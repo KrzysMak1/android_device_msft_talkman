@@ -266,6 +266,11 @@ def stage_lumia(ctx, paths):
                 if hashlib.sha256(cand).hexdigest() == r.sha:
                     data = cand
                     break
+        elif k[1] == 'appx':
+            # win:appx:<package>:<path inside the package> - the .appx is a zip file; an .appxbundle is a
+            # zip of .appx files, so the path is looked up in every package inside it as well
+            f = ws.find(k[2])
+            data = read_package_member(f, k[3]) if f else None
         elif k[1] == 'table':
             # win:table:<generator in wintables.py>:<file>|<file> - a C header with tables read from Windows files
             files = [ws.find(n) for n in k[3].split('|')]

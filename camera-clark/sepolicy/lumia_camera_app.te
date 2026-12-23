@@ -1,0 +1,14 @@
+# TALKMAN_CAMERA_FAMILY=clark only (camera-clark/BoardConfigCamera.mk).
+# The camera app (apps/lumiacamera), as in lineage-19.1 sepolicy/lumia_camera_app.te:
+# the normal app sandbox, plus the ARC socket for this signed client only.
+type lumia_camera_app, domain;
+app_domain(lumia_camera_app)
+untrusted_app_domain(lumia_camera_app)
+net_domain(lumia_camera_app)
+bluetooth_domain(lumia_camera_app)
+allow lumia_camera_app talkman_arc:unix_stream_socket connectto;
+get_prop(lumia_camera_app, vendor_talkman_camera_prop)
+
+# The app's memfds (talkman_arc.te makes the server an MLS trusted subject).
+allow talkman_arc lumia_camera_app:fd use;
+allow talkman_arc appdomain_tmpfs:file { getattr read write map setattr };

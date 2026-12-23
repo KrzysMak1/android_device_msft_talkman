@@ -168,16 +168,16 @@ PRODUCT_PROPERTY_OVERRIDES += \
 PRODUCT_PACKAGES += \
     charger_res_images
 
-# Arco camera app (prebuilt release, updatable from GitHub)
-PRODUCT_PACKAGES += \
-    Arco
-
 # Camera. One family only (camera-family.mk, docs/port/camera.md); everything
 # down to the endif after vendor.qti.hardware.camera.device is the angler one.
 include $(LOCAL_PATH)/camera-family.mk
 ifeq ($(TALKMAN_CAMERA_FAMILY),clark)
 include $(LOCAL_PATH)/camera-clark/device-camera.mk
 else
+# Arco camera app (prebuilt release, updatable from GitHub). The clark family
+# has its own camera app instead (camera-clark/device-camera.mk).
+PRODUCT_PACKAGES += \
+    Arco
 PRODUCT_PACKAGES += init.talkman.camera.rc
 # Angler camera defaults (moved from system.prop; the clark ones differ).
 # CDS=Off: no chroma downsampling; with it, low-light front camera photos came
