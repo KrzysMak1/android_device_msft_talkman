@@ -19,6 +19,44 @@ inline bool talkmanWineisEnabled()
     return strcmp(value, "1") == 0;
 }
 
+/* W13b re16.diagpack: gyroscope samples into diag/gyro-*.tkdg while streams of
+ * the rear camera are configured. Independent of the wineis property. */
+class TalkmanGyroDiag {
+public:
+    ~TalkmanGyroDiag() { stop(); }
+
+    void start(bool enabled)
+    {
+        if (!enabled) {
+            stop();
+            return;
+        }
+        if (observer_)
+            return;
+        lib_ = lib_ ? lib_ : dlopen("libtalkman_wineis_observer.so", RTLD_NOW | RTLD_LOCAL);
+        if (!lib_)
+            return;
+        auto open = reinterpret_cast<decltype(&wineis_observer_open_diag)>(
+                dlsym(lib_, "wineis_observer_open_diag"));
+        observer_ = open ? open() : nullptr;
+    }
+
+    void stop()
+    {
+        if (!observer_)
+            return;
+        auto close = reinterpret_cast<decltype(&wineis_observer_close)>(
+                dlsym(lib_, "wineis_observer_close"));
+        if (close)
+            close(observer_);
+        observer_ = nullptr;
+    }
+
+private:
+    void* lib_ = nullptr; /* never closed: the sensor worker may outlive us */
+    void* observer_ = nullptr;
+};
+
 class TalkmanWineisHal {
 public:
     ~TalkmanWineisHal() { stop(); }

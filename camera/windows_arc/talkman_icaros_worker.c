@@ -60,9 +60,12 @@ static int shot_time, raw_fd, pbo_flush, program_cache;
 static uint64_t read_end_us;
 static uint8_t *reserve_packet, *reserve_base;
 static size_t reserve_capacity;
+/* W13: cameraserver cannot create a memfd, so the HAL passes an unlinked file
+ * that cannot be sealed. Those jobs are read, so they keep the reservation. */
+static int unsealable_seen;
 static void reserve_job(unsigned camera)
 {
-    if (!getenv("W12_arcreserve") || raw_fd) return;
+    if (!getenv("W12_arcreserve") || reserve_base || (raw_fd && !unsealable_seen)) return;
     size_t n = 64 + (camera ? 2592u*1944 : 5344u*3744)*2;
     uint8_t *mem = malloc(n+31);
     if (!mem) return;
@@ -72,6 +75,33 @@ static void reserve_job(unsigned camera)
     for (size_t i=0;i<reserve_capacity;i+=4096) ((volatile uint8_t *)reserve_packet)[i]=0;
     ((volatile uint8_t *)reserve_packet)[reserve_capacity-1]=0;
     reserve_base = mem;
+}
+/* Returns the job packet: a private mapping of a sealed memfd, otherwise a
+ * heap (or reserved) copy. mapping stays MAP_FAILED for copies. */
+static uint8_t *read_whole_fd(int fd, size_t *bytes);
+static uint8_t *load_packet(int fd, unsigned camera, size_t *bytes, void **mapping)
+{
+    *mapping = MAP_FAILED;
+    if (raw_fd) {
+        // Freeze after the daemon has filled gains. No mutable aliases or SIGBUS on shrink.
+        struct stat sb;
+        if (fcntl(fd,F_ADD_SEALS,F_SEAL_WRITE|F_SEAL_GROW|F_SEAL_SHRINK)==0) {
+            if (!fstat(fd,&sb) && sb.st_size>=56 && sb.st_size<=64000000) {
+                *bytes = (size_t)sb.st_size;
+                *mapping = mmap(NULL,*bytes,PROT_READ|PROT_WRITE,MAP_PRIVATE,fd,0);
+            }
+        } else if (!unsealable_seen) {
+            unsealable_seen = 1;
+            reserve_job(camera);
+        }
+    }
+    return *mapping==MAP_FAILED ? read_whole_fd(fd, bytes) : *mapping;
+}
+/* The original pipeline gets 32-byte aligned pixels. Borrow the packet only
+ * when its plane (header + 56) already is; a page-aligned mapping is not. */
+static int packet_borrowable(const uint8_t *packet, int direct)
+{
+    return (packet == reserve_packet || direct) && !((uintptr_t)(packet + 56) & 31);
 }
 static void release_job(void)
 {
@@ -563,7 +593,7 @@ static int worker_run_job(struct worker_state *ws, const struct run_job_args *ar
         }
     }
 
-    const int borrowed = arg->packet == reserve_packet || arg->direct_raw;
+    const int borrowed = packet_borrowable(arg->packet, arg->direct_raw);
     raw = borrowed ? (uint16_t *)(arg->packet+56) : private_aligned_malloc(bytes, 32);
     if (!raw) {
         rc = 77;
@@ -835,16 +865,7 @@ static int run_daemon_loop(struct worker_state *ws, int listen_fd)
 
         size_t pkt_bytes = 0;
         void *mapping = MAP_FAILED;
-        if (raw_fd) {
-            // Freeze after the daemon has filled gains. No mutable aliases or SIGBUS on shrink.
-            struct stat sb;
-            if (fcntl(fds[0],F_ADD_SEALS,F_SEAL_WRITE|F_SEAL_GROW|F_SEAL_SHRINK)==0 &&
-                !fstat(fds[0],&sb) && sb.st_size>=56 && sb.st_size<=64000000) {
-                pkt_bytes = (size_t)sb.st_size;
-                mapping = mmap(NULL,pkt_bytes,PROT_READ|PROT_WRITE,MAP_PRIVATE,fds[0],0);
-            }
-        }
-        uint8_t *pkt = mapping==MAP_FAILED ? read_whole_fd(fds[0], &pkt_bytes) : mapping;
+        uint8_t *pkt = load_packet(fds[0], ws->camera, &pkt_bytes, &mapping);
         if (!pkt) {
             rep.status = 100;
             send(client, &rep, sizeof(rep), MSG_NOSIGNAL);

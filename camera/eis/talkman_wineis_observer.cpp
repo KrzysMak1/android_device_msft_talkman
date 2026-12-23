@@ -1,5 +1,6 @@
 #include "talkman_wineis.h"
 #include "talkman_wineis_observer.h"
+#include "../talkman_diagpack.h"
 
 #include <android/frameworks/sensorservice/1.0/ISensorManager.h>
 #include <android/log.h>
@@ -28,6 +29,8 @@ using android::sp;
 
 #define EIS_LOG(...) __android_log_print(ANDROID_LOG_INFO, "TalkmanWinEIS", __VA_ARGS__)
 
+TKD_WRITER(gGyroDiag, "gyro");
+
 constexpr auto kType = SensorType::GYROSCOPE;
 constexpr int kPeriodUs = 5000;
 constexpr uint32_t kFps = 30;
@@ -54,11 +57,19 @@ public:
         wineis_init(&state_, width, height, width * 11 / 10, height * 11 / 10, 0.);
     }
 
+    void recordGyro() { diag_ = true; } /* before the worker thread starts */
+
     void ingest(const Event& event)
     {
         if (event.sensorType != kType || event.timestamp <= 0)
             return;
         const float axes[3] = {event.u.vec3.x, event.u.vec3.y, event.u.vec3.z};
+        if (diag_) {
+            const tkd_gyro record{static_cast<uint64_t>(event.timestamp),
+                    static_cast<uint64_t>(bootNow()) - tkd_clock(CLOCK_MONOTONIC),
+                    {axes[0], axes[1], axes[2]}, 0};
+            tkd_write(&gGyroDiag, TKD_GYRO, 0, &record, sizeof(record), nullptr, 0);
+        }
         wineis_sample sample{};
         sample.ns = static_cast<uint64_t>(event.timestamp);
         for (unsigned i = 0; i < 3; ++i) {
@@ -147,6 +158,7 @@ private:
     uint32_t serial_ = 0;
     int64_t lastDriver_ = 0;
     bool stopped_ = false;
+    bool diag_ = false;
 };
 
 class GyroCallback final : public IEventQueueCallback {
@@ -265,14 +277,13 @@ void* sensorWorker(void* data)
 }
 }  // namespace
 
-extern "C" __attribute__((visibility("default")))
-void* wineis_observer_open(uint32_t width, uint32_t height)
+static void* startObserver(uint32_t width, uint32_t height, bool diag)
 {
-    if (!((width == 1920 && height == 1080) || (width == 1280 && height == 720)))
-        return nullptr;
     auto* observer = new (std::nothrow) Observer(width, height);
     if (!observer)
         return nullptr;
+    if (diag)
+        observer->recordGyro();
     observer->incStrong(nullptr);
     observer->incStrong(observer);
     pthread_t thread;
@@ -283,6 +294,22 @@ void* wineis_observer_open(uint32_t width, uint32_t height)
     }
     pthread_detach(thread);
     return observer;
+}
+
+extern "C" __attribute__((visibility("default")))
+void* wineis_observer_open(uint32_t width, uint32_t height)
+{
+    if (!((width == 1920 && height == 1080) || (width == 1280 && height == 720)))
+        return nullptr;
+    return startObserver(width, height, false);
+}
+
+/* W13b re16.diagpack: gyroscope samples only, for any stream size. No frames
+ * are submitted, so no warp is computed. Close with wineis_observer_close. */
+extern "C" __attribute__((visibility("default")))
+void* wineis_observer_open_diag(void)
+{
+    return startObserver(1920, 1080, true);
 }
 
 extern "C" __attribute__((visibility("default")))

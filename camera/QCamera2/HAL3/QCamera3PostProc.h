@@ -172,6 +172,9 @@ private:
     pthread_mutex_t mReprocJobLock;
 };
 
+/* W13 re16.diagpack: one record per step of the still/JPEG path (no-op when off). */
+void talkmanDiagStage(uint32_t stage, uint32_t frame, int32_t value);
+
 }; // namespace qcamera
 
 #endif /* __QCamera3_POSTPROC_H__ */

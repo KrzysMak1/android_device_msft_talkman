@@ -290,6 +290,7 @@ private:
     bool m_bEisSupportedSize;
     bool m_bEisEnable;
     TalkmanWineisHal mWineis;
+    TalkmanGyroDiag mGyroDiag;
     uint8_t m_MobicatMask;
     int8_t  m_overrideAppFaceDetection;
 

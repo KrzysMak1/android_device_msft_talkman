@@ -36,6 +36,7 @@ extern int talkman_af_applied_distance(uint32_t,uint64_t,uint64_t,uint32_t,uint3
 #include "af_rgb_cache.h"
 #include "original_af_ae.h"
 #include "talkman_ois_mode.h"
+#include "../talkman_diagpack.h"
 #ifndef AF_SOCKET
 #define AF_SOCKET "/data/vendor/camera/windows-af.sock"
 #endif
@@ -112,11 +113,16 @@ static int windows_ois_send(char command){
  LOG("WINOIS_RUNTIME command=%c result=%d",command,rc);
  return rc;
 }
+TKD_WRITER(gAfDiag,"af");
 static void windows_ois_apply(const struct af_live *s,uint32_t mode){
  if(!s->owned||mode<1||mode>3)return;
  int rc=talkman_ois_request(mode,windows_ois_send);
  const char *use=mode==1?"viewfinder":mode==2?"video":"still";
  LOG("WINOIS_REQUEST runmode=%u use=%s result=%d",mode,use,rc);
+ if(tkd_enabled()){ /* W13b: the OIS target; lens position is not readable without the kernel */
+  const struct tkd_ois request={mode,re16_ois_enabled()?1u:0u,rc};
+  tkd_write(&gAfDiag,TKD_OIS,0,&request,sizeof(request),NULL,0);
+ }
  if(re16_ois_enabled())
   LOG("RE16_OIS_REQUEST runmode=%u use=%s cmd=%c result=%d",mode,use,(char)('3'+mode),rc);
 }
@@ -715,10 +721,27 @@ int talkman_af_set(void *parameter,void *out,void *obj,set_fn original){
  }
  pthread_mutex_unlock(&guard);return result;
 }
+/* W13 re16.diagpack: the BF grid of every statistics frame with the lens and AEC
+ * state. s may be NULL (Windows AF not attached). */
+static void diag_stats(const struct af_live *s,const void *stats){
+ const uint32_t flags=get32(stats,0);
+ const struct talkman_bf_frame *bf=(const void *)(uintptr_t)get32(stats,0x14);
+ if(!(flags&4)||!bf||!bf->h||!bf->v||bf->h>18||bf->v>14)return;
+ const unsigned cells=bf->h*bf->v;
+ static struct tkd_bf_cell tail[252]; /* caller holds guard */
+ for(unsigned i=0;i<cells;i++)for(unsigned c=0;c<4;c++){
+  tail[i].sharp[c]=bf->sharp[c][i];tail[i].sum[c]=bf->sum[c][i];tail[i].count[c]=bf->count[c][i];
+ }
+ struct tkd_af_stats r={.stats_flags=flags,.config_id=bf->config_id,.h=bf->h,.v=bf->v};
+ if(s){r.phase=(uint32_t)s->phase;r.physical=s->physical;r.aec_exposure_us=s->aec.exposure_us;
+  r.aec_gain_q8=s->aec.total_gain_q8;r.aec_converged=s->aec.converged;r.caf=(uint32_t)s->caf;r.owned=(uint32_t)s->owned;}
+ tkd_write(&gAfDiag,TKD_AF_STATS,get32(stats,4),&r,sizeof(r),tail,cells*sizeof(tail[0]));
+}
 __attribute__((visibility("default")))
 void talkman_af_process_live(void *stats,void *out,void *obj,process_fn original){
  if(!stats||!out||!obj){original(stats,out,obj);return;}
  pthread_mutex_lock(&guard);struct af_live *s=find(obj,0);
+ if(tkd_enabled())diag_stats(s,stats);
  if(s&&!s->phase&&enabled()&&caf_enabled()&&get32(obj,0x3d5c)==3&&now_us()>=s->caf_hold&&begin(s,out,1)){pthread_mutex_unlock(&guard);return;}
  if(!s||!s->phase){pthread_mutex_unlock(&guard);original(stats,out,obj);return;}
  uint32_t frame=get32(stats,4);const struct talkman_bf_frame *bf=(const void *)(uintptr_t)get32(stats,0x14);
@@ -809,6 +832,12 @@ void talkman_af_process_live(void *stats,void *out,void *obj,process_fn original
  }
  int exchanged=exchange(s,&q,&r);
  if(exchanged||!r.input_accepted){
+  /* W13: one reason string covered every failure (w21-scena0); name it. */
+  LOG("RE16_AF_REJECT frame=%u exchange=%d status=%u accepted=%u",frame,exchanged,r.status,r.input_accepted);
+  if(tkd_enabled()){
+   const struct tkd_af_reject reject={exchanged,r.status,r.input_accepted,s->physical};
+   tkd_write(&gAfDiag,TKD_AF_REJECT,frame,&reject,sizeof(reject),NULL,0);
+  }
   restore(s,out,exchanged==-7?"posture-source-lost":"original-worker-input",frame);
   pthread_mutex_unlock(&guard);return;
  }

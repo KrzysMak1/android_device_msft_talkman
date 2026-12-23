@@ -23,6 +23,7 @@
 #include "rear_start.h"
 #include "rear_still.h"
 #include "aec_live.h"
+#include "../talkman_diagpack.h"
 #include "../windows_af/af_ae_dark.h"
 #include "../windows_awb/wb_cap.h"
 #include "micopt_share.h"
@@ -251,13 +252,13 @@ static int gain_stats_watchdog_enabled(void){
  __system_property_get("persist.camera.talkman.wingainstatswd",value);
  return value[0]=='1'&&!value[1];
 }
-static int gain_stats_observe(uint32_t session,uint64_t start,uint64_t now,
+static int gain_stats_observe(unsigned profile,uint32_t session,uint64_t start,uint64_t now,
  struct talkman_isp_program_snapshot *isp){
  void *h=dlopen("/vendor/lib/libtalkman_windows_gamma.so",RTLD_NOW|RTLD_LOCAL|RTLD_NOLOAD);
  if(!h)return 1;
  int (*latest)(unsigned,uint32_t,uint64_t,uint64_t,struct talkman_isp_program_snapshot *)=
     dlsym(h,"talkman_isp_program_latest_v1");
- const int missing=!latest||latest(0,session|0xfu,start,now,isp);
+ const int missing=!latest||latest(profile,session|0xfu,start,now,isp);
  dlclose(h);
  return missing;
 }
@@ -297,6 +298,35 @@ static void gain_stats_trace(uint32_t session,uint32_t frame,uint64_t now,uint32
       (unsigned long long)last_sum,(unsigned long long)last_count);
  }
 }
+#include "aec_diagstats.h"
+/* W13 re16.diagpack: BG/BHIST of this statistics frame with the exposure that was
+ * programmed (sensor AG, DG, ET) and the ISP digital gain submitted by then. */
+TKD_WRITER(gAeDiag,"ae");
+static void diag_submit(uint32_t session,unsigned profile,uint64_t start,uint64_t now,uint32_t frame,int wb_mode,
+ uint32_t exposure,const struct talkman_gain_snapshot *gain,const void *bg,const void *hist){
+ static struct tkd_ae_submit r; /* caller holds guard */
+ memset(&r,0,sizeof(r));
+ struct talkman_isp_program_snapshot isp={0};
+ r.isp_missing=gain_stats_observe(profile,session,start,now,&isp)!=0;
+ r.profile=profile;r.wb_mode=(uint32_t)wb_mode;r.session=session;r.exposure_us=exposure;
+ r.requested_q8=gain->requested_q8;r.analog_q8=gain->analog_q8;r.sensor_digital_q8=gain->digital_q8;
+ r.isp_effective_bits=isp.effective_bits;r.isp_generation=isp.generation;r.isp_sequence=isp.sequence;
+ r.start_us=start;r.isp_submit_us=isp.last_submit_us;r.program_us=gain->monotonic_us;
+ for(unsigned c=0;c<4;c++)memcpy(r.hist[c],(const uint8_t *)hist+c*0x4000,sizeof(r.hist[c]));
+ const uint32_t cols=get32(bg,0),rows=get32(bg,4);
+ if(cols&&rows&&(uint64_t)cols*rows<=TALKMAN_BG_REGIONS){
+  r.cols=cols;r.rows=rows;
+  for(uint32_t y=0;y<rows;y++)for(uint32_t x=0;x<cols;x++){
+   const uint32_t i=y*cols+x,block=y*12/rows*16+x*16/cols;
+   for(unsigned c=0;c<4;c++){
+    r.sum[c][block]+=get32(bg,36+4*(c*TALKMAN_BG_REGIONS+i));
+    r.count[c][block]+=get32(bg,36+4*((4+c)*TALKMAN_BG_REGIONS+i));
+   }
+  }
+ }
+ tkd_write(&gAeDiag,TKD_AE_SUBMIT,frame,&r,sizeof(r),NULL,0);
+ tkd_ae_full_grid(&gAeDiag,profile,session,frame,bg,TALKMAN_BG_REGIONS);
+}
 EXPORT void talkman_windows_aec_submit_v1(unsigned profile,uint64_t start,uint32_t frame,int wb_mode,
  const struct talkman_exposure_program *program,const void *bg,const void *hist){
  if(profile>1||!program||!bg||!hist||!frame||!talkman_windows_aec_mode_v1())return;
@@ -312,10 +342,11 @@ EXPORT void talkman_windows_aec_submit_v1(unsigned profile,uint64_t start,uint32
     s->limits.line_length!=clock.line_length||s->limits.vt_clock!=clock.vt_clock||s->limits.nominal_fll!=clock.frame_length||
     (s->last_frame&&(int32_t)(frame-s->last_frame)<=0)){pthread_mutex_unlock(&guard);return;}
  uint32_t digital_q8=program->gain.digital_q8;
+ if(tkd_enabled())diag_submit(s->session,profile,start,now,frame,wb_mode,exposure,&program->gain,bg,hist);
  if(diag[0]=='1'&&!diag[1])gain_stats_trace(s->session,frame,now,exposure,&program->gain,bg,hist);
  if(compensate){
   struct talkman_isp_program_snapshot isp={0};
-  const int missing=gain_stats_observe(s->session,start,now,&isp);
+  const int missing=gain_stats_observe(profile,s->session,start,now,&isp);
   const int split_domain=gain_stats_split_domain_enabled();
   digital_q8=talkman_gain_stats_update_domain(&s->gain_stats,frame,&program->gain,missing?NULL:&isp,split_domain);
   const int settled=digital_q8!=0;
@@ -448,6 +479,7 @@ static struct talkman_front_still calculate_still(struct connection *c,
  q->limits.max_exposure_us=limit;q->tail_reserved=limit;
  struct talkman_aec_reply r={0};
  const int valid=!calculate(c,q,&r,NULL)&&reply_valid(q,&r);
+ if(tkd_enabled())tkd_aec_exchange(&gAeDiag,q->profile,q->epoch,q->statistics.frame,q,sizeof(*q),&r,sizeof(r),!valid,1);
  q->limits.max_exposure_us=vf_cap;q->tail_reserved=0;
  if(!valid||get32(r.original_AE,0)<=(q->profile?66000u:0u))return (struct talkman_front_still){0};
  uint32_t margin=((uint64_t)(q->profile?9u:20u)*q->limits.line_length*1000000u+q->limits.vt_clock-1u)/q->limits.vt_clock;
@@ -477,6 +509,7 @@ static void *math_loop(void *unused){
   struct ae_state *s=state+chosen;*q=s->queued;s->pending=0;cursor=1-chosen;pthread_mutex_unlock(&guard);
   struct talkman_aec_reply r={0};struct talkman_micopt_lut lut={0};
   int error=calculate(c+chosen,q,&r,frame_lut_enabled()?&lut:NULL);
+  if(tkd_enabled())tkd_aec_exchange(&gAeDiag,chosen,q->epoch,q->statistics.frame,q,sizeof(*q),&r,sizeof(r),error,0);
   const int valid=!error&&reply_valid(q,&r);
   const uint64_t completed=now_us();
   struct talkman_gamma_reply gamma={0};

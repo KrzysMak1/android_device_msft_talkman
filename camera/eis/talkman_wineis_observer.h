@@ -18,6 +18,8 @@ typedef struct {
 void *wineis_observer_open(uint32_t width, uint32_t height);
 void wineis_observer_submit(void *observer, const wineis_observation *frame);
 void wineis_observer_close(void *observer);
+/* Gyroscope recording for re16.diagpack; null when unavailable. */
+void *wineis_observer_open_diag(void);
 
 #ifdef __cplusplus
 }

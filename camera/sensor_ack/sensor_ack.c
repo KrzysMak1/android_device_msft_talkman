@@ -98,8 +98,19 @@ static int ack_decode(unsigned profile,const struct ack_setting *s,struct talkma
  for(unsigned i=0;i<s->size*sizeof(*r);i++)out->register_fnv=(out->register_fnv^p[i])*16777619u;
  return 1;
 }
+#ifndef SENSOR_ACK_MODEL_TEST
+#include "../talkman_diagpack.h"
+TKD_WRITER(gAckDiag,"ack");
+#endif
 static void ack_log(const struct talkman_sensor_ack *a){
 #ifndef SENSOR_ACK_MODEL_TEST
+ /* W13 re16.diagpack: every completed CCI exposure write with its shift and time. */
+ if(tkd_enabled()){
+  struct tkd_sensor_ack r={a->profile,a->generation,a->sequence,a->register_count,a->frame_length,
+   a->coarse_lines,a->integration_shift,a->analog_code,{0},a->monotonic_us};
+  memcpy(r.digital_code,a->digital_code,sizeof(r.digital_code));
+  tkd_write(&gAckDiag,TKD_SENSOR_ACK,a->sequence,&r,sizeof(r),NULL,0);
+ }
  static uint32_t generation[2],reports[2];char value[PROP_VALUE_MAX]={0};
  __system_property_get("persist.camera.talkman.ackdiag",value);if(strcmp(value,"1"))return;
  pthread_mutex_lock(&ack_guard);if(generation[a->profile]!=a->generation){generation[a->profile]=a->generation;reports[a->profile]=0;}

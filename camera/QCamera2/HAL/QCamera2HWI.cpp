@@ -34,6 +34,8 @@
 #include <cutils/properties.h>
 #include <hardware/camera.h>
 #include <stdio.h>
+#include <fcntl.h>
+#include <unistd.h>
 #include <stdlib.h>
 #include <utils/Errors.h>
 #include <utils/Trace.h>
@@ -79,6 +81,8 @@
 #define LED_STROBE_MIN_FRAMES     2U
 
 namespace qcamera {
+
+static int hillSensorArm(bool on);
 
 cam_capability_t *gCamCaps[MM_CAMERA_MAX_NUM_SENSORS];
 static pthread_mutex_t g_camlock = PTHREAD_MUTEX_INITIALIZER;
@@ -770,6 +774,9 @@ int QCamera2HardwareInterface::take_picture(struct camera_device *device)
             ret = apiResult.status;
         }
     }
+    if (ret != NO_ERROR && hw->mCameraId == 0 &&
+            property_get_bool("persist.vendor.camera.talkman.re16.flashesensor", 0))
+        (void)hillSensorArm(false);
     hw->unlockAPI();
     if (ret != NO_ERROR) {
       hw->m_perfLock.lock_rel();
@@ -803,6 +810,9 @@ int QCamera2HardwareInterface::cancel_picture(struct camera_device *device)
     }
     hw->lockAPI();
     qcamera_api_result_t apiResult;
+    if (hw->mCameraId == 0 &&
+            property_get_bool("persist.vendor.camera.talkman.re16.flashesensor", 0))
+        (void)hillSensorArm(false);
     ret = hw->processAPI(QCAMERA_SM_EVT_CANCEL_PICTURE, NULL);
     if (ret == NO_ERROR) {
         hw->waitAPIResult(QCAMERA_SM_EVT_CANCEL_PICTURE, &apiResult);
@@ -3552,6 +3562,19 @@ void QCamera2HardwareInterface::captureDone()
     }
 }
 
+/* L2: same driver as CFG_FLASH_HIGH on torch-only boards. With
+ * flashsof enabled the next request + PIX SOF consumes the arm. */
+static int hillSensorArm(bool on)
+{
+    int fd = open("/sys/class/leds/flash-torch/hill_sensor_arm", O_WRONLY | O_CLOEXEC);
+    if (fd < 0)
+        return -errno;
+    ssize_t n = write(fd, on ? "1" : "0", 1);
+    int rc = n == 1 ? 0 : (n < 0 ? -errno : -EIO);
+    close(fd);
+    return rc;
+}
+
 /*===========================================================================
  * FUNCTION   : ledStrobeStart
  *
@@ -3626,6 +3649,14 @@ int32_t QCamera2HardwareInterface::ledStrobeStart()
             pthread_mutex_unlock(&m_ledStrobeLock);
             return NO_ERROR;
         }
+    }
+
+    if (property_get_bool("persist.vendor.camera.talkman.re16.flashesensor", 0)) {
+        int arm = (mCameraId == 0 && !mLongshotEnabled &&
+                mParameters.getNumOfSnapshots() == 1) ? hillSensorArm(true) : -EINVAL;
+        ALOGI("TALKMAN_HILL_SMIA mode=%d arm_rc=%d", mode, arm);
+        pthread_mutex_unlock(&m_ledStrobeLock);
+        return arm == 0 ? NO_ERROR : UNKNOWN_ERROR;
     }
 
     /* F9 (pkt 22): Windows red-eye pre-pulse train (qccamcore 0x41e2dc +
@@ -3734,6 +3765,8 @@ int32_t QCamera2HardwareInterface::ledStrobeStart()
  *==========================================================================*/
 void QCamera2HardwareInterface::ledStrobeStop()
 {
+    if (mCameraId == 0 && property_get_bool("persist.vendor.camera.talkman.re16.flashesensor", 0))
+        (void)hillSensorArm(false);
     pthread_mutex_lock(&m_ledStrobeLock);
     bool wasOn = mLedStrobe.on;
     mLedStrobe.on = false;

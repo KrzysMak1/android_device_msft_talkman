@@ -38,6 +38,7 @@
 #include <cutils/properties.h>
 #include "talkman_arc_hal.h"
 #include "QCamera3PostProc.h"
+#include "../../talkman_diagpack.h"
 #include "QCamera3HWI.h"
 #include "QCamera3Channel.h"
 #include "QCamera3Stream.h"
@@ -487,8 +488,18 @@ on_error:
  * NOTE       : depends on if offline reprocess is needed, received frame will
  *              be sent to either input queue of postprocess or jpeg encoding
  *==========================================================================*/
+TKD_WRITER(gTalkmanStageDiag, "jpeg");
+void talkmanDiagStage(uint32_t stage, uint32_t frame, int32_t value)
+{
+    if (!tkd_enabled()) return;
+    const struct tkd_stage record = {stage, value};
+    tkd_write(&gTalkmanStageDiag, TKD_HAL_STAGE, frame, &record, sizeof(record), NULL, 0);
+}
+
 int32_t QCamera3PostProcessor::processData(mm_camera_super_buf_t *frame)
 {
+    if (frame != NULL && frame->num_bufs && frame->bufs[0] != NULL)
+        talkmanDiagStage(TKD_STAGE_PP_INPUT, frame->bufs[0]->frame_idx, 0);
     pthread_mutex_lock(&mReprocJobLock);
     // enqueue to post proc input queue
     m_inputPPQ.enqueue((void *)frame);
@@ -570,6 +581,8 @@ int32_t QCamera3PostProcessor::processData(qcamera_fwk_input_pp_data_t *frame)
  *==========================================================================*/
 int32_t QCamera3PostProcessor::processPPMetadata(mm_camera_super_buf_t *reproc_meta)
 {
+    if (reproc_meta != NULL && reproc_meta->num_bufs && reproc_meta->bufs[0] != NULL)
+        talkmanDiagStage(TKD_STAGE_PP_METADATA, reproc_meta->bufs[0]->frame_idx, 0);
    pthread_mutex_lock(&mReprocJobLock);
     // enqueue to metadata input queue
     m_inputMetaQ.enqueue((void *)reproc_meta);
@@ -642,6 +655,8 @@ int32_t QCamera3PostProcessor::processRawData(mm_camera_super_buf_t *frame)
  *==========================================================================*/
 int32_t QCamera3PostProcessor::processPPData(mm_camera_super_buf_t *frame)
 {
+    if (frame != NULL && frame->num_bufs && frame->bufs[0] != NULL)
+        talkmanDiagStage(TKD_STAGE_PP_OUTPUT, frame->bufs[0]->frame_idx, 0);
     qcamera_hal3_pp_data_t *job = (qcamera_hal3_pp_data_t *)m_ongoingPPQ.dequeue();
 
     if (job == NULL || ((NULL == job->src_frame) && (NULL == job->fwk_src_frame))) {
@@ -1176,6 +1191,7 @@ int32_t QCamera3PostProcessor::encodeData(qcamera_hal3_jpeg_data_t *jpeg_job_dat
 {
     ATRACE_CALL();
     CDBG("%s : E", __func__);
+    talkmanDiagStage(TKD_STAGE_ENCODE, 0, needNewSess);
     int32_t ret = NO_ERROR;
     mm_jpeg_job_t jpg_job;
     uint32_t jobId = 0;
@@ -1813,6 +1829,8 @@ void *QCamera3PostProcessor::dataProcessRoutine(void *data)
                                     // add into ongoing PP job Q
                                     ret = pme->m_pReprocChannel->doReprocessOffline(
                                             &fwk_frame);
+                                    talkmanDiagStage(TKD_STAGE_PP_REPROCESS,
+                                            meta_buffer_arg->frame_idx, ret);
                                     if (NO_ERROR != ret) {
                                         // remove from ongoing PP job Q
                                         pme->m_ongoingPPQ.dequeue(false);

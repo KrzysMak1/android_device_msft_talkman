@@ -790,7 +790,8 @@ int main(void){
     /* W12: reserved v6 height. Recheck W2 before admitting another job. */
     r.height=prop_on("persist.vendor.camera.talkman.re16.shottime") |
              (prop_on("persist.vendor.camera.talkman.re16.fastshot")<<1) |
-             (prop_on("persist.vendor.camera.talkman.re16.rawfd")<<2);
+             (prop_on("persist.vendor.camera.talkman.re16.rawfd")<<2) |
+             (prop_on("persist.vendor.camera.talkman.re16.cafwait")<<7); /* W13: app assure-focus */
     // Only the HAL-internal, non-native, full RAW session can defer JPEG.
     char native[PROP_VALUE_MAX]={0}, history_mode[PROP_VALUE_MAX]={0};
     __system_property_get("persist.vendor.camera.talkman.re16.nativemodes",native);

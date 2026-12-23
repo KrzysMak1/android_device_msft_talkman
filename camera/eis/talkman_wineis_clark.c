@@ -11,6 +11,7 @@
 #include <string.h>
 #include <sys/system_properties.h>
 #include <time.h>
+#include "talkman_cpp_diag.h"
 
 #define EXPORT __attribute__((visibility("default")))
 #define LOG(...) __android_log_print(ANDROID_LOG_INFO, "TalkmanWineis", __VA_ARGS__)

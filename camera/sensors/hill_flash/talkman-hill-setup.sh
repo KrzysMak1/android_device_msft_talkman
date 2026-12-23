@@ -21,6 +21,15 @@ trap 'rmdir $LOCK' EXIT
 # 1. nothing may be lit while we configure
 put 0 $M/hill_stage
 put 0 $M/hill_win_mode
+A=/sys/class/leds/flash-torch/hill_sensor_arm
+sensor=$(get flashesensor 0)
+if [ -e "$M/hill_win_sensor" ]; then
+    echo 0 > "$M/hill_win_sensor" || exit 1
+    [ ! -e "$A" ] || echo 0 > "$A" || exit 1
+elif [ "$sensor" = 1 ]; then
+    L "missing sensor driver, keeping stage 0"
+    exit 1
+fi
 
 # 2. NVM (Windows reads it at every start, in power-up state; hill_stage must be 0)
 if [ "$(get hillnvm 1)" = 1 ] && [ -e $M/hill_nvm_dump ]; then
@@ -47,7 +56,7 @@ put "$(get flashreqnvm 1)" $M/hill_win_require_nvm
 a=$(get flashack "")
 [ -n "$a" ] && put "$a" $M/hill_win_ack
 put "$(get flashmode 0)" $M/hill_win_mode
-# the only HAL-writable knob: it just selects a table row
+# The target selects a table row. Only the L2 LED attribute may arm a shot.
 chmod 0666 $M/hill_win_target 2>/dev/null
 
 # L1: ueventd owns coldplug. Reapply after every setup as well. Never
@@ -56,6 +65,14 @@ B=/sys/class/leds/flash-torch/brightness
 if [ -e "$B" ]; then
     chown system:camera "$B" && chmod 0660 "$B" || L "cannot set torch ownership/mode"
     restorecon "$B" || L "cannot restore torch label"
+fi
+
+if [ "$sensor" = 1 ]; then
+    [ -e "$A" ] && chown system:camera "$A" && chmod 0220 "$A" &&
+        restorecon "$A" && echo 1 > "$M/hill_win_sensor" || {
+            L "sensor setup failed, keeping stage 0"
+            exit 1
+        }
 fi
 
 # 5. stage LAST: 1 = torch (tile) only; 2 = flash too (procedure step)

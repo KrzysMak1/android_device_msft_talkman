@@ -64,6 +64,7 @@
 #include "QCamera3Mem.h"
 #include "QCamera3Channel.h"
 #include "QCamera3PostProc.h"
+#include "../../talkman_diagpack.h"
 #include "QCamera3VendorTags.h"
 #include "QCamera2Factory.h"
 #include "TalkmanWindowsSizes.h"
@@ -1736,6 +1737,7 @@ int QCamera3HardwareInterface::configureStreams(
     mStillStreamFloorUs = talkmanMonotonicUs();
     const bool observeEis = m_bIsVideo && mCameraId == 0 && talkmanWineisEnabled();
     mWineis.configure(observeEis, wineisVideoWidth, wineisVideoHeight);
+    mGyroDiag.start(mCameraId == 0 && tkd_enabled());
     if (observeEis) {
         const bool fullHd = wineisVideoWidth == 1920 && wineisVideoHeight == 1080;
         const bool hd = wineisVideoWidth == 1280 && wineisVideoHeight == 720;
@@ -2047,6 +2049,68 @@ int32_t QCamera3HardwareInterface::handlePendingReprocResults(uint32_t frame_num
  * RETURN     :
  *
  *==========================================================================*/
+/* W13 re16.diagpack: what the framework sees for this frame, plus the face
+ * rectangles as the backend reports them after PP. */
+TKD_WRITER(gTalkmanHalDiag, "hal");
+static int64_t talkmanDiagValue(const camera_metadata_t *meta, uint32_t tag)
+{
+    camera_metadata_ro_entry_t e;
+    if (find_camera_metadata_ro_entry(meta, tag, &e) || !e.count) return -1;
+    switch (e.type) {
+    case TYPE_BYTE: return e.data.u8[0];
+    case TYPE_INT32: return e.data.i32[0];
+    case TYPE_INT64: return e.data.i64[0];
+    case TYPE_FLOAT: return (int64_t)e.data.f[0];
+    default: return -1;
+    }
+}
+static void talkmanDiagResult(const camera_metadata_t *meta, metadata_buffer_t *backend,
+        uint32_t frame, uint8_t intent, bool blob)
+{
+    if (meta == NULL) return;
+    struct tkd_hal_result r;
+    memset(&r, 0, sizeof(r));
+    r.sensor_ns = talkmanDiagValue(meta, ANDROID_SENSOR_TIMESTAMP);
+    r.exposure_ns = talkmanDiagValue(meta, ANDROID_SENSOR_EXPOSURE_TIME);
+    r.frame_duration_ns = talkmanDiagValue(meta, ANDROID_SENSOR_FRAME_DURATION);
+    r.iso = (int32_t)talkmanDiagValue(meta, ANDROID_SENSOR_SENSITIVITY);
+    r.post_raw_boost = (int32_t)talkmanDiagValue(meta, ANDROID_CONTROL_POST_RAW_SENSITIVITY_BOOST);
+    r.af_mode = (uint8_t)talkmanDiagValue(meta, ANDROID_CONTROL_AF_MODE);
+    r.af_state = (uint8_t)talkmanDiagValue(meta, ANDROID_CONTROL_AF_STATE);
+    r.ae_state = (uint8_t)talkmanDiagValue(meta, ANDROID_CONTROL_AE_STATE);
+    r.awb_state = (uint8_t)talkmanDiagValue(meta, ANDROID_CONTROL_AWB_STATE);
+    r.flash_mode = (uint8_t)talkmanDiagValue(meta, ANDROID_FLASH_MODE);
+    r.flash_state = (uint8_t)talkmanDiagValue(meta, ANDROID_FLASH_STATE);
+    r.intent = intent;
+    r.blob = blob;
+    camera_metadata_ro_entry_t e;
+    if (!find_camera_metadata_ro_entry(meta, ANDROID_COLOR_CORRECTION_GAINS, &e) && e.count == 4)
+        memcpy(r.awb_gains, e.data.f, sizeof(r.awb_gains));
+    if (!find_camera_metadata_ro_entry(meta, ANDROID_COLOR_CORRECTION_TRANSFORM, &e) && e.count == 9)
+        for (size_t i = 0; i < 9; i++)
+            r.ccm[i] = e.data.r[i].denominator ?
+                    (float)e.data.r[i].numerator / (float)e.data.r[i].denominator : 0.f;
+    if (!find_camera_metadata_ro_entry(meta, ANDROID_LENS_FOCUS_DISTANCE, &e) && e.count)
+        r.focus_distance = e.data.f[0];
+    if (!find_camera_metadata_ro_entry(meta, ANDROID_SCALER_CROP_REGION, &e) && e.count == 4)
+        memcpy(r.crop, e.data.i32, sizeof(r.crop));
+    if (!find_camera_metadata_ro_entry(meta, ANDROID_STATISTICS_FACE_RECTANGLES, &e)) {
+        r.face_count = (int32_t)(e.count / 4 > 8 ? 8 : e.count / 4);
+        memcpy(r.faces, e.data.i32, r.face_count * sizeof(r.faces[0]));
+    }
+    IF_META_AVAILABLE(cam_face_detection_data_t, faces, CAM_INTF_META_FACE_DETECTION, backend) {
+        r.backend_face_count = MIN(faces->num_faces_detected, MIN(MAX_ROI, 8));
+        for (int i = 0; i < r.backend_face_count; i++) {
+            const cam_rect_t &box = faces->faces[i].face_boundary;
+            r.backend_faces[i][0] = box.left;
+            r.backend_faces[i][1] = box.top;
+            r.backend_faces[i][2] = box.width;
+            r.backend_faces[i][3] = box.height;
+        }
+    }
+    tkd_write(&gTalkmanHalDiag, TKD_HAL_RESULT, frame, &r, sizeof(r), NULL, 0);
+}
+
 void QCamera3HardwareInterface::handleMetadataWithLock(
     mm_camera_super_buf_t *metadata_buf)
 {
@@ -2350,6 +2414,9 @@ void QCamera3HardwareInterface::handleMetadataWithLock(
             result.result = translateFromHalMetadata(metadata,
                     i->timestamp, i->request_id, i->jpegMetadata, i->pipeline_depth,
                     i->capture_intent, hasRaw16, metadata_buf->bufs[0]->frame_idx);
+            if (tkd_enabled())
+                talkmanDiagResult(result.result, metadata, metadata_buf->bufs[0]->frame_idx,
+                        i->capture_intent, i->blob_request);
 
             saveExifParams(metadata);
 
@@ -2370,6 +2437,7 @@ void QCamera3HardwareInterface::handleMetadataWithLock(
                 }
 
 
+                talkmanDiagStage(TKD_STAGE_REPROC_METADATA, metadata_buf->bufs[0]->frame_idx, 0);
                 mPictureChannel->queueReprocMetadata(metadata_buf);
             } else {
                 // Return metadata buffer
@@ -3109,6 +3177,8 @@ int QCamera3HardwareInterface::processCaptureRequest(
     pendingRequest.num_buffers = request->num_output_buffers;
     pendingRequest.request_id = request_id;
     pendingRequest.blob_request = blob_request;
+    if (blob_request && tkd_enabled())
+        tkd_still_mark();
     pendingRequest.timestamp = 0;
     pendingRequest.bUrgentReceived = 0;
     if (request->input_buffer) {

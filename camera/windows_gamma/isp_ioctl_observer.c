@@ -11,6 +11,7 @@
 #include "../preview_diagnostics.h"
 #include <android/log.h>
 #include "vfe_frame_event_core.h"
+#include "isp_diagpack.h"
 #include "windows_la40_frame.h"
 #include <dlfcn.h>
 #include "../sensor_ack/dng_frame.h"
@@ -141,8 +142,13 @@ static int forward_isp_base(int fd,unsigned long request,void *argument){
 /* Capture even with quietpreview. Observe the already returned kernel
  * payload, without consuming diagnostic tickets or issuing another ioctl. */
 static int forward_isp_ioctl(int fd,unsigned long request,void *argument){
+ const int diag=argument&&tkd_enabled();
+ /* W13b re16.diagpack: the register/DMI lists exactly as they go to the driver. */
+ if(diag&&(request==VFE_NATIVE_LIST_REQUEST||request==WINSRGB_SINGLE_REQUEST))
+  tkd_isp_list(fd,argument,request==VFE_NATIVE_LIST_REQUEST);
  int result=forward_isp_base(fd,request,argument);
  if(result||request!=VFE_EVENT_DEQUEUE_REQUEST||!argument)return result;
+ if(diag)tkd_isp_event(argument);
  int saved=errno;
  char value[PROP_VALUE_MAX]={0};
  const int framed=re16_frame_la_on()&&__system_property_get(TALKMAN_RE16_LA40_PROP,value)==1&&value[0]=='1';

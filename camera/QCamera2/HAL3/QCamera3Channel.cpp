@@ -44,6 +44,8 @@
 #include <cutils/properties.h>
 #include "talkman_arc_hal.h"
 #include "QCamera3Channel.h"
+#include "QCamera3PostProc.h"
+#include "../../talkman_diagpack.h"
 #include "QCamera3HWI.h"
 #include "talkman_raw10.h"
 #include "talkman_dpcm.h"
@@ -1608,6 +1610,7 @@ void QCamera3PicChannel::jpegEvtHandle(jpeg_job_status_t status,
 
         qcamera_hal3_jpeg_data_t *job = obj->m_postprocessor.findJpegJobByJobId(jobId);
 
+        talkmanDiagStage(TKD_STAGE_JPEG, jobId, status == JPEG_JOB_STATUS_DONE ? 0 : (int32_t)status);
         if ((job == NULL) || (status == JPEG_JOB_STATUS_ERROR)) {
             ALOGE("%s: Error in jobId: (%d) with status: %d", __func__, jobId, status);
             resultStatus = CAMERA3_BUFFER_STATUS_ERROR;
