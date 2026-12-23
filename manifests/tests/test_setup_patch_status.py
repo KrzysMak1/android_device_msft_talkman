@@ -31,6 +31,15 @@ case "$1" in
             # No real pinned donor available. The local stage must reject this fixture.
             mkdir -p "$display"
         fi
+        native=frameworks/native
+        if [[ -n ${TALKMAN_TEST_NATIVE_GIT:-} ]]; then
+            mkdir -p "$native"
+            cp -a "$(git -C "$TALKMAN_TEST_NATIVE_GIT" rev-parse --absolute-git-dir)" "$native/.git"
+            rm -f "$native/.git/index"  # index in this temporary checkout only
+            git -C "$native" sparse-checkout set cmds/installd
+            git -C "$native" read-tree -mu 2366c0f273df2d37a667e96c1c267d3459bf4568
+            git -C "$native" checkout -q --detach 2366c0f273df2d37a667e96c1c267d3459bf4568
+        fi
         audio=hardware/qcom/audio
         if [[ -n ${TALKMAN_TEST_AUDIO_GIT:-} ]]; then
             git clone -q --shared --no-checkout "$TALKMAN_TEST_AUDIO_GIT" "$audio"
@@ -72,8 +81,12 @@ class SetupPatchStatusTest(unittest.TestCase):
                 result = self.run_setup(report)
                 if os.environ.get("TALKMAN_TEST_DISPLAY_GIT"):
                     self.assertIn("vsync-poll: applied", result.stdout)
-                    if os.environ.get("TALKMAN_TEST_AUDIO_GIT"):
+                    if not os.environ.get("TALKMAN_TEST_NATIVE_GIT"):
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn("installd-copy-fallback:", result.stderr)
+                    elif os.environ.get("TALKMAN_TEST_AUDIO_GIT"):
                         self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertIn("installd-copy-fallback: applied", result.stdout)
                         self.assertIn("audio-gain-cal: applied", result.stdout)
                         self.assertIn("audio-hwdep-close: applied", result.stdout)
                     else:
