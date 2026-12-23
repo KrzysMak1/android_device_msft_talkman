@@ -73,7 +73,7 @@ Each document lists what was moved, what was left out and what to test on the ph
 | Colour profile, LiveDisplay, Vulkan checks | in source, build options, off by default | [`docs/port/display.md`](docs/port/display.md) |
 | Framework and HAL patches | audited, partly moved | [`docs/port/platform.md`](docs/port/platform.md) |
 | Vendor files | prebuilt; a checker, Wi-Fi and NFC tool added | [`docs/port/platform.md`](docs/port/platform.md) |
-| Camera, Hill flash, camera app | ported in source, not built; Angler is still the default (`TALKMAN_CAMERA_FAMILY=clark`); app not bundled | [`docs/port/camera.md`](docs/port/camera.md) |
+| Camera, Hill flash, camera app | ported in source, not built; the 19.1 stack and app are used once its vendor files are extracted, else Angler | [`docs/port/camera.md`](docs/port/camera.md) |
 
 `README-talkman.md` lists what the community base already changed for the Lumia 950 and what it still lacks.
 
