@@ -238,6 +238,18 @@ class CameraFamilySwitch(unittest.TestCase):
         apk = (ROOT / 'apps/lumiacamera/AparatLumia.apk').read_bytes()
         self.assertIn(hashlib.sha256(apk).hexdigest(), (ROOT / 'apps/lumiacamera/README.md').read_text())
 
+    def test_media_files_follow_the_family(self):
+        # The stubbed LOCAL_PATH expands late, so only the directory tail is checked.
+        for family in ('angler', 'clark'):
+            media = [c.split(':')[0] for c in self.product(family)['COPY']
+                     if re.search(r'/etc/media_(codecs|profiles)(_V1_0)?\.xml$', c)]
+            self.assertTrue(media, family)
+            self.assertEqual({'camera-clark/configs/' in c for c in media}, {family == 'clark'}, media)
+        base = (ROOT / 'configs/media_codecs.xml').read_text()
+        clark = (ROOT / 'camera-clark/configs/media_codecs.xml').read_text()
+        self.assertEqual(clark, base.replace('encoder-input-buffers" value="9"',
+                                             'encoder-input-buffers" value="11"'))
+
     def test_missing_app_assets_are_skipped(self):
         assets = self.clark_vendor / 'proprietary/vendor/etc/lumiacamera'
         copies = lambda: [c for c in self.product('clark')['COPY'] if 'etc/lumiacamera/' in c]

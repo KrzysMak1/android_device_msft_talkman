@@ -63,6 +63,14 @@ ifneq ($(wildcard vendor/msft/talkman-camera-clark/talkman-lumiacamera.mk),)
 $(call inherit-product, vendor/msft/talkman-camera-clark/talkman-lumiacamera.mk)
 endif
 
+# Camcorder profiles of lineage-19.1 (rear IMX230 up to 4K30, front Ducati).
+# Android reads the _V1_0 file in /vendor/etc. The codec list is
+# ../configs/media_codecs.xml with the 11 encoder input buffers of lineage-19.1.
+PRODUCT_COPY_FILES += \
+    $(LOCAL_PATH)/camera-clark/configs/media_codecs.xml:$(TARGET_COPY_OUT_SYSTEM)/etc/media_codecs.xml \
+    $(LOCAL_PATH)/camera-clark/configs/media_profiles.xml:$(TARGET_COPY_OUT_SYSTEM)/etc/media_profiles.xml \
+    $(LOCAL_PATH)/camera-clark/configs/media_profiles_V1_0.xml:$(TARGET_COPY_OUT_VENDOR)/etc/media_profiles_V1_0.xml
+
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/camera-clark/actuators/talkman-ois.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/talkman-ois.rc
 
