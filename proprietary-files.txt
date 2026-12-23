@@ -535,3 +535,5 @@ vendor/etc/camera/windows-iq-mapped.bin
 
 vendor/etc/camera/windows-rear.dcc
 vendor/etc/camera/windows-front.dcc
+vendor/etc/sensors/talkman-icm-dmp3.bin
+vendor/etc/lumia_colour_prior.bin

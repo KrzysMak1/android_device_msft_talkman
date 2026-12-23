@@ -37,3 +37,10 @@ PRODUCT_COPY_FILES += \
     vendor/msft/talkman/proprietary/vendor/firmware/venus.b03:$(TARGET_COPY_OUT_VENDOR)/firmware/venus.b03 \
     vendor/msft/talkman/proprietary/vendor/firmware/venus.b04:$(TARGET_COPY_OUT_VENDOR)/firmware/venus.b04 \
     vendor/msft/talkman/proprietary/vendor/firmware/venus.mdt:$(TARGET_COPY_OUT_VENDOR)/firmware/venus.mdt
+
+# Step counter program of the motion sensor, cut from qcadsp8992.mbn by
+# extract/ (off by default; see sensors/README.md). Optional.
+ifneq ($(wildcard vendor/msft/talkman/proprietary/vendor/etc/sensors/talkman-icm-dmp3.bin),)
+PRODUCT_COPY_FILES += \
+    vendor/msft/talkman/proprietary/vendor/etc/sensors/talkman-icm-dmp3.bin:$(TARGET_COPY_OUT_VENDOR)/etc/sensors/talkman-icm-dmp3.bin
+endif

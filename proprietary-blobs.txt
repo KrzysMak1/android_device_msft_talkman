@@ -127,6 +127,8 @@ vendor/firmware/bu24210_dl_ds1_8x1_rev52_ES1.0_Mitsumi_ST-Mersu.kar
 vendor/firmware/bu24214_Karma15_dl_ds1_8x1_rev3_Mitsumi-ST-Karma.kar
 vendor/etc/camera/msm8992_camera.xml
 vendor/etc/camera/mot_imx230_chromatix.xml
+vendor/etc/sensors/talkman-icm-dmp3.bin
+vendor/etc/lumia_colour_prior.bin
 system/etc/camera/msm8992_camera.xml
 system/etc/camera/mot_imx230_chromatix.xml
 vendor/firmware/Data.msc

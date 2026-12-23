@@ -58,3 +58,7 @@ binder_call(system_server, hal_camera_default)
 
 # LumiaColorProfileController: Windows colour profile on the MDSS PCC (opt-in)
 allow system_server sysfs_livedisplay_tuneable:file rw_file_perms;
+
+# sensors.talkman step counter (passthrough HAL).
+get_prop(system_server, vendor_talkman_sensors_prop)
+set_prop(system_server, vendor_talkman_steps_total_prop)

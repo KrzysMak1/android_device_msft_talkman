@@ -1,5 +1,6 @@
 #ifndef TALKMAN_ORIGINAL_AWB_ENGINE_H
 #define TALKMAN_ORIGINAL_AWB_ENGINE_H
+#include <sys/system_properties.h>
 #include "awb_protocol.h"
 #include "wb_cap.h"
 #include "flash_input.h"
@@ -11,14 +12,24 @@
  * Kelvin mode6, ordinary preview controls. E7 flash uses a separate paired AUTO request. No arbitrary sensor profile
  * or applied-frame claim.
  */
-struct original_awb_engine {uintptr_t tuning,adapter,statistics,settings;int re16_controls, startup_no_iir, standalone_face;struct flash_reference *flash;};
+struct original_awb_engine {uintptr_t tuning,adapter,statistics,settings;int re16_controls, startup_no_iir, standalone_face, facemap;struct flash_reference *flash;};
 typedef uintptr_t (*awb_f8)(uintptr_t,uintptr_t,uintptr_t,uintptr_t,uintptr_t,uintptr_t,uintptr_t,uintptr_t);
+/* Face weight maps, default on; "0" restores the earlier port behaviour. Read once per session. */
+static int original_facemap_enabled(void){
+ char value[PROP_VALUE_MAX]={0};
+ __system_property_get("persist.vendor.camera.talkman.re16.facemap",value);
+ return !(value[0]=='0'&&!value[1]);
+}
 static int original_awb_reset(struct original_awb_engine *e){
  if(e->adapter){FN(f1,0x497354)(e->adapter);pool_free((void *)e->adapter);e->adapter=0;}
  uint32_t cfg[16]={0};((uint16_t *)cfg)[6]=64;((uint16_t *)cfg)[7]=48;uintptr_t t=e->tuning;
  e->adapter=FN(f6,0x497048)(t+0x9c,t+0x2f4,t+0x30c,t+0x4f8,t+0x500,(uintptr_t)cfg);
  e->standalone_face=0;
- memset((void *)e->settings,0,0x3ac);FN(f1,0x48c71c)(e->settings);return e->adapter?0:1;
+ memset((void *)e->settings,0,0x3ac);FN(f1,0x48c71c)(e->settings);
+ /* The statistics object outlives the session: an empty ROI list frees its face state. */
+ FN(f4,0x494d84)(e->statistics,0,0,e->settings+0x334);
+ e->facemap=original_facemap_enabled();
+ return e->adapter?0:1;
 }
 static int original_awb_construct(struct original_awb_engine *e){
  size_t n=0,dn=front_mode?FRONT_DCC_SIZE:DCC_SIZE;
@@ -33,7 +44,7 @@ static int original_awb_construct(struct original_awb_engine *e){
  e->tuning=t;e->adapter=FN(f6,0x497048)(t+0x9c,t+0x2f4,t+0x30c,t+0x4f8,t+0x500,(uintptr_t)cfg);
  e->statistics=FN(f0,0x490ab4)();e->settings=(uintptr_t)calloc(1,0x3ac);
  if(!e->adapter||!e->statistics||!e->settings)return 5;
- FN(f1,0x48c71c)(e->settings);return 0;
+ FN(f1,0x48c71c)(e->settings);e->facemap=original_facemap_enabled();return 0;
 }
 static int original_awb_statistics(struct original_awb_engine *e,const struct talkman_awb_request *q){
  const struct talkman_awb_grid *g=&q->grid;
@@ -78,12 +89,6 @@ static int original_awb_solve(struct original_awb_engine *e,const struct talkman
  uint32_t exposure[2]={0,0},controls[4]={q->preview_control,0,0,0};
  if(e->re16_controls){controls[0]=0;controls[1]=1;}
  talkman_awb_start_controls(e->startup_no_iir,controls);
- uintptr_t input=FN(f1,0x4942ac)(s);
- /* Original settings ABI: AWB mode at+ac, Kelvin at+b0. Modes1..5
-  * execute the original factory preset responses. Mode6 original
-  * Kelvin interpolation uses protocol3; only proven padding is canonicalized.
-  * AUTO0 remains identical to protocol1. */
- *(uint32_t *)(e->settings+0xac)=q->windows_mode;*(uint32_t *)(e->settings+0xb0)=q->windows_mode==6?q->kelvin:0;
  struct talkman_windows_face_roi face={0};
  const int face_active=talkman_awb_face_input(q,&face);
  if(face_active||e->standalone_face){
@@ -92,6 +97,17 @@ static int original_awb_solve(struct original_awb_engine *e,const struct talkman
   *(uint32_t *)(e->settings+0xb8)=face_active;
   if(!face_active)FN(f3,0x499478)(e->adapter,UINT32_MAX,0);
  }
+ /* CNips3A::Run3A 0x452100 calls this on every frame, before the AWB (0x4942ac)
+  * and AEC (0x494104) input builders: face weight maps and per-face means from
+  * the AWB ROI list, mapped through the settings margins TRoi at +0x334. The
+  * statistics object copies the ROI values; it keeps no pointer to the list. */
+ if(e->facemap)FN(f4,0x494d84)(s,*(uint32_t *)(e->settings+0xb4),*(uint32_t *)(e->settings+0xb8),e->settings+0x334);
+ uintptr_t input=FN(f1,0x4942ac)(s);
+ /* Original settings ABI: AWB mode at+ac, Kelvin at+b0. Modes1..5
+  * execute the original factory preset responses. Mode6 original
+  * Kelvin interpolation uses protocol3; only proven padding is canonicalized.
+  * AUTO0 remains identical to protocol1. */
+ *(uint32_t *)(e->settings+0xac)=q->windows_mode;*(uint32_t *)(e->settings+0xb0)=q->windows_mode==6?q->kelvin:0;
  /* Isolate the borrowed no-flash buffers from CStatistics ownership. */
  uint32_t paired[0x148/4];
  if(e->flash){

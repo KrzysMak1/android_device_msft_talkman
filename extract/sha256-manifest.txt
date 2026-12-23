@@ -2,7 +2,7 @@
 # Hashes are not copyrighted content. This file lets extract-all.sh check what you extracted.
 # columns (TAB separated): sha256  size  group  path  source
 # path is relative to vendor/msft/talkman/proprietary/ ; "@device/" = relative to device/msft/talkman/
-# groups: bullhead=257, bullhead-patched=1, camera-modified=12, clark=137, clark-patched=1, community=14, generated=1, ims-derived=5, lcm=2, lumia=107, lumia-appx=4, stale=2, unknown=6, vendor-tree=13, widevine-patched=2, wifi=2
+# groups: bullhead=257, bullhead-patched=1, camera-modified=12, clark=137, clark-patched=1, community=14, generated=1, ims-derived=5, lcm=2, lumia=108, lumia-appx=4, stale=2, unknown=6, vendor-tree=13, widevine-patched=2, wifi=2
 # "@vendor/" = relative to vendor/msft/talkman/ (makefiles, from extract/vendor-tree/); "@extract/" = relative to extract/
 ca9d33e01df3b21e5a0308448b2d9d257122fa04345b0738e9cb1cad0ef0ad34	35152	bullhead	bin/ATFWD-daemon	system.img:/bin/ATFWD-daemon
 a5635032f2a995042176edd575a0bdbffeab4f094e16c371b9e559e54172d937	11296	bullhead	bin/btnvtool	system.img:/bin/btnvtool
@@ -524,7 +524,7 @@ d4d884a83c320636047178747a4012354666b352020b2a43358e2e4f77d87544	7492	vendor-tre
 fbc7a8973b681eb9cdb103d7cffdb720bb7911a97da59e3b87d4b89535181e07	207	vendor-tree	@vendor/BoardConfigVendor.mk	vendor-tree/BoardConfigVendor.mk
 a943c0c6d74b69825c55574798831653fbd5005443e3efd5def844af2978f872	190	vendor-tree	@vendor/modem-firmware-files.txt	vendor-tree/modem-firmware-files.txt
 f1a25a83d0977856d5577ee3d80e8770bd9df9a0b75c161a5451ac452c044237	19809	vendor-tree	@vendor/talkman-camera-xml.mk	vendor-tree/talkman-camera-xml.mk
-28f823c3ad5a19b1a04b93cb2b5d83362c68fba5526eb7feefa1fd37c623d7b8	3994	vendor-tree	@vendor/talkman-dsp.mk	vendor-tree/talkman-dsp.mk
+a098f0214f945955c5bc1ea99228b32f7126de19f7584e5039091b4899156b5d	4387	vendor-tree	@vendor/talkman-dsp.mk	vendor-tree/talkman-dsp.mk
 3025608e214692581c12b72824ab751279f6cbc86543f64bc46f405a7309a895	1043	vendor-tree	@vendor/talkman-ois.mk	vendor-tree/talkman-ois.mk
 e1d885b08cba70b5185b6c7e6e2dff87b34edc3507d2d3800d576ed13432c7ee	35416	vendor-tree	@vendor/talkman-vendor.mk	vendor-tree/talkman-vendor.mk
 adf8deaad35997b2639f79f5b01bfc365906a438b23a1d2611e987df5ee42ae0	18893	vendor-tree	@vendor/talkman_cpp_chromatix.c	vendor-tree/talkman_cpp_chromatix.c
@@ -570,3 +570,4 @@ f629d3f0d9a643f34f288379731bd89649c85f56265054c47daa3693ca5c35ca	125360	lumia	@v
 81574b76497aeb9ba649efaa6132043a84295ac8db69e6b4910e7036bc89c4e6	1476	lumia	@vendor/talkman_isp_demosaic_data.h	win:table:demosaic:qccamcore8992.sys|0AEACA05.dcc
 42631be8b82485032820d78ea893b854dbc48ac89782f2a3513dca4e4982f924	381	lumia	@device/camera/QCamera2/HAL3/talkman_yboost_curve.h	win:table:yboost:Icaros.dll
 ede21f126829a0c7a97bd558cbacf5f6f81fcec94edad8f623a55c1b1b718f80	7564	lumia	vendor/etc/lumia_colour_prior.bin	win:table:colour:ColorData.bin
+0e9e807b1ff818dc177640eb8c5a643b3f5536c6f2221a4586d0bb9d7c9535ac	7165	lumia	vendor/etc/sensors/talkman-icm-dmp3.bin	win:slice:qcadsp8992.mbn:10625800:7165

@@ -75,7 +75,7 @@ phone at run time and checks its structure.
 | Front camera | preview works; image quality work continues |
 | Iris scanner | not supported |
 | Sensors (accelerometer, light, proximity, magnetometer, gyroscope, barometer) | work; calibration of several not verified |
-| Step counter | not working (not declared any more); a DMP based counter is being prepared |
+| Step counter | not working yet. The code for the sensor's own counter (DMP) is in the tree, off by default and **never run on a phone**; see `sensors/README.md` before you switch it on |
 | NFC (PN547) | enables; tags and HCE not verified |
 | GPS | GNSS engine runs; a fix outdoors is not verified. NMEA text is now read within the length the modem reports |
 | Encryption (FBE) | not enabled |

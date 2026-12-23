@@ -4,6 +4,15 @@ This file is a description of the tree. It is not a procedure.
 
 Purpose, Progress, and differences compared to the community repository stay in [`README.md`](README.md).
 
+### Faces in the camera, step counter (2026-12-23, NOT yet on a phone)
+
+Both were tested on a computer only. The phone runs the tree without them.
+
+- Face metering (`re16.facemap`, **default 1**): the port did not call the Windows step that builds the face weight maps (0x494d84), so a frame with a bright detected face came out too bright. Now it is called in the Windows order, for both cameras. In the synthetic test a bright face is 0.5-1.8 EV darker than before, byte for byte as the Windows code. `0` = the earlier behaviour. It only matters when an app switches face detection on; the rear camera also needs `persist.camera.talkman.winrearface=1`.
+- Face autofocus, rear camera (`re16.afface`, default 0): the detected face is the AF region while the user has not touched the screen. NOT 1:1: one face instead of a list, and the statistics window uses the port's rounding.
+- Known and not fixed yet: the ported exposure code never asks for anti-banding, so stripes under 50 Hz lamps are expected, mostly on the front camera indoors.
+- Step counter (`persist.vendor.sensors.talkman.steps`, default off): counts in the motion sensor itself. NOT 1:1 with Windows, which counts in the audio DSP. Read `sensors/README.md` first: after a failed test the phone must be powered off completely.
+
 ### Screen colours, memory card start-up (2026-12-23, on the phone)
 
 - Screen colours: `LumiaColourPipeline` / `LumiaColourMath` (patch `frameworks/base/0004`) and `colour/jni/` program the input LUT, the 11-term PCC polynomial and the output LUT as the Windows panel driver does, from the unit's own factory measurements (DPP) and the generic panel data in `lumia_colour_prior.bin`. Opt-in: `persist.sys.talkman.colour_win=1`. The maths was compared on a computer with the original driver run in an emulator.

@@ -22,6 +22,9 @@ Gravity, linear acceleration, rotation vector, and the other
 fusion types are produced by Android from accel + gyro + mag.
 They are not extra chips.
 
+The gyroscope runs at +-2000 dps (FS_SEL=3, 16.4 LSB per dps), the range the
+HAL advertises. It was set to +-250 dps before, which clipped fast rotation.
+
 ## Compatibility boot integration and device calibration (2026-11-01)
 
 The selected compatibility DTB previously omitted both AP sensor controllers,
@@ -82,3 +85,128 @@ completion is polled without blocking the IMU, and payload is read only after
 the device clears the busy bit. Values outside the documented -40..85 C range
 are rejected, never substituted. Absolute accuracy and thermal response still
 require reference measurements. Pressure remains standard TYPE_PRESSURE.
+
+## Step counter (off by default, not yet tested on a phone)
+
+The motion sensor has its own small processor (DMP) that can count steps. With
+it the HAL lists a standard `TYPE_STEP_COUNTER` sensor, which needs the
+activity recognition permission. Counting is expected to continue while the
+phone is suspended; this has not been measured. The count is read once a second
+while the phone is awake and nothing wakes the phone for it. There is no step
+detector.
+
+NOT 1:1 with Windows. Windows 10 Mobile counts in the audio DSP with its own
+algorithm on 25 Hz accelerometer samples: peak/valley detection, 325-900 ms
+between walking steps (225 ms running), 6 steps before a series counts, and a
+walk/run split. Its pedometer driver also keeps the totals over a reboot. Here
+the DSP does not own the sensor, so the InvenSense pedometer of the sensor runs
+with the thresholds that come in its program. The count starts from zero after
+a reboot, as Android defines it.
+
+To enable it, set the property and reboot:
+
+```
+adb shell su -c 'setprop persist.vendor.sensors.talkman.steps true'
+adb reboot
+```
+
+The DMP program is not in this repository. `extract/` cuts it from your own
+Windows files, and the build installs it as
+`/vendor/etc/sensors/talkman-icm-dmp3.bin`. Without the property or without a
+valid file the sensor is not listed and the HAL behaves as before.
+
+The feature `android.hardware.sensor.stepcounter` is not declared by the ROM,
+so apps find the sensor through `SensorManager` only. Declare it only on a phone
+where the counter is enabled and has passed the test (add
+`android.hardware.sensor.stepcounter.xml` to `/vendor/etc/permissions/`).
+
+The count starts from zero after a phone reboot: a counter found running at the
+first HAL start of a boot is reset, not reported. The total of this boot is kept
+in the volatile property `vendor.sensors.talkman.steps_total`, written when the
+counter is switched or stopped and at most once a minute while counting, so a
+framework restart continues from it.
+
+Limits:
+
+- While the accelerometer or gyroscope is in use it shares the chip with the
+  counter, and the chip's accelerometer then runs at 225 Hz.
+- Steps made during a mode switch (accelerometer or gyroscope turning on or
+  off) are lost.
+- Loading the program resets the chip, so the HAL loads it when it starts, while
+  nothing uses the sensor, and checks it by reading it back. A later start needs
+  no reset. If the chip lost the program while the accelerometer or gyroscope is
+  in use, the counter waits until both are off.
+- If the counter fails to start or to be read, the HAL retries after 1, 2, 4 and
+  8 seconds and gives up after the fifth failure, until the step counter is
+  switched on again. The accelerometer and gyroscope work without it meanwhile.
+- The counter's program may keep running in the chip after the counter is
+  switched off by a rollback or after the probe tool crashed, and a warm reboot
+  may not cut the power of the sensor. Power the phone off completely and take
+  the battery out in those cases. A HAL of this version with the counter off also
+  stops such a program when it starts.
+
+`talkman-steps-probe` is a manual test tool. It is not part of the ROM image;
+build it with `m talkman-steps-probe` and push it to the phone. Run it as root
+with the framework stopped (`stop`), so that nothing else drives the chip:
+
+```
+talkman-steps-probe test [seconds] [image]  # first step: count and restore
+talkman-steps-probe info                    # chip registers, reads only
+talkman-steps-probe start [image]           # load, verify and count
+talkman-steps-probe read                    # current count
+talkman-steps-probe watch                   # count every second, with both clocks
+talkman-steps-probe stop
+talkman-steps-probe sleep
+```
+
+`test` saves the chip registers, loads and verifies the program, checks that the
+accelerometer (about 1 g) and the gyroscope (at rest) still read while the DMP
+runs, counts while you walk (60 s by default), then stops the DMP, puts the
+registers back and reads them again. Errors and Ctrl-C restore too; an
+interrupted test is not a result. Only one probe can run at a time.
+
+`read` and `watch` take over a running counter and start one if none runs; they
+do not restore anything. During suspend CLOCK_BOOTTIME goes on and
+CLOCK_MONOTONIC stops, so a gap between the two shows that the phone slept.
+Everything except `info` is refused if the chip is not the expected one, or
+while Android is running unless `--force` is the first argument.
+
+Exit codes: 0 ok, 1 usage, 2 I2C error, 3 wrong chip, 4 Android running, 5 bad
+program file, 6 counter error, 7 registers not restored (STOP: power the phone
+off completely, take the battery out and do not enable the counter; the same
+after a crash, exit 128 and up), 8 no steps counted, 9 accelerometer or
+gyroscope wrong, 10 interrupted, 11 another probe is running.
+
+Host tests: `sh tests/run.sh` (module and probe; `TS_REAL_IMAGE=<file>` also
+checks a real program) and `sh tests/run_hal.sh` (HAL; outside git set
+`BASELINE_HAL=<sensors_hal.c without the counter>`).
+
+## Ambient light (QPDS-T900)
+
+Lux is computed as the Windows 10 Mobile driver does (`talkman_als.h`):
+`GA * 52 * Cal / (t_ms * gain) * max(CH0 - B*CH1, C*CH0 - D*CH1)`, then the
+correction table. GA/B/C/D, the table and this handset's factory `Cal` come from
+`DPP:\MMO\Sensors\ALS_AVAGO_QPDST900.bin`, copied at boot by `init.talkman.rc` to
+`/data/system/lumia/als_qpds_t900.bin`. Nothing per handset is in the ROM; without
+a valid file the Windows driver defaults are used (also for a file that would
+read a constant 0). The gain (1x/8x/16x/120x) switches automatically and starts
+at 16x on every activation, integration time stays about 101 ms.
+
+As in the Windows driver, the CH1 term is not taken from the sample itself but
+from the mean CH1/CH0 ratio of the last 5 usable samples; a ratio jump of 10%
+empties that history, and with no usable ratio the previous reading is repeated.
+With CH0 full at 1x the value is rebuilt from CH1 (DynRangeExt in the DPP file),
+otherwise it is the maximum.
+
+NOT 1:1 with Windows: full scale is `cycles * 1024 - 1` (the driver compares
+with `cycles * 1024`, which the chip never reaches, so its saturation handling
+does not run); with CH0 full the value is not below what a full CH0 with the last
+ratio means, nor below the previous reading; before the first usable sample
+nothing is reported; steps under 1 lx are reported below 2 lx.
+
+The factory correction table of a handset may lower the value above 60000 lx;
+Windows does the same and the brightness curve is already at maximum from 3000 lx.
+
+The brightness curve that uses these values is in
+`overlay/frameworks/base/core/res/res/values/config.xml`.
+The conversion was checked on a computer against the Windows formula.
