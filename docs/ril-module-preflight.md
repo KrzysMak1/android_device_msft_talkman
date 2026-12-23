@@ -1,5 +1,21 @@
-# Check the selected RIL helper declarations
+# Check current Talkman radio package declarations
 
+For an already selected Talkman lunch product, save its **evaluated** package names and check the same source checkout:
+
+```sh
+pkglist=$(mktemp) && \
+build/soong/soong_ui.bash --dumpvar-mode PRODUCT_PACKAGES > "$pkglist" && \
+python3 device/msft/talkman/tools/check-talkman-radio-packages.py \
+    --packages "$pkglist"
+```
+
+Run from the Android source root with Python 3.9+. Use `--device` and `--kernel` to supply other checkout paths. The script only reads a package list and checks small reviewed files or their presence. It does not evaluate Make/Soong, inspect the activation code, fetch files, or run vendor or device code. Make sure the list is current: it contains no product/revision provenance of its own. If lunch or `--dumpvar-mode` fails, there is no evaluated product result. A host Make snapshot of `device.mk` covers only that file's selections, not the complete release product.
+
+Scope is the five current/historical helper names in the supplied base `PRODUCT_PACKAGES`, not variant-specific additions, transitive dependencies or the radio stack. At `eefcf5c5`, the local helper has a **source declaration**; its behavior is not assessed. With no donor recipe in the checked-out kernel, the two selected libraries are **empty stand-ins**, not working implementations. The two retired names are **not selected** by the device. A present donor recipe or changed rule is **unknown** pending independent review; a missing reviewed file is **missing input at the expected location**, not proof of no other provider anywhere. Recipe/stand-in fingerprints deliberately stop the check from assuming an unreviewed revision behaves the same way.
+
+Exit 0: the selected tracked names have reviewed local declarations, which may be empty. Exit 1: a selected name lacks expected input or its declaration needs review. Exit 2: unusable input, I/O error, or no tracked names selected. None is a Soong build, image or functional qualification. Runtime remains `NOT_VERIFIED` even on exit 0. This diagnostic is optional and is not invoked during build or boot.
+
+## Historical donor-only check
 From the Android source root, run:
 
 ```sh
