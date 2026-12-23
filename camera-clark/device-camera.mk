@@ -61,3 +61,6 @@ PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/camera-clark/actuators/talkman-ois.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/talkman-ois.rc
 
 include $(LOCAL_PATH)/camera-clark/properties.mk
+
+# Camera key as on lineage-19.1 (patches/packages/apps/CitymanParts).
+PRODUCT_SYSTEM_PROPERTIES += ro.config.talkman_camera_key_windows=true

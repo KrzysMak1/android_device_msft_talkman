@@ -1,0 +1,159 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: KrzysMak1 <181881039+KrzysMak1@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 00:00:00 +0000
+Subject: [PATCH] CitymanKeyHandler: optional camera key timing of lineage-19.1
+
+With ro.config.talkman_camera_key_windows=true (set by the talkman clark camera
+family) the camera starts on the press when unlocked, and after a 1 s hold,
+without vibration, when locked or with the screen off, as the PhoneWindowManager
+patch of lineage-19.1 did. It applies while the key actions are the defaults
+(press: camera, hold: nothing). "Close the camera on screen off" then defaults
+to off. Without the property nothing changes.
+
+Base: giannoccarol/android_packages_apps_CitymanParts a6934ca2ed25.
+
+---
+diff --git a/keyhandler/src/org/lineageos/cityman/keyhandler/CameraKeyConfig.java b/keyhandler/src/org/lineageos/cityman/keyhandler/CameraKeyConfig.java
+index 70cca6f..dfac66b 100644
+--- a/keyhandler/src/org/lineageos/cityman/keyhandler/CameraKeyConfig.java
++++ b/keyhandler/src/org/lineageos/cityman/keyhandler/CameraKeyConfig.java
+@@ -8,6 +8,7 @@ package org.lineageos.cityman.keyhandler;
+ import android.content.ComponentName;
+ import android.content.ContentResolver;
+ import android.net.Uri;
++import android.os.SystemProperties;
+ import android.os.UserHandle;
+ import android.provider.Settings;
+ 
+@@ -31,6 +32,14 @@ public final class CameraKeyConfig {
+ 
+     private static final String APP_PREFIX = ACTION_APP + ":";
+ 
++    /*
++     * The camera key of the Lumia 950 on lineage-19.1, as on Windows: unlocked,
++     * the camera starts on the press; locked or with the screen off, after a
++     * 1 s hold. Set by the device tree.
++     */
++    public static final boolean WINDOWS_TIMING =
++            SystemProperties.getBoolean("ro.config.talkman_camera_key_windows", false);
++
+     public static final String DEFAULT_SHORT = ACTION_CAMERA;
+     public static final String DEFAULT_LONG = ACTION_NONE;
+ 
+@@ -65,8 +74,9 @@ public final class CameraKeyConfig {
+     }
+ 
+     public static boolean isCloseOnScreenOffEnabled(ContentResolver resolver) {
+-        return Settings.Secure.getIntForUser(resolver, SETTING_CLOSE_ON_SCREEN_OFF, 1,
+-                UserHandle.USER_CURRENT) != 0;
++        // lineage-19.1 left the camera open when the screen went off
++        return Settings.Secure.getIntForUser(resolver, SETTING_CLOSE_ON_SCREEN_OFF,
++                WINDOWS_TIMING ? 0 : 1, UserHandle.USER_CURRENT) != 0;
+     }
+ 
+     public static void setCloseOnScreenOffEnabled(ContentResolver resolver, boolean enabled) {
+diff --git a/keyhandler/src/org/lineageos/cityman/keyhandler/KeyHandler.java b/keyhandler/src/org/lineageos/cityman/keyhandler/KeyHandler.java
+index 90cc3f0..88d52a9 100644
+--- a/keyhandler/src/org/lineageos/cityman/keyhandler/KeyHandler.java
++++ b/keyhandler/src/org/lineageos/cityman/keyhandler/KeyHandler.java
+@@ -50,6 +50,10 @@ import java.util.List;
+  * a pocket does nothing. The camera app closes when the screen turns off, so
+  * the next press opens it instead of taking a photo.
+  *
++ * With CameraKeyConfig.WINDOWS_TIMING, and while "press" starts the camera and
++ * "press and hold" does nothing (the defaults), the camera starts on the press
++ * when unlocked; a locked or dark phone needs a 1 s hold, without vibration.
++ *
+  * PhoneWindowManager calls this twice for a key it passes on (before
+  * queueing and before dispatching): the down time tells the calls apart.
+  * Runs on the input threads, so the actions go to the background thread.
+@@ -64,6 +68,7 @@ public final class KeyHandler implements DeviceKeyHandler {
+ 
+     private static final long LONG_PRESS_MS = 500;
+     private static final long LONG_PRESS_SCREEN_OFF_MS = 800;
++    private static final long LONG_PRESS_LOCKED_WINDOWS_MS = 1000;
+     private static final long WAKE_LOCK_MS = 3000;
+     private static final long CONFIRM_VIBRATION_MS = 40;
+ 
+@@ -88,6 +93,8 @@ public final class KeyHandler implements DeviceKeyHandler {
+     private boolean mPassToApp;
+     private boolean mHoldOnly;
+     private boolean mLongFired;
++    /* Down time of the press that started the camera; only on mHandler */
++    private long mLaunchedOnPress = -1;
+ 
+     private PowerManager.WakeLock mWakeLock;
+     private CameraManager mCameraManager;
+@@ -181,8 +188,13 @@ public final class KeyHandler implements DeviceKeyHandler {
+             press.passed = mPassToApp;
+             if (shutter && !mPassToApp) {
+                 mHandler.removeCallbacks(mLongPress);
+-                mHandler.postDelayed(mLongPress,
+-                        mHoldOnly ? LONG_PRESS_SCREEN_OFF_MS : LONG_PRESS_MS);
++                mHandler.postDelayed(mLongPress, mHoldOnly
++                        ? (CameraKeyConfig.WINDOWS_TIMING
++                                ? LONG_PRESS_LOCKED_WINDOWS_MS : LONG_PRESS_SCREEN_OFF_MS)
++                        : LONG_PRESS_MS);
++                if (CameraKeyConfig.WINDOWS_TIMING && !mHoldOnly) {
++                    mHandler.post(() -> launchOnPress(downTime));
++                }
+             }
+             return mPassToApp ? event : null;
+         }
+@@ -192,6 +204,7 @@ public final class KeyHandler implements DeviceKeyHandler {
+         final boolean runShort;
+         final boolean ended;
+         final boolean passed;
++        final long downTime;
+         synchronized (mLock) {
+             // Not matched on the down time: the input reader keeps one per
+             // device, so the focus key's up carries the shutter's down time.
+@@ -199,6 +212,7 @@ public final class KeyHandler implements DeviceKeyHandler {
+                 return event;
+             }
+             passed = press.passed;
++            downTime = press.downTime;
+             if (!press.held) {
+                 return passed ? event : null;
+             }
+@@ -210,7 +224,12 @@ public final class KeyHandler implements DeviceKeyHandler {
+             ended = !mFocus.held && !mShutter.held;
+         }
+         if (runShort) {
+-            mHandler.post(() -> perform(CameraKeyConfig.getShort(mContext.getContentResolver())));
++            mHandler.post(() -> {
++                // Runs after launchOnPress of the same press
++                if (mLaunchedOnPress != downTime) {
++                    perform(CameraKeyConfig.getShort(mContext.getContentResolver()));
++                }
++            });
+         }
+         if (ended) {
+             mHandler.post(this::releaseWakeLock);
+@@ -218,6 +237,15 @@ public final class KeyHandler implements DeviceKeyHandler {
+         return passed ? event : null;
+     }
+ 
++    private void launchOnPress(long downTime) {
++        final ContentResolver resolver = mContext.getContentResolver();
++        if (CameraKeyConfig.ACTION_CAMERA.equals(CameraKeyConfig.getShort(resolver))
++                && CameraKeyConfig.ACTION_NONE.equals(CameraKeyConfig.getLong(resolver))) {
++            mLaunchedOnPress = downTime;
++            launchCamera();
++        }
++    }
++
+     private void onLongPress() {
+         final boolean holdOnly;
+         synchronized (mLock) {
+@@ -247,7 +275,9 @@ public final class KeyHandler implements DeviceKeyHandler {
+             mLongFired = true;
+         }
+         if (!CameraKeyConfig.ACTION_NONE.equals(action)) {
+-            vibrate();
++            if (!CameraKeyConfig.WINDOWS_TIMING) {
++                vibrate();
++            }
+             perform(action);
+         }
+     }
