@@ -23,15 +23,17 @@ class TalkmanPanel(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         rows = subprocess.check_output(
-            ["make", "--no-print-directory", "-s", "-f", "-", "locations"],
+            ["make", "--no-print-directory", "-s", "-f", "-", "TALKMAN_ALS_NOMINAL=false", "locations"],
             cwd=ROOT, input=MANIFEST_QUERY, text=True,
         ).splitlines()
         idc, = rows[0].split()
         cls.idc = ROOT / idc.split(":")[0]
-        overlays = [ROOT / p / "frameworks/base/core/res/res/values/config.xml"
-                    for p in rows[1].split()]
-        config, = [p for p in overlays if p.is_file()]
-        cls.resources = ET.parse(config).getroot()
+        cls.resources = ET.Element("resources")
+        for overlay in rows[1].split():
+            values = ROOT / overlay / "frameworks/base/core/res/res/values"
+            for filename in ("config.xml", "talkman_als.xml"):
+                if (values / filename).is_file():
+                    cls.resources.extend(ET.parse(values / filename).getroot())
 
     def test_synaptics_contact_geometry(self):
         props = {}
