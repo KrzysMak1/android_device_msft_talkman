@@ -9,6 +9,7 @@
 #include "original_tone_shadow.h"
 #include "micopt_share.h"
 #include "micopt_frame.h"
+#include "fnf_stats.h"
 /* Run the unchanged ordinary BG/BHIST Windows frame dispatcher. Each client
  * owns its actual original objects; no camera/device entry point is called. */
 struct original_aec_engine {
@@ -24,6 +25,8 @@ struct original_aec_engine {
  uintptr_t frameinfo;uint32_t bracket_mode,bracket_frames;uint8_t *bracket_tuning;
  /* E5 LUKA 19: CNips3AMICOPTAdapter (CNips3A+0x34) and its publisher, only with re16.la40=1. */
  uintptr_t micopt;int micopt_failed;unsigned micopt_runs;struct talkman_micopt_writer micopt_writer;
+ /* B03: analyzer metrics of the last frame for the FnF query (fnf_stats.h). */
+ uint32_t fnf_frame;int fnf_ok;int32_t fnf_values[4];
 };
 static uint32_t ae_u32(uintptr_t p,unsigned o){uint32_t v;memcpy(&v,(void *)(p+o),4);return v;}
 static void ae_w32(uintptr_t p,unsigned o,uint32_t v){memcpy((void *)(p+o),&v,4);}
@@ -280,6 +283,7 @@ static int original_aec_frame(struct original_aec_engine *e,const struct talkman
  /* Run3A never clears d+0xb4 here: it is the previous AE pass's aec+0x16c, written after AE below. */
  if(!skip){ae_w32(d,0x74,ae_u32(d,0x74)+1);ae_w32(d,0x90,0);if(!e->run3a)ae_w8(d,0xb4,0);}
  FN(f3,0x4960f0)(d,r+8,0);
+ e->fnf_ok=0;
  if(original_re16_la40_enabled())original_micopt_frame(e,q,frame_lut);
  if(*(uint8_t *)(d+0xa4)&&ae_u32(d,0x4c)!=5&&!q->locked){
   FN(f3,0x48cc5c)(s,ae_u32(d,0x3c),0);
@@ -288,6 +292,10 @@ static int original_aec_frame(struct original_aec_engine *e,const struct talkman
   ae_w32(d,0xc,ae_u32(d,0x3c));uint32_t stage=ae_u32(d,0x4c);ae_w8(d,0x15,stage==3||stage==4||stage==5);
   if(*(uint8_t *)(d+0xb5))ae_w8(d,0x14,1);
   FN(f6,0x4891b0)(e->aec,input,s+4,previous,d+8,e->commands+0xa4);
+  /* B03: read-only copy of this step's metrics for the FnF query (fnf_stats.h). */
+  e->fnf_frame=q->statistics.frame;
+  e->fnf_ok=talkman_fnf_collect((const uint8_t *)e->aec,(const uint8_t *)(uintptr_t)ae_u32(e->aec,8),
+                                ae_u32(r,0x18bc),e->fnf_values);
   /* Run3A 452100:222-241: ISP DG cap by 3A stage d+0x3c (viewfinder 0/1/3 uses s+0x3a0). */
   uint32_t cap=ae_u32(s,*(uint8_t *)(s+0x328)?0x394:0x38c);
   if(e->run3a){

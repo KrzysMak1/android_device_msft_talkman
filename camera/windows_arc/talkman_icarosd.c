@@ -40,6 +40,7 @@
 #include "talkman_front_dng.h"
 #include "../sensor_ack/sensor_temperature.h"
 #include "../windows_aec/rear_still.h"
+#include "../windows_aec/fnf_stats.h"
 #include <sys/system_properties.h>
 #define LOG(...) __android_log_print(4,"TalkmanWindowsARC",__VA_ARGS__)
 #define ARC_EXE "/vendor/bin/talkman-icaros-arc"
@@ -336,6 +337,27 @@ static int run_pipe_z(const char *exe,uint32_t camera,const int *packets,unsigne
 static int run_pipe(const char *exe,uint32_t camera,const int *packets,unsigned count,int output,uint32_t w,uint32_t h,uint32_t *elapsed,const char *hdr_config,size_t out_offset){
  return run_pipe_z(exe,camera,packets,count,output,w,h,elapsed,hdr_config,out_offset,NULL,-1,0);
 }
+/* B03 (re16.fnfstats): hand the measured OPS.AEC values to the flash/no-flash worker, only as a
+ * complete set that matches both raw frames. Anything else leaves Icaros at its -1 defaults. */
+static void fnf_stats_env(const char *exe,uint32_t camera,const int *packets,unsigned count){
+ unsetenv(TALKMAN_FNF_ENV);
+ if(camera!=0||count!=2||strcmp(exe,FNF_EXE)||!prop_on(TALKMAN_FNF_PROP))return;
+ struct talkman_fnf_file record;
+ uint64_t ns[2]={0,0};
+ for(unsigned i=0;i<2;++i)if(pread(packets[i],&ns[i],sizeof(ns[i]),40)!=sizeof(ns[i]))ns[i]=0;
+ if(!talkman_fnf_read(TALKMAN_FNF_PATH_REAR,0,&record)){LOG("RE16_ARC_FNF_STATS unavailable reason=record");return;}
+ const uint64_t now=now_us(),ref=ns[0]/1000u,flash=ns[1]/1000u;
+ if(!talkman_fnf_matches(&record,now,ref,flash)){
+  LOG("RE16_ARC_FNF_STATS unavailable reason=time nf_us=%llu f_us=%llu ref_us=%llu flash_us=%llu now_us=%llu",
+      (unsigned long long)record.nf_us,(unsigned long long)record.f_us,(unsigned long long)ref,
+      (unsigned long long)flash,(unsigned long long)now);
+  return;
+ }
+ char value[96];
+ if(!talkman_fnf_format(record.v,value,sizeof(value))||setenv(TALKMAN_FNF_ENV,value,1))return;
+ LOG("RE16_ARC_FNF_STATS values=%s seq=%u model_fuse=%d",value,record.seq_head,
+     talkman_fnf_model(record.v,1.f,1.f,1.f));
+}
 static int run_pipe_z(const char *exe,uint32_t camera,const int *packets,unsigned count,int output,uint32_t w,uint32_t h,uint32_t *elapsed,const char *hdr_config,size_t out_offset,const char *zoom,int lsc_fd,uint64_t deadline){
  const int hdr_pair=hdr_config&&!strcmp(hdr_config,"Both");
  char in[3][40]={{0}};
@@ -386,6 +408,7 @@ static int run_pipe_z(const char *exe,uint32_t camera,const int *packets,unsigne
    if(!talkman_arc_face_format(arc_face_box,face,sizeof face)||setenv(TALKMAN_ARC_FACE_ENV,face,1))
     unsetenv(TALKMAN_ARC_FACE_ENV);
   }
+  fnf_stats_env(exe,camera,packets,count);
   if(zoom)setenv("TALKMAN_ARC_ZOOM",zoom,1);
   int dng=!strcmp(exe,DNG_EXE);
   if(dng){setenv("TALKMAN_DNG_MAKE","Microsoft",1);setenv("TALKMAN_DNG_MODEL","Lumia 950",1);}
@@ -693,7 +716,7 @@ int main(void){
  /* With the trial disabled, use the deployed v19 service byte for byte. */
  if(!(prop_on(FRONT_DNG_PROP)&&prop_on("persist.vendor.camera.talkman.re16.dngwin"))&&
     !prop_on(TALKMAN_TEMP_PROP)&&!prop_on(ARC_GAIN_PROP)&&!prop_on(ARC_DIAG_PROP)&&
-    !prop_on(ARC_FRAME_PROP)&&!prop_on(ARC_RAW_LSC_PROP)&&!prop_on(ARC_LSC_PROP)&&!prop_on(ARC_WIN_3A_PROP)&&!prop_on(TALKMAN_ARC_HAL_LSC_PROP)&&!prop_on(ARC_DIRECT_PROP)&&!prop_on(ARC_APP_FAST_PROP)&&!prop_on(ARC_VIDEO_START_PROP)&&!prop_on(TALKMAN_REAR_STILL_PROPERTY)&&!prop_on(ARC_HWJPEG_PROP)&&!prop_on(ARC_FRONT_COLOR_PROP)&&!prop_on(ARC_WORKER_PROP)&&!prop_on(ARC_WIN1TO1_PROP)&&!prop_on(TALKMAN_ARC_FACE_PROP)){
+    !prop_on(ARC_FRAME_PROP)&&!prop_on(ARC_RAW_LSC_PROP)&&!prop_on(ARC_LSC_PROP)&&!prop_on(ARC_WIN_3A_PROP)&&!prop_on(TALKMAN_ARC_HAL_LSC_PROP)&&!prop_on(ARC_DIRECT_PROP)&&!prop_on(ARC_APP_FAST_PROP)&&!prop_on(ARC_VIDEO_START_PROP)&&!prop_on(TALKMAN_REAR_STILL_PROPERTY)&&!prop_on(ARC_HWJPEG_PROP)&&!prop_on(ARC_FRONT_COLOR_PROP)&&!prop_on(ARC_WORKER_PROP)&&!prop_on(ARC_WIN1TO1_PROP)&&!prop_on(TALKMAN_ARC_FACE_PROP)&&!prop_on(TALKMAN_FNF_PROP)){
   execl("/vendor/bin/talkman-icaros-stock","/vendor/bin/talkman-icarosd",(char *)NULL);
   LOG("ARC_SENSOR_TEMP stock-exec-error errno=%d",errno);
   return 127;

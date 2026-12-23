@@ -15,6 +15,12 @@ Purpose, Progress, and differences compared to the community repository stay in 
 - The other renderers are built outside this tree; the ones shipped now ignore the box (the log says `sent=1`, not applied).
 - NOT known: whether the colour of a real photo changes without the 3A windows path (`win_3a`). LLF night shots and DNG do not get the face.
 
+### Flash/no-flash merge gets its exposure statistics (2026-12-23, NOT yet on a phone)
+
+- `re16.fnfstats` (default 0): Icaros decides between the flash frame and the reference from `OPS.AEC.{NF,F}.{P97Index,P90Index,Average,LuxLevel}`; the port passed none, so it always merged. With `1` the rear camera's AEC worker reports the original analyzer's values, the daemon keeps the last sample without LED and the last sample in the pre-flash, and `talkman-icarosd` hands all eight to the FnF worker (`talkman_arc_fnf_input.inc`), only if both match the two raw frames. NOT 1:1: the pre-flash exposure is the native one; the LED settle/onset times are heuristics.
+- It has no effect until the prebuilt GPU workers in `camera/windows_arc/rom/` are rebuilt with the new `.inc`. Without the rebuild only the measurement is logged (`RE16_FNF_STATS`, `RE16_ARC_FNF_STATS`).
+- Host test: `sh camera/windows_aec/tests/run.sh`.
+
 ### Faces in the camera, step counter (2026-12-23, NOT yet on a phone)
 
 Both were tested on a computer only. The phone runs the tree without them.

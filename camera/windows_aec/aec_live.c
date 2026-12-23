@@ -27,6 +27,7 @@
 #include "../windows_af/af_ae_dark.h"
 #include "../windows_awb/wb_cap.h"
 #include "micopt_share.h"
+#include "fnf_stats.h"
 #include "micopt_frame.h"
 #include "../windows_gamma/windows_la40_pack.h"
 #include "physical_timing.h"
@@ -69,6 +70,8 @@ struct ae_state {
  unsigned tone_ring_head;
  uint32_t tone_count,tone_last_sequence;
  unsigned tone_reports;
+ /* B03: AIS LED state (native SOF callback) and its copy for the queued statistics. */
+ struct talkman_fnf_led fnf_led,fnf_queued_led;
 };
 static struct ae_state state[2];static uint64_t next_epoch;
 struct fps_input {void *owner;uint32_t min,max;};static struct fps_input fps_inputs[4];
@@ -238,7 +241,7 @@ EXPORT void talkman_windows_aec_stream_v1(unsigned profile,uint64_t start,uint32
  const int enabled=action==0&&talkman_legacy_start(profile);
  pthread_mutex_lock(&guard);struct ae_state *s=state+profile;
  if(action==0||(action==2&&s->start==start)){s->face=(struct talkman_front_face){0};s->face_submitted=s->face_calculated=0;}
- if(action==0){s->epoch=++next_epoch;s->start=start;s->session=session;s->active=s->manual=0;s->last_frame=0;s->reports=s->applications=s->native_reports=s->failures=s->fallback=0;invalidate(s);}
+ if(action==0){s->fnf_led=(struct talkman_fnf_led){0};s->epoch=++next_epoch;s->start=start;s->session=session;s->active=s->manual=0;s->last_frame=0;s->reports=s->applications=s->native_reports=s->failures=s->fallback=0;invalidate(s);}
  if(action==0){
   s->front_start=profile==1&&enabled;s->front_first_sof=0;s->front_limit_reports=s->front_wait_reports=0;s->front_ae=(struct talkman_front_start_ae){0};
   s->rear_start=profile==0&&enabled;s->rear_ae=(struct talkman_rear_ae_start){0};s->rear_start_reports=0;
@@ -421,6 +424,7 @@ EXPORT void talkman_windows_aec_submit_v1(unsigned profile,uint64_t start,uint32
   LOG("WIN_%s_FACE_INPUT profile=%u frame=%u active=%u edges=%u/%u/%u/%u",
       profile?"FRONT":"REAR",profile,frame,face_active,edges[0],edges[1],edges[2],edges[3]);
  }
+ s->fnf_queued_led=s->fnf_led;
  s->pending=1;s->last_frame=frame;pthread_cond_signal(&ready);pthread_mutex_unlock(&guard);
 }
 void talkman_windows_aec_close(void *ctx){
@@ -492,6 +496,34 @@ static int calculate_live_gamma(struct connection *c,const struct talkman_aec_re
  }
  return 0;
 }
+static int fnf_stats_enabled(void){
+ char value[PROP_VALUE_MAX]={0};
+ return __system_property_get(TALKMAN_FNF_PROP,value)==1&&value[0]=='1';
+}
+/* B03, math thread only: metrics of the just-solved frame, latched as no-flash or
+ * pre-flash sample by the LED state at its submit. Nothing is written without both. */
+static void fnf_stats_frame(struct connection *c,const struct talkman_aec_request *q,
+ const struct talkman_fnf_led *led){
+ static struct talkman_fnf_tracker tracker;static uint32_t seq;static unsigned reports,misses;
+ const struct talkman_fnf_query query={TALKMAN_FNF_QUERY_MAGIC,TALKMAN_FNF_VERSION,q->sequence,q->statistics.frame};
+ struct talkman_fnf_reply r;
+ if(c->fd<0)return;
+ if(send(c->fd,&query,sizeof(query),MSG_NOSIGNAL)!=sizeof(query)||
+    recv(c->fd,&r,sizeof(r),MSG_TRUNC)!=sizeof(r)||
+    r.magic!=query.magic||r.version!=query.version||r.sequence!=query.sequence||r.frame!=query.frame){
+  close(c->fd);c->fd=-1;return;
+ }
+ if(r.status){
+  if(led->flags&&misses++<16)LOG("RE16_FNF_STATS frame=%u led=%u metrics=none",q->statistics.frame,led->flags);
+  return;
+ }
+ if(!talkman_fnf_track(&tracker,q->epoch,led,q->statistics.frame,q->queued_us,r.v))return;
+ const int failed=talkman_fnf_publish(TALKMAN_FNF_PATH_REAR,0,&seq,&tracker);
+ if(reports++<64)
+  LOG("RE16_FNF_STATS nfFrame=%u NF=%d/%d/%d/%d fFrame=%u F=%d/%d/%d/%d publish=%d",tracker.nf_frame,
+      tracker.nf[0],tracker.nf[1],tracker.nf[2],tracker.nf[3],tracker.f_frame,
+      tracker.f[0],tracker.f[1],tracker.f[2],tracker.f[3],failed);
+}
 static uint32_t still_limit_for_profile(unsigned front){
  char value[PROP_VALUE_MAX]={0};
  __system_property_get(front?TALKMAN_FRONT_STILL_PROPERTY:TALKMAN_REAR_STILL_PROPERTY,value);
@@ -530,7 +562,7 @@ static void *math_loop(void *unused){
  (void)unused;struct connection still_connection[2]={{.fd=-1},{.fd=-1}};int still_published[2]={0};struct connection c[2]={{.fd=-1},{.fd=-1}};struct talkman_aec_request *q=malloc(sizeof(*q));if(!q)return NULL;unsigned cursor=0;
  for(;;){pthread_mutex_lock(&guard);unsigned chosen=2;
   while(chosen==2){for(unsigned n=0;n<2;++n){unsigned i=(cursor+n)%2;if(state[i].pending){chosen=i;break;}}if(chosen==2)pthread_cond_wait(&ready,&guard);}
-  struct ae_state *s=state+chosen;*q=s->queued;s->pending=0;cursor=1-chosen;pthread_mutex_unlock(&guard);
+  struct ae_state *s=state+chosen;*q=s->queued;const struct talkman_fnf_led fnf_led=s->fnf_queued_led;s->pending=0;cursor=1-chosen;pthread_mutex_unlock(&guard);
   struct talkman_aec_reply r={0};struct talkman_micopt_lut lut={0};
   int error=calculate(c+chosen,q,&r,frame_lut_enabled()?&lut:NULL);
   if(tkd_enabled())tkd_aec_exchange(&gAeDiag,chosen,q->epoch,q->statistics.frame,q,sizeof(*q),&r,sizeof(r),error,0);
@@ -563,6 +595,8 @@ static void *math_loop(void *unused){
        completed-s->front_first_sof>=TALKMAN_FRONT_START_AE_WINDOW_US))&&
     talkman_windows_aec_mode_v1()==2;
   pthread_mutex_unlock(&guard);
+  /* After the result is published, so the extra query never delays the native route. */
+  if(valid&&chosen==0&&fnf_stats_enabled())fnf_stats_frame(c+chosen,q,&fnf_led);
   {
    struct talkman_front_still still={0};
    struct connection *solver=still_connection+chosen;
@@ -661,6 +695,8 @@ void talkman_windows_aec_native(void *ctx,unsigned type,const void *parameter,vo
  if(s->native_reports++<(s->rear_start?100u:8u)||af_trace)LOG("NATIVE_AEC_SOF profile=%u frame=%u lines=%u gain=%f time=%f ISO=%u settled=%u flash=%u/%u/%u lock=%d EVsixths=%d",profile,get32(out,0x8c),get32(out,8),get_float(out,4),get_float(out,0x7c),get32(out,0x30),get32(out,0),get32(out,0x60),get32(out,0x68),get32(out,0x90),locked,ev);
  uint64_t now=now_us();uint64_t max_age=(uint64_t)256000000u/min+250000u;
  int flash=get32(out,0x60)||get32(out,0x68)||get32(out,0x90)||ais_led_busy(ctx); /* native AE owns every LED sequence */
+ talkman_fnf_led_update(&s->fnf_led,(get32(ctx,0x8d2c)?TALKMAN_FNF_LED_PREFLASH:0)|
+     (get32(ctx,0x8d40)?TALKMAN_FNF_LED_FOCUS:0)|(get32(ctx,0x8d68)?TALKMAN_FNF_LED_STROBE:0),now,get32(out,0x8c));
  const struct talkman_aec_reply *r=s->have&&now>=s->received&&now-s->received<=max_age?&s->result:NULL;
  if(locked&&s->applied)r=&s->held;
  /* Clark AIS ctx+0x1254 selects OFF (0), AUTO (1) or ON (2).
