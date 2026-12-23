@@ -129,8 +129,8 @@ git clone --branch lineage-18.1-julian https://github.com/Android4Lumia950/andro
   (`linux-firmware`, `ath10k/QCA6174/hw3.0/firmware-6.bin`) jest już w tym repozytorium
   (`wifi/firmware-reference/`), a skrypt sam go używa.
 * **Pakiet Pythona `unicorn`:** dwie tabele kolorów aparatu (`windows-*-color.lcm`) są liczone
-  na Twoim komputerze z plików Twojego telefonu, podobnie trzy nagłówki kodu aparatu (`talkman_cpp_n1_data.h`,
-  `talkman_isp_demosaic_data.h`, `talkman_yboost_curve.h`), bez których ROM się nie zbuduje. Do tego
+  na Twoim komputerze z plików Twojego telefonu, podobnie cztery nagłówki kodu aparatu (`talkman_cpp_n1_data.h`,
+  `talkman_cpp_n1_knots_data.h`, `talkman_isp_demosaic_data.h`, `talkman_yboost_curve.h`), bez których ROM się nie zbuduje. Do tego
   potrzebny jest `unicorn` (emulator procesora).
   Zainstaluj go raz:
 

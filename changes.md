@@ -4,6 +4,10 @@ This file is a description of the tree. It is not a procedure.
 
 Purpose, Progress, and differences compared to the community repository stay in [`README.md`](README.md).
 
+### CPP noise filter gain knots (2026-12-23, NOT yet on a phone)
+
+- `re16.cppknots` (default 0): with `cppdyn=1` / `tnrwin=1`, the WNR and TNR rows are taken at 1, 3, 4, 6, 8 and 16x instead of 1, 2, 4, 8, 16 and 32x. Over 1..16x the largest difference of a filter word from the Windows code falls from about 100 % (at 6x) to about 12 %. Still NOT 1:1: the CPP interpolates its own table linearly. ASF is unchanged. Needs one more generated header, `talkman_cpp_n1_knots_data.h` (run the extraction again).
+
 ### Faces in the camera, step counter (2026-12-23, NOT yet on a phone)
 
 Both were tested on a computer only. The phone runs the tree without them.
