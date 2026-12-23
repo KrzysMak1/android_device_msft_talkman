@@ -8,6 +8,13 @@ Purpose, Progress, and differences compared to the community repository stay in 
 
 - `re16.cppknots` (default 0): with `cppdyn=1` / `tnrwin=1`, the WNR and TNR rows are taken at 1, 3, 4, 6, 8 and 16x instead of 1, 2, 4, 8, 16 and 32x. Over 1..16x the largest difference of a filter word from the Windows code falls from about 100 % (at 6x) to about 12 %. Still NOT 1:1: the CPP interpolates its own table linearly. ASF is unchanged. Needs one more generated header, `talkman_cpp_n1_knots_data.h` (run the extraction again).
 
+### Face region for photo colour, service side (2026-12-23, NOT yet on a phone)
+
+- `re16.arcface`, default 0: the camera app can hand the box of one face to the photo service together with the RAW. ARC gets it under the same keys Windows writes for every still frame, and uses it as the white balance and exposure face region. The app side is not written yet, so nothing changes until both exist.
+- The persistent worker takes the box after its next build. An older worker refuses the job once and the photo is rendered without the face.
+- The other renderers are built outside this tree; the ones shipped now ignore the box (the log says `sent=1`, not applied).
+- NOT known: whether the colour of a real photo changes without the 3A windows path (`win_3a`). LLF night shots and DNG do not get the face.
+
 ### Faces in the camera, step counter (2026-12-23, NOT yet on a phone)
 
 Both were tested on a computer only. The phone runs the tree without them.
@@ -96,7 +103,6 @@ Both were tested on a computer only. The phone runs the tree without them.
 - part1 is now a 60-frame pulse: RGB split, scanline tears, fringe streaks, brightness 0.74–1.0. Interruptible (`p 0 0`) so the Doom melt still runs after boot-complete.
 - Fade-in also ramps CA. Zip on the telephone: `/system/media/bootanimation.zip`. Next reboot shows it. Previews: `out/qa-bootanim-ca-20260905/`.
 
-
 ### X-phone lock screen overlay (2026-09-05)
 
 - New late overlay `overlay-xphone` (PRODUCT_PACKAGE_OVERLAYS). Does not edit `overlay/`.
@@ -104,8 +110,6 @@ Both were tested on a computer only. The phone runs the tree without them.
 - Needs a SystemUI rebuild to show on the telephone. Not marked Working until `out/qa-*` lock screenshot.
 
 - Live path is RRO `TalkmanXPhoneLockOverlay` (`com.talkman.overlay.xphone.lock`), not a SystemUI.apk replace. Enabled on this telephone 2026-09-05: date all-caps, padlock gone. Screenshot `out/qa-xphone-lock-20260905/lock-rro.png`.
-
-
 
 ### Front camera ident (2026-09-02, measured, not in HAL)
 
@@ -393,7 +397,6 @@ Kernel fuel-gauge and charger drivers live in `android_kernel_mmo_msm8994`, not 
 - SELinux stays permissive for bring-up.
 - Protected Wi-Fi Display buffers are off.
 
-
 ## 2026-11-06: original Windows single autofocus
 
 Installed a guarded, system-wide original NIPS rear single-AF path for central
@@ -425,7 +428,6 @@ metadata. No invented curve, new photo, reboot, kernel/partition flash or main
 camera APK replacement. Full Windows AE/AWB, CAF, motion and image processing
 parity remain incomplete.
 
-
 ### 2026-11-06 — real parameter GET and Windows crop coordinates
 
 Resolve the Clark GET14/kernel G_SESSION_ID14 collision with a pinned GET-only
@@ -440,7 +442,6 @@ whole RAW active array. Intersect out-of-window regions rather than shifting
 them inward. Four live public ROI rectangles map exactly; both side Windows BF
 windows match Camera1. Seventeen native geometry cases pass. Existing original
 AF/color/LSC calibration preserved; full optical/AE/AWB/CAF parity not claimed.
-
 
 One planned ordinary reboot verifies persistent deployment: init starts the
 original AF worker and both LSC workers as camera UID/domain without manual
