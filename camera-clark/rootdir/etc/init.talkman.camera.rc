@@ -33,7 +33,7 @@ on boot
     # sampler stays at its module default (off).
     start qcamerasvr
 
-# No 'restart cameraserver' on boot_completed (see init.talkman.rc): the
+# No 'restart cameraserver' on boot_completed (the angler rc has one): the
 # boot-time cameraserver already has camera 0; the restart only created a
 # window with no ICameraService that crashed Snap on an empty camera list.
 on property:sys.boot_completed=1
