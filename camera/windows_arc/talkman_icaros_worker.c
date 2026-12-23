@@ -111,6 +111,7 @@ static void release_job(void)
 }
 #include "test_icaros_math.c"
 #include "talkman_arc_lsc_input.inc"
+#include "talkman_arc_face_input.inc"
 #include "talkman_arc_worker_protocol.h"
 #include "talkman_arc_win1to1.h"
 
@@ -419,6 +420,7 @@ struct run_job_args {
     uint8_t orient_flip;
     uint8_t orient_mirror;
     uint8_t win_flags;
+    float face[4]; /* valid with ARC_WFLAG_FACE_ROI */
 };
 
 static int worker_run_job(struct worker_state *ws, const struct run_job_args *arg,
@@ -571,6 +573,14 @@ static int worker_run_job(struct worker_state *ws, const struct run_job_args *ar
                  width == 5344 ? 0u : 1u, iso_val, (int)flash_pwr, arg->exif_flash_mode,
                  (double)arg->exif_exposure_bias, arg->orient_flip, arg->orient_mirror);
         }
+    }
+
+    if (arg->flags & ARC_WFLAG_FACE_ROI) {
+        const int failed = arc_face_apply(image, arg->face, FN(arc_face_set_i32, 0x100bfe0c),
+                                          FN(arc_face_set_r32, 0x100bfebc));
+        WLOG("RE16_ARC_FACE_WORKER seq=%u roi=%.6f,%.6f,%.6f,%.6f stash=%s", arg->sequence,
+             (double)arg->face[0], (double)arg->face[1], (double)arg->face[2], (double)arg->face[3],
+             failed ? "refused" : "written");
     }
 
     {
@@ -803,8 +813,8 @@ static int run_daemon_loop(struct worker_state *ws, int listen_fd)
         struct timeval tv = {5, 0};
         setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
 
-        struct arc_worker_job_v2 raw_job;
-        struct arc_worker_job_v2 job;
+        struct arc_worker_job_v3 raw_job;
+        struct arc_worker_job_v3 job3;
         memset(&raw_job, 0, sizeof(raw_job));
         char control[CMSG_SPACE(3 * sizeof(int))];
         struct iovec iov = {&raw_job, sizeof(raw_job)};
@@ -824,7 +834,8 @@ static int run_daemon_loop(struct worker_state *ws, int listen_fd)
         }
 
         const int job_ok = n > 0 && !(m.msg_flags & MSG_TRUNC) &&
-                           arc_worker_job_decode(&raw_job, (size_t)n, &job);
+                           arc_worker_job_decode_any(&raw_job, (size_t)n, &job3);
+        const struct arc_worker_job_v2 job = job_ok ? job3.v2 : (struct arc_worker_job_v2){0};
 
         struct arc_worker_reply rep;
         memset(&rep, 0, sizeof(rep));
@@ -893,6 +904,7 @@ static int run_daemon_loop(struct worker_state *ws, int listen_fd)
             .orient_flip = job.orient_flip,
             .orient_mirror = job.orient_mirror,
             .win_flags = job.win_flags,
+            .face = {job3.face[0], job3.face[1], job3.face[2], job3.face[3]},
         };
         worker_run_job(ws, &rarg, &rep);
         if (mapping!=MAP_FAILED) munmap(mapping,pkt_bytes);
@@ -970,6 +982,9 @@ int main(int argc, char **argv)
             lsc_fd = atoi(lsc_env);
             if (lsc_fd >= 0) flags |= ARC_WFLAG_HAS_LSC;
         }
+        float batch_face[4] = {0};
+        if (talkman_arc_face_parse(getenv(TALKMAN_ARC_FACE_ENV), batch_face))
+            flags |= ARC_WFLAG_FACE_ROI;
 
         for (int i = 8; i < argc; i++) {
             size_t pbytes = 0;
@@ -1008,6 +1023,7 @@ int main(int argc, char **argv)
                 .orient_flip = 0,
                 .orient_mirror = 0,
                 .win_flags = batch_wflags,
+                .face = {batch_face[0], batch_face[1], batch_face[2], batch_face[3]},
             };
             struct arc_worker_reply rep;
             rc = worker_run_job(&ws, &rarg, &rep);
