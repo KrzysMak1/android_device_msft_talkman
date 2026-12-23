@@ -10,6 +10,7 @@ from unicorn.arm_const import *
 
 HERE = pathlib.Path(__file__).resolve().parent
 ETC = pathlib.Path(os.environ.get('TALKMAN_CAMERA_ETC', ''))
+FACTORY = pathlib.Path(os.environ.get('TALKMAN_FACTORY_DIR', ''))  # windows-factory-{rear,front}.bin
 WIN_BASE, BIN_BASE, STUB, HEAP, STACK, STOP = 0x400000, 0x10000000, 0x30000000, 0x40000000, 0x60000000, 0x70000000
 HEAP_SIZE = 0x10000000
 NM = os.environ.get('NM', 'llvm-nm-18')
@@ -76,6 +77,7 @@ class Host:
         self._load(elf)
         self.top, self.free_lists, self.live = HEAP + 16, {}, {}
         self.handles, self.nhandle = {}, 3
+        self.files = {}
         self.stubs = {}
         for name in und:
             if name not in ('errno', 'stderr'):
@@ -277,6 +279,8 @@ class Host:
         if 'parsed-nvm' in name:
             return synthetic_nvm(self.front)
         p = ETC / name
+        if not p.is_file() and FACTORY.name:
+            p = FACTORY / name
         return p.read_bytes() if p.is_file() else None
 
     def f_read_file(self, path, expected, *_):
@@ -293,8 +297,17 @@ class Host:
             h = ((h ^ byte) * 16777619) & 0xffffffff
         return h
 
-    def f_open(self, path, *_):
-        data = self._file(self.cstr(path)) if 'parsed-nvm' in self.cstr(path) else None
+    def f_open(self, path, flags, *_):
+        name = self.cstr(path)
+        if name in self.files:
+            data = self.files[name]
+        elif 'parsed-nvm' in name:
+            data = synthetic_nvm(self.front)
+        elif flags & 3:  # written by the engine (bracketing publication)
+            data = bytearray()
+            self.files[name] = data
+        else:
+            data = None
         if data is None:
             return -1
         self.nhandle += 1
@@ -316,7 +329,32 @@ class Host:
     def f_close(self, *_):
         return 0
 
-    def f_fopen(self, *_):
+    def f_pwrite(self, fd, p, n, _):
+        h = self.handles[fd]
+        off = self.arg(3)
+        h[0][off:off + n] = self.rd(p, n)
+        return n
+
+    def f_fopen(self, path, *_):
+        data = self._file(self.cstr(path))
+        if data is None:
+            return 0
+        self.nhandle += 1
+        self.handles[self.nhandle] = [data, 0]
+        return self.nhandle
+
+    def f_fseek(self, fd, off, whence, _):
+        h = self.handles[fd]
+        h[1] = off + (len(h[0]) if whence == 2 else 0)
+        return 0
+
+    def f_ftell(self, fd, *_):
+        return self.handles[fd][1]
+
+    def f_fread(self, p, size, n, fd):
+        return self.f_read(fd, p, size * n, 0) // size
+
+    def f_fclose(self, *_):
         return 0
 
     def f_unlink(self, *_):

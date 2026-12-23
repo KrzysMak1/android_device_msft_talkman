@@ -134,7 +134,8 @@ static int original_bracketing_set_mode(struct original_aec_engine *e,uint32_t m
  if(mode==1){FN(f1,0x44b97c)(b+0x20);status=(int)FN(f1,0x44bf6c)(b+0xc);
   if(!status){ae_w32(p,4,0);ae_w32(b,0x28,0);ae_w32(p,8,1);ae_w32(p,0xc,1);ae_w32(p,0x10,0);ae_w32(p,0x14,0);ae_w32(b,0x24,0);}
   ae_w32(b,0x88,1);}
- else if(mode==0)status=(int)FN(f1,0x49a50c)(b);
+ /* 53e5b6: Auto (0) and "Rich Capture on" (10) both let 0x49a50c build the procedure for the decided scene. */
+ else if(mode==0||mode==10)status=(int)FN(f1,0x49a50c)(b);
  /* 53e5c2: explicit mode -> CBracketingProcedure_AEC config4bf360(proc, ctx, pool, mode, int, bracketing mode, int) */
  else if(mode>=2&&mode<=9)status=(int)FN(awb_f8,0x4bf360)(p,b+0xc,ae_u32(b,0x84),mode,0xffffffffu,1,0xffffffffu,0);
  else return 2;
@@ -166,10 +167,21 @@ static void original_bracketing_publish(struct original_aec_engine *e,uint32_t f
  const char *path=front_mode?"/data/vendor/camera/windows-bracketing-front.bin":"/data/vendor/camera/windows-bracketing-rear.bin";
  int fd=open(path,O_WRONLY|O_CREAT|O_CLOEXEC,0640);if(fd>=0){if(pwrite(fd,&l,sizeof l,0)!=(ssize_t)sizeof l){}close(fd);}
 }
-/* Requested TMultiframeMode written by talkman-icarosd for the camera app: "0" Auto, else OFF. */
+/* re16.richon: accept TMultiframeMode 10, what the Windows MFT requests for Rich Capture "On"
+ * (LumiaDeviceMFT 0x100262f8). 0x499d00 then takes HDR without the contrast test, and LowLight
+ * (scene 7) in the dark when LowLightFusion declines. */
+static int original_re16_richon_enabled(void){
+ char value[PROP_VALUE_MAX]={0};
+ __system_property_get("persist.vendor.camera.talkman.re16.richon",value);
+ return value[0]=='1'&&!value[1];
+}
+/* Requested TMultiframeMode written by talkman-icarosd for the camera app: "0" Auto, 2..9 explicit,
+ * 10 only with re16.richon, else OFF. */
 static uint32_t original_bracketing_requested(void){
  char v[8]={0};int fd=open("/data/vendor/camera/windows-bracketing-mode",O_RDONLY|O_CLOEXEC);if(fd<0)return 1;
- ssize_t n=read(fd,v,sizeof v-1);close(fd);if(n<=0)return 1;unsigned m=(unsigned)atoi(v);return m<=9?m:1;
+ ssize_t n=read(fd,v,sizeof v-1);close(fd);if(n<=0)return 1;unsigned m=(unsigned)atoi(v);
+ if(m==10&&original_re16_richon_enabled())return 10;
+ return m<=9?m:1;
 }
 /* re16.antiband, read on every AE pass so that it can change during a stream. */
 static void original_antiband_frame(struct original_aec_engine *e){
@@ -346,7 +358,7 @@ static int original_aec_frame(struct original_aec_engine *e,const struct talkman
   uint32_t want=original_bracketing_requested();
   if(want!=e->bracket_mode){int st=original_bracketing_set_mode(e,want);fprintf(stderr,"ORIGINAL_BRACKETING_MODE %u status=%d\n",want,st);}
   original_bracketing_frame(e);
-  if(++e->bracket_frames%2==0||ae_u32(e->commands,0x88)==0)original_bracketing_publish(e,q->statistics.frame);
+  if(++e->bracket_frames%2==0||ae_u32(e->commands,0x88)==0||ae_u32(e->commands,0x88)==10)original_bracketing_publish(e,q->statistics.frame);
  }
  memcpy(reply->original_AE,(void *)(e->aec+0x120),sizeof(reply->original_AE));
  memcpy(reply->original_WB,wb.original_output,sizeof(reply->original_WB));reply->grid_fnv=wb.grid_fnv;reply->factory_base_iso=e->factory_iso;

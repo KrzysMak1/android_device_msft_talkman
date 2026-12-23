@@ -56,6 +56,7 @@
 #define ARC_DIRECT_PROP "persist.vendor.camera.talkman.re16.arcdirect"
 #define ARC_APP_FAST_PROP "persist.vendor.camera.talkman.re16.stillfast"
 #define ARC_VIDEO_START_PROP "persist.vendor.camera.talkman.re16.videostart"
+#define ARC_RICH_ON_PROP "persist.vendor.camera.talkman.re16.richon"
 #define ARC_HWJPEG_PROP TALKMAN_HWJPEG_PROP /* E8: hardware JPEG of the ARC render (v8) */
 #include "talkman_arc_wait.h"
 /* PROGRAM component gains for a packet that carries only the frame's Android
@@ -757,7 +758,7 @@ int main(void){
  /* With the trial disabled, use the deployed v19 service byte for byte. */
  if(!(prop_on(FRONT_DNG_PROP)&&prop_on("persist.vendor.camera.talkman.re16.dngwin"))&&
     !prop_on(TALKMAN_TEMP_PROP)&&!prop_on(ARC_GAIN_PROP)&&!prop_on(ARC_DIAG_PROP)&&
-    !prop_on(ARC_FRAME_PROP)&&!prop_on(ARC_RAW_LSC_PROP)&&!prop_on(ARC_LSC_PROP)&&!prop_on(ARC_WIN_3A_PROP)&&!prop_on(TALKMAN_ARC_HAL_LSC_PROP)&&!prop_on(ARC_DIRECT_PROP)&&!prop_on(ARC_APP_FAST_PROP)&&!prop_on(ARC_VIDEO_START_PROP)&&!prop_on(TALKMAN_REAR_STILL_PROPERTY)&&!prop_on(ARC_HWJPEG_PROP)&&!prop_on(ARC_FRONT_COLOR_PROP)&&!prop_on(ARC_WORKER_PROP)&&!prop_on(ARC_WIN1TO1_PROP)&&!prop_on(TALKMAN_ARC_FACE_PROP)&&!prop_on(TALKMAN_FNF_PROP)&&!cover_mode()){
+    !prop_on(ARC_FRAME_PROP)&&!prop_on(ARC_RAW_LSC_PROP)&&!prop_on(ARC_LSC_PROP)&&!prop_on(ARC_WIN_3A_PROP)&&!prop_on(TALKMAN_ARC_HAL_LSC_PROP)&&!prop_on(ARC_DIRECT_PROP)&&!prop_on(ARC_APP_FAST_PROP)&&!prop_on(ARC_VIDEO_START_PROP)&&!prop_on(TALKMAN_REAR_STILL_PROPERTY)&&!prop_on(ARC_HWJPEG_PROP)&&!prop_on(ARC_FRONT_COLOR_PROP)&&!prop_on(ARC_WORKER_PROP)&&!prop_on(ARC_WIN1TO1_PROP)&&!prop_on(TALKMAN_ARC_FACE_PROP)&&!prop_on(TALKMAN_FNF_PROP)&&!cover_mode()&&!prop_on(ARC_RICH_ON_PROP)){
   execl("/vendor/bin/talkman-icaros-stock","/vendor/bin/talkman-icarosd",(char *)NULL);
   LOG("ARC_SENSOR_TEMP stock-exec-error errno=%d",errno);
   return 127;
@@ -889,7 +890,8 @@ int main(void){
              (prop_on("persist.vendor.camera.talkman.re16.fastshot")<<1) |
              (prop_on("persist.vendor.camera.talkman.re16.rawfd")<<2) |
              (prop_on("persist.vendor.camera.talkman.re16.cafwait")<<7) | /* W13: app assure-focus */
-             (prop_on(TALKMAN_ARC_FACE_PROP)<<8); /* B01: v11 face hint accepted */
+             (prop_on(TALKMAN_ARC_FACE_PROP)<<8) | /* B01: v11 face hint accepted */
+             (prop_on(ARC_RICH_ON_PROP)<<9); /* B04a: app may request TMultiframeMode 10 */
     // Only the HAL-internal, non-native, full RAW session can defer JPEG.
     char native[PROP_VALUE_MAX]={0}, history_mode[PROP_VALUE_MAX]={0};
     __system_property_get("persist.vendor.camera.talkman.re16.nativemodes",native);
