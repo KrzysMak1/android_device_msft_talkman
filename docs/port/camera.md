@@ -7,25 +7,73 @@ was compiled only outside the Android build (see Host checks).
 States: ported, already in 24, not applicable, needs phone, needs framework
 patch, open. "Ported" means the source or rule is in this tree, not that it works.
 
+## Same as 19.1 / different
+
+"Same" means the same source or rule is in this tree. No line says it works:
+that only the phone shows.
+
+| Function | Same in source | Different, and why | Only a phone shows |
+|---|---|---|---|
+| Camera app | Aparat Lumia, the same APK; only camera app and default of the camera intents; own SELinux domain; optional Microsoft assets | Also replaces Aperture and Arco | Start, the reflection read of properties (`SystemProperties`, a hidden API on both), both Quick Settings tiles |
+| Camera1 apps | They go through `Camera2Client`, as on 19.1 | Nothing for ordinary apps. Only the app's own `openLegacy` path is gone (below) | Preview and JPEG of a Camera1 app |
+| App's native HAL1 controls | - | Not ported: manual focus, exposure, white balance and ISO of its Camera1 controller | - |
+| Camera2, DNG | Same HAL; DNG colour profile patch | Binderized provider instead of passthrough in `cameraserver`; its rules are on `hal_camera_default` | Both cameras, denials, the images |
+| AF, AE, AWB, LSC, colour, ARC | Same daemons, workers, sockets, peer checks, UIDs | Policy compiled for 17 | All of it |
+| EIS, AF posture | Same code, HIDL `ISensorManager` | The device tree declares the HIDL service (`camera-clark/vintf/`) | `lshal` lists `ISensorManager/default` |
+| Video | Camcorder profiles of 19.1, AVC level patch, 11 encoder input buffers | Codec list and performance table otherwise those of 24. The `camcorder-mic` route of the 24 audio port uses another slot and a lower gain (`DEC10 Volume` 98, 19.1: 104) | Recording 1080p, 4K, 60 fps, sound level |
+| Flash, torch, torch tile | Same HAL paths, LED node owners, tile in the default set | - | Torch from another app, heat |
+| Hill flash | Same code, opt-ins, 600 mA ceiling | Own SELinux domain for the setup script | See the test order |
+| Camera key | Press when unlocked, 1 s hold locked or screen off, secure intent when locked, the app in front gets the key | A patch of the 24 key handler. "Locked" is `isKeyguardLocked()`: over an activity shown on the lock screen it takes the hold | All cases |
+| Clock floors of a render | Same init triggers | The 24 power HAL keeps the GPU floor (19.1: `CAMERA_ARC` hint). Screen off drops only the GPU floor | Clocks during a render |
+| Daemon CPU set | `talkman-camera`, widened while streaming with `camcpu=1` | One `writepid` path (Android 17 reorders two) | `cat /proc/<pid>/cpuset` |
+| Heat and memory | - | Whole-phone settings of 24: thermal-engine file, lmkd with PSI | Throttling and kills while recording |
+
+## Build steps
+
+1. Sync: `manifests/setup.sh <tree>` (README).
+2. From the top of the tree:
+   `device/msft/talkman/camera-clark/apply-patches.sh .`
+3. Get the sources of the vendor files: a clone of
+   `TheMuppets/proprietary_vendor_motorola` at `e7d7ee73`, a `lineage-19.1`
+   checkout of this device tree, and a folder or disk images with the files of
+   your own Lumia 950 (`camera-clark/extract/sources.md`).
+4. `cd device/msft/talkman`, then
+   ```sh
+   python3 -m pip install --target camera-clark/extract/.pylib unicorn
+   camera-clark/extract/extract-all.sh \
+       --clark /path/to/proprietary_vendor_motorola \
+       --lumia /path/to/your-lumia-950-files \
+       --talkman19 /path/to/android_device_msft_talkman
+   ```
+   Repeat until it says all files are OK. Missing app assets (fonts, sounds,
+   icons) only keep it from saying so; the build skips them.
+5. From the top of the tree:
+   ```sh
+   source build/envsetup.sh
+   lunch lineage_talkman-cp2a-userdebug
+   m
+   ```
+   The line `talkman camera family: clark (...)` must appear.
+
 ## Choosing the family
 
-```sh
-device/msft/talkman/camera-clark/apply-patches.sh .   # once, from the top of the tree
-TALKMAN_CAMERA_FAMILY=clark m                         # default: angler
-```
+Without `TALKMAN_CAMERA_FAMILY` the build is clark when the extraction has
+written `vendor/msft/talkman-camera-clark/`, else angler. `BoardConfig.mk`
+prints which and why. `TALKMAN_CAMERA_FAMILY=angler` or `clark` wins; anything
+else stops the build (`camera-family.mk`). A build has one family: the other
+one's modules and vendor files are not visible to it. A clark build also stops
+while `bionic` or CitymanParts is not patched (`BoardConfigCamera.mk`;
+`TALKMAN_CAMERA_SKIP_LINKER_CHECK=true` skips the bionic check). angler needs no
+patch.
 
-Only `angler` and `clark` are accepted; anything else stops the build
-(`camera-family.mk`). A build has one family: the other one's modules and vendor
-files are not visible to it. A clark build also stops while `bionic` is not
-patched (`BoardConfigCamera.mk`; `TALKMAN_CAMERA_SKIP_LINKER_CHECK=true` skips
-the check). angler needs no patch.
-
-| | angler (default) | clark |
+| | angler | clark |
 |---|---|---|
 | HAL, interfaces, sensor modules | `camera/`, `camera-sensors/` | `camera-clark/` |
 | Vendor files | pinned `vendor/msft/talkman` | the same without its Angler camera files, plus `vendor/msft/talkman-camera-clark/` (your extraction) |
 | Init | `camera/init.talkman.camera.rc` | `camera-clark/rootdir/etc/init.talkman.camera{,.services}.rc` |
-| Properties | `device.mk` (as before) | `camera-clark/properties.mk` |
+| Camera app | Arco | `apps/lumiacamera` |
+| Camcorder profiles, codec list | `configs/` | `camera-clark/configs/` |
+| Properties | `device.mk` | `camera-clark/properties.mk` |
 | sepolicy | `sepolicy/` | also `camera-clark/sepolicy/` |
 | Daemon target SDK | 27 | 25 |
 
@@ -34,29 +82,24 @@ options belong to angler and stop a clark build.
 
 ## Vendor files for clark
 
-Nothing binary, no Microsoft file or table and no calibration is in the
-repository. From the device tree:
-
-```sh
-camera-clark/extract/extract-all.sh \
-    --clark /path/to/proprietary_vendor_motorola \
-    --lumia /path/to/your-lumia-950-files \
-    --talkman19 /path/to/android_device_msft_talkman   # a lineage-19.1 checkout
-```
+Nothing binary of others, no Microsoft file or table and no calibration is in
+the repository (the app APK is the owner's own GPL build).
 
 | Group | Files | What you supply |
 |---|---:|---|
 | `clark`, `clark-patched` | 118 | `TheMuppets/proprietary_vendor_motorola`, `lineage-17.1` @ `e7d7ee73` |
 | `camera-modified` | 12 | the same; `patchers/` rebuilds the camera changes |
-| `lumia` | 20 | your own Lumia 950: camera and tuning files, OIS `.kar`, tables generated from them |
+| `lumia` | 36 | your own Lumia 950: camera and tuning files, OIS `.kar`, tables generated from them, 16 optional app assets |
 | `lcm` | 2 | made from the `lumia` files; needs the Python package `unicorn` |
 | `talkman19` | 9 | the ARC (Lumia processing) binaries and the actuator tables of the 19.1 tree |
-| `vendor-tree` | 8 | copied from `extract/vendor-tree/` |
+| `vendor-tree` | 9 | copied from `extract/vendor-tree/` |
 
 Every file is checked against `extract/sha256-manifest.txt`. A clark build stops
 with the names of the missing key files. The per-unit AF calibration and NVM
-dumps are never needed for the build and must not be committed. Extraction of
-the `clark`, `camera-modified` and `lumia` groups was **not run** for this port.
+dumps are never needed for the build and must not be committed. The `clark`,
+`camera-modified`, `talkman19` and `vendor-tree` groups were extracted into a
+scratch folder and all hashes matched. The `lumia` and `lcm` groups were **not
+run** (no phone files).
 
 ## Items
 
@@ -68,18 +111,34 @@ the `clark`, `camera-modified` and `lumia` groups was **not run** for this port.
 | Compat library, sensor ACK | ported, needs phone | |
 | OIS start (`talkman-ois.rc`) | ported, needs phone | Needs the `.kar` firmware and the kernel driver. |
 | Windows AF, AE/AWB, LSC, gamma, colour stages, workers | ported, needs phone | Host tests of these are not in the public 19.1 tree, so none were run. |
-| ARC / Icaros daemon and workers | ported, needs phone | Own `talkman_arc` domain. Without the app nothing sends it requests from apps. |
-| EIS (`wineis`, warp preload), AF posture | ported, needs phone | Use HIDL `android.frameworks.sensorservice@1.0`, unchanged. Still built and registered by `system_server`, which needs it declared: the framework manifest of LineageOS 23.0, and of an Android 17 fork of `system/libhidl`, declares it up to FCM level 8 (this tree: 5). The pinned AOSP `system/libhidl` was not readable: check `lshal` for `ISensorManager/default`. |
+| ARC / Icaros daemon and workers | ported, needs phone | Own `talkman_arc` domain; only the signed camera app may connect from the apps. |
+| EIS (`wineis`, warp preload), AF posture | ported, needs phone | Use HIDL `android.frameworks.sensorservice@1.0`, unchanged. `system_server` registers it only when the framework manifest declares it. The copies of `system/libhidl` that could be read declare it up to FCM level 8 (this tree: 5); the pinned AOSP one could not be read, so `camera-clark/vintf/` declares it with `override`. |
 | GLES use (`talkman_clarity.h`, ARC workers) | ported, needs phone | Only LL-NDK `libEGL` / `libGLESv3`. No private platform library and no OpenCL loading in own code. |
 | Clark `libOpenCL.so` | open | The Clark fragment installs it, as on 19.1; whether it fits the Adreno driver of 24 was not checked. |
 | Camera provider | already in 24 | Binderized provider, one `legacy/0`. 19.1's passthrough provider is not used. |
-| `qcamerasvr` | ported | One definition per family. Restarts on media/servicemanager restarts come from `init.cityman.services.rc`. |
+| `qcamerasvr` | ported | One definition per family. Restarts on media/servicemanager restarts come from `init.cityman.services.rc`. Only the angler rc restarts `cameraserver` at boot. |
 | Properties and their defaults | ported | Same names and values as 19.1, see below. |
-| sepolicy | ported, needs phone | Additions only; cameraserver rules moved to `hal_camera_default`. No permissive domain. Declares `vendor_camera_data_file` and `camera_config_file`, which 19.1 had in `sepolicy/`. `hal_camera_default_tmpfs` does not clash: no pinned policy declares it. |
-| Hill flash | ported, off, open | As on 19.1: `TALKMAN_HILL_FLASH=true` **and** `persist.vendor.camera.talkman.re16.hillflash=1`. No current, protection or `hill_nvm_force` changed (ceiling 600 mA total). `talkman-hill-setup.sh` now runs in its own domain `talkman_hill` (`camera-clark/sepolicy/hill.te`) with each Hill parameter labelled; `hill_nvm_force` is not writable for it. It uses vendor tools only and no `restorecon`. The label of the torch LED rests on a guessed sysfs path (`ls -Z` on the phone). |
-| ARC CPU/GPU clock floor (`re16.arcworker=1`) | ported, off, needs phone | Writes the same `min_pwrlevel` as the 24 power HAL; check that they do not fight. |
-| Aparat Lumia app | not applicable here | Not bundled. Its SELinux domain (`lumia_camera_app`) and the rules that let it talk to `talkman_arc` were not ported; they belong to whoever bundles the app. |
+| sepolicy | ported, needs phone | cameraserver rules moved to `hal_camera_default`; rules left out are listed below. No permissive domain. Declares `vendor_camera_data_file` and `camera_config_file`, which 19.1 had in `sepolicy/`. `hal_camera_default_tmpfs` does not clash: no pinned policy declares it. |
+| Hill flash | ported, off, open | As on 19.1: `TALKMAN_HILL_FLASH=true` **and** `persist.vendor.camera.talkman.re16.hillflash=1`. No current, protection or `hill_nvm_force` changed (ceiling 600 mA total). `talkman-hill-setup.sh` now runs in its own domain `talkman_hill` (`camera-clark/sepolicy/hill.te`) with each Hill parameter labelled; `hill_nvm_force` is not writable for it. It uses vendor tools only and no `restorecon`. The label of the torch LED rests on a guessed sysfs path (`ls -Z` on the phone). The setup path is otherwise that of 19.1. |
+| ARC CPU/GPU clock floor (`re16.arcworker=1`) | ported, off, needs phone | The power HAL extension (`power/`) does not write a slower GPU level while the floor is held. |
+| Aparat Lumia app | ported, needs phone | `apps/lumiacamera`, `camera-clark/sepolicy/{lumia_camera_app.te,seapp_contexts,mac_permissions.xml}`. 19.1 had no privapp, default-permission, overlay, sysconfig or hidden API entry for it; none added. Android 17 asks for the runtime permissions as for any app. |
+| Camera XML copies in `/system/etc/camera` | not ported | Nothing reads them, and a vendor file type on `/system` is not what the platform sepolicy tests expect. |
 | Stage L2 and W13 | open | Other work; only what 19.1 had at `b92703f5` is here. |
+
+### SELinux rules of 19.1 left out
+
+Compared rule by rule with the compiled policy.
+
+| 19.1 rule | Why not |
+|---|---|
+| `camera vendor_file:file { execute_no_trans entrypoint }` | The ARC helpers it was for run in `talkman_arc`, which has the rule. |
+| `camera untrusted_app:fd use`, `camera appdomain_tmpfs:file` | The app's memfds go to `talkman_arc`; the app cannot connect to `mm-qcamera-daemon`. |
+| `init` on the camera directories: `lock rename reparent watch` | `mkdir` and `chown` do not need them; the 17 macro differs. |
+| Types for `vidc.*` and `ro.vendor.extension_library` | 24 labels them `default_prop` / `vendor_default_prop`, which the HAL reads. |
+
+The app domain is a vendor domain with `untrusted_app_domain`, as on 19.1. That
+adds `neverallow` reports (Treble split), which this tree's
+`SELINUX_IGNORE_NEVERALLOWS` lets through; such a build cannot be `user`.
 
 ## Properties where 19.1 disagrees with itself
 
@@ -101,15 +160,17 @@ Run it after `setup.sh`.
 | `frameworks/av` 0002 AVC level preset | patch, rebased | With `debug.stagefright.talkmanavc=1` (set by clark): AVC Main, two B frames, level from size and rate, 1080p60 and 720p60. AOSP path without the property. Whether the encoder takes it needs the phone. |
 | `frameworks/base` 0002 DngCreator colour profile | patch, unchanged | Acts only on the vendor tag of the clark HAL with the known profile. Without it DNG files carry the stock matrices: **not 1:1 with Windows**. |
 | `frameworks/av` 0001 native HAL1 client, `frameworks/base` 0001 `Camera.openLegacy` | not ported, open | See below. |
-| `frameworks/base` 0005 camera key | not needed | The key handler of this tree (CitymanParts, `config_deviceKeyHandlerLibs`) takes scan codes 528 and 766 before `PhoneWindowManager`'s camera case. |
+| `frameworks/base` 0005 camera key | replaced | `packages/apps/CitymanParts` patch: the key handler of this tree takes scan codes 528 and 766 before `PhoneWindowManager`. |
 | `lineage-sdk` `CAMERA_LAUNCH` default | not needed | It adds the default 0 and only fed 0005. Applies, but changes nothing without an overlay. |
 
-### Camera key: 19.1 against the 24 key handler
+### Camera key
 
-With a camera app in front both keys go to the app, as on 19.1. Otherwise the 24
-handler starts the camera on release, not on press, and from the lock screen or
-with the screen off after 0.8 s (19.1: 1 s), with a short vibration. **Not 1:1
-with Windows.** Read from the source, not tried.
+With `ro.config.talkman_camera_key_windows=true` (clark) the patched handler
+starts the camera on press when the phone is unlocked, after a 1 s hold when it
+is locked or the screen is off, with the secure camera intent when locked, and
+without vibration. A camera app in front gets the keys, and the release that
+follows a launch is swallowed. Without the property (angler) it behaves as
+before. The settings texts of CitymanParts were not changed.
 
 ### Native HAL1 is missing
 
@@ -125,6 +186,10 @@ The 19.1 patch (about 3500 lines) brought back `CameraClient` and
 
 That cannot be judged without a build, so there is no patch.
 `ICameraDevice@1.0` still exists in `hardware/interfaces`.
+
+On 19.1 the app used Camera2 by default (ARC on) and native HAL1 was only its
+alternative controller. Ordinary Camera1 apps already went through
+`Camera2Client` on 19.1, so they lose nothing.
 
 What it means for the app (`LumiaControls.openCamera`): `openLegacy(id, 0x100)`
 throws `Unsupported HAL version`, the app catches it and uses `Camera.open`,
@@ -155,16 +220,14 @@ Check the built DTB, not only the source.
 
 ## Open before a first clark build
 
-- `camera_config_file` also labels `/system/etc/camera`, where clark installs two
-  XML files. The platform `sepolicy_tests` expect a system file type there; that
-  test was not run.
 - The torch LED path in `camera-clark/sepolicy/file_contexts` (see Hill flash).
 - Vendor image size and inodes (`272629760` bytes, 4096 inodes): the clark files
-  were not measured against them.
+  and the app assets were not measured against them.
 - `msm8992` thermal, QMI and fastcv libraries now come from the pinned vendor
   tree, not from the files 19.1 paired with these blobs.
 - `talkman_dng_profile.h` holds colour matrices measured on one unit (public in
   19.1); other units may differ.
+- `sepolicy_tests` and `checkfc` were not run.
 
 ## Phone test order
 
@@ -183,7 +246,8 @@ SELinux denials at each step and stop at the first failure.
 9. Video 1080p and 4K, EIS, OIS. Then 1080p60, and with
    `debug.stagefright.talkmanavc=0` if recording fails.
 10. Flash and torch at the default current; watch the temperature.
-11. ARC with the app, when the app is there.
+11. The app: permissions, ARC on and off, video, tiles; `logcat` for hidden API
+    messages; `ps -Z` shows it in `lumia_camera_app`.
 12. Camera key: app in front, home screen, lock screen, screen off.
 13. Hill flash only after all of the above, with its own procedure and both
     opt-ins; never above 600 mA total. First `ls -Z` on
@@ -194,12 +258,15 @@ SELinux denials at each step and stop at the first failure.
 
 | Check | Result |
 |---|---|
-| `python3 -m unittest discover -s tools/tests` (includes `test_camera_family_switch.py`: both values, one of each core module and daemon, wrong value fails) | OK |
+| `python3 -m unittest discover -s tools/tests` (includes `test_camera_family_switch.py`: both values and the default, one of each core module and daemon, app and media files, wrong value fails) | 37 run, 2 skipped, OK |
 | `tools/test-camera-family.py` with `camera-clark` and `camera`, and with the 19.1 sources | 6 cases OK |
 | `make -f tools/test-camera-includes.mk` | OK (angler) |
 | Both patch scripts on the pinned sources, alone and after the `talkman-manifests` patches; second run | `OK`, then `DONE` |
-| `tools/tests/test_camera_clark_linker_check.py`, `test_camera_clark_hill_policy.py` | OK |
-| Policy: pinned `system/sepolicy`, Lineage common, `sepolicy/`, iris and `camera-clark/sepolicy/` with m4 and checkpolicy 3.5 (two new policy capabilities and `nlmsg` rules removed, release flags set to true) | Compiles; clark adds no `neverallow` failure to the 257 the angler build of this harness has. No `checkfc`, no `sepolicy_tests`. |
+| `test_camera_clark_camera_key.py` with `TALKMAN_TEST_CITYMANPARTS` set to the pinned checkout | OK |
+| `python3 -m unittest discover -s manifests/tests` | 31 run, 9 skipped, OK |
+| `sh tools/tests/talkman-power/run.sh` (with the GPU floor cases) | OK |
+| `camera-clark/apply-patches.sh` on the pinned bionic, av, base and CitymanParts, twice | `OK`, then `DONE` |
+| Policy: pinned `system/sepolicy`, Lineage common, `sepolicy/`, iris and `camera-clark/sepolicy/` with m4 and checkpolicy (some new syntax removed, release flags set to true) | Compiles without `neverallow` checks. With them: angler 252 reports, clark 260; the 8 more are from the app domain, and 3 reports name more permissions. No `checkfc`, no `sepolicy_tests`. |
 | `DngCreator` profile lookup against the pinned camera headers; parser rejection paths | OK (the whole file was not compiled; `linker` and `StagefrightRecorder` not at all) |
 | Syntax-only compile with clang 18 for ARM32, LineageOS 24 headers and kernel headers, stub generated headers | 68 C/C++ units OK. Not compiled: `talkman_wineis_observer.cpp`, `af_posture_sensor.cpp` (generated HIDL headers), the framework camera classes, assembly, chromatix wrappers. |
 

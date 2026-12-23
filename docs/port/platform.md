@@ -16,7 +16,7 @@ that exist only on android.googlesource.com were not fetched.
 | `bionic`: unaligned `DT_REL` | camera | Applies. 19.1 needs it for re-laid-out camera libraries. |
 | `build/make`: `BOARD_SKIP_RECOVERY_PATCH` | already in 24 | `BOARD_USES_FULL_RECOVERY_IMAGE := false`; the recovery patch is applied only on request. |
 | `frameworks/av` 0001 HAL1 client, 0002 AVC level | camera | 0001 not ported; 0002 in `camera-clark/patches/`. |
-| `frameworks/base` 0001 `openLegacy`, 0002 DngCreator, 0005 camera key | camera | 0002 in `camera-clark/patches/`. 24's key handler replaces 0005. |
+| `frameworks/base` 0001 `openLegacy`, 0002 DngCreator, 0005 camera key | camera | 0002 in `camera-clark/patches/`. A CitymanParts patch there replaces 0005. |
 | `frameworks/base` 0003 freezer, `system/core` freezer | needs framework patch, open | Android 17 wants the cgroup v2 freezer. Not a boot problem; kernel support was not checked. |
 | `frameworks/base` 0004, `packages/apps/Settings` colour profile | display | |
 | `frameworks/base` 0006 microG | already in 24 | LineageOS has it. |
@@ -43,7 +43,8 @@ fetched projects. Four AOSP projects were not checked.
 | Dumpstate board dump | open | Needs a new AIDL service. Not needed to boot. |
 | Vibrator amplitude (`vtg_level`) | open | The pinned adapter is already patched by `apply-vibrator-effect-list.py`; amplitude needs a second patch on it or an own AIDL HAL, and a phone to tune. |
 | Off-mode charging | needs phone | `on charger` and `/system/bin/charger` exist in `init.talkman.rc`. |
-| `updater/`, `microg/`, `freezer/`, `apps/` | open or other port work | Not needed to boot. |
+| `updater/`, `microg/`, `freezer/` | open or other port work | Not needed to boot. |
+| `apps/` | camera | `apps/lumiacamera`, clark camera family only. |
 
 ## Vendor files
 
