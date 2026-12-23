@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- TALKMAN_CAMERA_FAMILY=clark only (camera-clark/BoardConfigCamera.mk).
+     The EIS observer and the AF posture reader of the Clark stack are clients of
+     the HIDL SensorService. system_server registers it only when the framework
+     manifest declares it. The platform's manifest (system/libhidl) declared it up
+     to FCM level 8 in the copies that could be read, the pinned AOSP one could
+     not be, so the device tree declares it itself; override replaces a platform
+     entry instead of conflicting with it. -->
+<manifest version="1.0" type="framework">
+    <hal format="hidl" override="true">
+        <name>android.frameworks.sensorservice</name>
+        <transport>hwbinder</transport>
+        <version>1.0</version>
+        <interface>
+            <name>ISensorManager</name>
+            <instance>default</instance>
+        </interface>
+    </hal>
+</manifest>
