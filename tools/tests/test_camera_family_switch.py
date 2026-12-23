@@ -48,7 +48,7 @@ inherit-product-if-exists =
 include device/msft/talkman/camera-family.mk
 # Only the camera-relevant part of the product: device.mk and the vendor choice.
 # As in product config, LOCAL_PATH is the directory of the inherited makefile.
-inherit-product = $(if $(filter %talkman-vendor.mk %clark-vendor.mk %talkman-lumiacamera.mk,$(1)),$(eval LOCAL_PATH := $(patsubst %/,%,$(dir $(1))))$(eval include $(1)))
+inherit-product = $(if $(filter %talkman-vendor.mk %clark-vendor.mk,$(1)),$(eval LOCAL_PATH := $(patsubst %/,%,$(dir $(1))))$(eval include $(1)))$(if $(filter %talkman-lumiacamera.mk,$(1)),$(eval include $(1)))
 LOCAL_PATH := device/msft/talkman
 include device/msft/talkman/device.mk
 $(eval $(shell sed -n '/^include device\/msft\/talkman\/camera-family.mk/,/^endif/p' device/msft/talkman/lineage_talkman.mk | sed 's/$$/\n/' >vendor-choice.mk))
