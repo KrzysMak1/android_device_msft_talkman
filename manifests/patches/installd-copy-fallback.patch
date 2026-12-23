@@ -1,0 +1,77 @@
+diff --git a/cmds/installd/utils.cpp b/cmds/installd/utils.cpp
+index 2490683..8f35848 100644
+--- a/cmds/installd/utils.cpp
++++ b/cmds/installd/utils.cpp
+@@ -1621,11 +1621,68 @@
+     loff_t in_off = 0;
+     loff_t out_off = 0;
+     size_t remaining = size;
++    bool buffered = false;
+     while (remaining > 0) {
+-        ssize_t copied = copy_file_range(src_fd, &in_off, dst_fd, &out_off, remaining, 0);
+-        if (copied < 0) {
+-            errorHandler("Failed to copy_file_range");
+-            return false;
++        ssize_t copied = -1;
++        if (!buffered) {
++            copied = copy_file_range(src_fd, &in_off, dst_fd, &out_off, remaining, 0);
++            // Legacy kernels may have no copy_file_range syscall. Only fall back
++            // before any transfer, and only for the already-open regular files
++            // used by this caller. Never reinterpret other copy errors.
++            if (copied < 0 && errno == ENOSYS && remaining == size && in_off == 0 && out_off == 0) {
++                struct stat64 src_st, dst_st;
++                if (fstat64(src_fd, &src_st) != 0 || fstat64(dst_fd, &dst_st) != 0) {
++                    errorHandler("Failed to stat copy descriptors");
++                    return false;
++                }
++                int src_flags = fcntl(src_fd, F_GETFL);
++                if (src_flags < 0) {
++                    errorHandler("Failed to get source flags");
++                    return false;
++                }
++                int dst_flags = fcntl(dst_fd, F_GETFL);
++                if (dst_flags < 0) {
++                    errorHandler("Failed to get destination flags");
++                    return false;
++                }
++                if (!S_ISREG(src_st.st_mode) || !S_ISREG(dst_st.st_mode) ||
++                    (src_st.st_dev == dst_st.st_dev && src_st.st_ino == dst_st.st_ino) ||
++                    (src_flags & O_ACCMODE) != O_RDONLY ||
++                    (dst_flags & O_ACCMODE) != O_WRONLY || (dst_flags & O_APPEND) ||
++                    static_cast<uint64_t>(size) > static_cast<uint64_t>(INT64_MAX)) {
++                    errno = EINVAL;
++                    errorHandler("Invalid descriptors or size for buffered copy");
++                    return false;
++                }
++                buffered = true;
++            } else if (copied < 0) {
++                errorHandler("Failed to copy_file_range");
++                return false;
++            }
++        }
++        if (buffered) {
++            // Explicit offsets, like the native path: never change either fd's
++            // current position, and handle short I/O and EINTR. EOF is handled
++            // below exactly as in the original loop.
++            char buffer[16384];
++            size_t chunk = remaining < sizeof(buffer) ? remaining : sizeof(buffer);
++            copied = TEMP_FAILURE_RETRY(pread64(src_fd, buffer, chunk, in_off));
++            if (copied < 0) {
++                errorHandler("Failed to read buffered copy");
++                return false;
++            }
++            for (ssize_t written = 0; written < copied;) {
++                ssize_t n = TEMP_FAILURE_RETRY(pwrite64(dst_fd, buffer + written,
++                                                       copied - written, out_off + written));
++                if (n <= 0) {
++                    if (n == 0) errno = EIO;
++                    errorHandler("Failed to write buffered copy");
++                    return false;
++                }
++                written += n;
++            }
++            in_off += copied;
++            out_off += copied;
+         }
+         if (copied == 0) break;
+         remaining -= copied;

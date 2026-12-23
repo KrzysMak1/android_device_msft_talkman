@@ -64,6 +64,9 @@ awk '
 # Local 19.1 display regression fix, only for the pinned upstream source.
 python3 "$here/apply-vsync-poll.py" "$PWD/hardware/qcom-caf/msm8994/display"
 
+# R1 installd needs ordinary file copy on kernels without copy_file_range.
+python3 "$here/apply-installd-copy-fallback.py" "$PWD/frameworks/native"
+
 # Do not send gain-dependent calibration if the ACDB loader did not initialize.
 python3 "$here/apply-audio-gain-cal.py" "$PWD/hardware/qcom/audio"
 
