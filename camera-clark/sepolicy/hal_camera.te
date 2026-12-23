@@ -27,3 +27,10 @@ binder_call(hal_camera_default, system_server)
 
 allow hal_camera_default camera_config_file:dir r_dir_perms;
 allow hal_camera_default camera_config_file:file r_file_perms;
+
+# perfd checks with signal 0 that a lock owner is alive; on lineage-19.1 the
+# owner was cameraserver.
+allow perfd hal_camera_default:process signull;
+
+# persist.camera.talkman.* and the other switches of the HAL.
+get_prop(hal_camera_default, vendor_talkman_camera_prop)

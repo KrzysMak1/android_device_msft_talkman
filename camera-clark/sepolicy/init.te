@@ -2,3 +2,6 @@
 # init.talkman.camera.services.rc: reset of the ARC clock floor after a crash.
 allow init sysfs_kgsl:file w_file_perms;
 allow init sysfs_devices_system_cpu:file w_file_perms;
+
+# chown/chmod of the camera nodes, as in lineage-19.1.
+allow init camera_device:chr_file getattr;

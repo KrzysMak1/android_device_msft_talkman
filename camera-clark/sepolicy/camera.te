@@ -32,3 +32,6 @@ get_prop(camera, vendor_talkman_camera_prop)
 set_prop(camera, vendor_talkman_camera_pdaf_prop)
 set_prop(camera, vendor_talkman_camera_stream_prop)
 set_prop(camera, vendor_talkman_camera_boost_prop)
+
+# The shared rules allow read/write but not open.
+allow camera debugfs_kgsl:file r_file_perms;
