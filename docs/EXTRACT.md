@@ -130,7 +130,8 @@ git clone --branch lineage-18.1-julian https://github.com/Android4Lumia950/andro
   (`wifi/firmware-reference/`) and the script uses it by itself.
 * **Python package `unicorn`:** the two camera colour tables (`windows-*-color.lcm`) are computed
   on your PC from your phone's files, and so are four headers of the camera code (`talkman_cpp_n1_data.h`,
-  `talkman_cpp_n1_knots_data.h`, `talkman_isp_demosaic_data.h`, `talkman_yboost_curve.h`), without which the ROM does not build. This needs
+  `talkman_cpp_n1_knots_data.h`, `talkman_isp_demosaic_data.h`, `talkman_yboost_curve.h`), without which the ROM does not build. (`talkman_asf_ds_data.h` is optional: without it
+  `re16.asfds` does nothing.) This needs
   `unicorn` (a CPU emulator). Install it once:
 
 ```

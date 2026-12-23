@@ -12,6 +12,7 @@
 #include <sys/system_properties.h>
 #include <time.h>
 #include "talkman_cpp_diag.h"
+#include "talkman_cpp_asfds.h"
 
 #define EXPORT __attribute__((visibility("default")))
 #define LOG(...) __android_log_print(ANDROID_LOG_INFO, "TalkmanWineis", __VA_ARGS__)
@@ -39,6 +40,7 @@ static const char stats_soname[] = "libmmcamera2_stats_modules.so";
 static const char is_soname[] = "libmmcamera2_is.so";
 static const char c2d_soname[] = "libmmcamera2_c2d_module.so";
 static const char lens_soname[] = "libC2D2.so";
+static const char cpp_soname[] = "libmmcamera2_cpp_module.so";
 static const unsigned char stats_id[] = {
     0x0b,0xb3,0x7f,0x9c,0x43,0xec,0x9d,0x11,0x1b,0xd2,0x13,0x19,0x5e,0x28,0x05,0x43
 };
@@ -51,12 +53,16 @@ static const unsigned char c2d_id[] = {
 static const unsigned char lens_id[] = {
     0x27,0x30,0xcc,0xab,0x18,0x83,0x21,0x31,0xd2,0x13,0xc1,0xd0,0xe3,0xcd,0x85,0xd0
 };
+static const unsigned char cpp_id[] = {
+    0xde,0x4d,0x3f,0xc5,0x9d,0x68,0xef,0x01,0x71,0x4b,0xb7,0x9d,0x1e,0x3c,0x7c,0xa1
+};
 
 typedef int (*eis_init_fn)(void *, const void *);
 typedef int (*eis_process_fn)(void *, const void *, void *);
 typedef int (*eis_deinit_fn)(void *);
 typedef void (*poke_fn)(uint64_t, int32_t, int32_t, int32_t);
 typedef int (*dis_update_fn)(void *, void *);
+typedef void (*frame_info_fn)(void *, void *, void *);
 typedef void *(*create_event_fn)(uint32_t, uint32_t, uint32_t, const void *,
                                  const void *, uint32_t, uint32_t, void *);
 
@@ -66,9 +72,11 @@ static eis_deinit_fn native_deinit;
 static poke_fn native_poke;
 static dis_update_fn native_update;
 static create_event_fn native_create;
-static bool stats_abi, c2d_abi;
+static frame_info_fn native_frame_info;
+static bool stats_abi, c2d_abi, cpp_abi;
 static pthread_once_t stats_once = PTHREAD_ONCE_INIT;
 static pthread_once_t c2d_once = PTHREAD_ONCE_INIT;
+static pthread_once_t cpp_once = PTHREAD_ONCE_INIT;
 
 struct build_id_query {
     const char *name;
@@ -142,6 +150,14 @@ static void resolve_c2d(void)
     native_create = (create_event_fn)dlsym(lib ? lib : RTLD_NEXT,
                                         "c2d_module_create_c2d_event");
     c2d_abi = native_update && native_create && check_build(c2d_soname, c2d_id);
+}
+
+static void resolve_cpp(void)
+{
+    void *lib = dlopen(cpp_soname, RTLD_NOW | RTLD_NOLOAD);
+    native_frame_info = (frame_info_fn)dlsym(lib ? lib : RTLD_NEXT,
+                                             "cpp_params_create_frame_info");
+    cpp_abi = native_frame_info && check_build(cpp_soname, cpp_id);
 }
 
 static bool enabled(void)
@@ -471,4 +487,33 @@ EXPORT void *c2d_module_create_c2d_event(uint32_t seq, uint32_t index, uint32_t 
         identity, frame, reason, actual.input_width, actual.input_height,
         actual.width, actual.height);
     return event;
+}
+
+/* re16.asfds (default 0): see talkman_cpp_asfds.h. With the property unset the call is only
+ * forwarded. */
+EXPORT void cpp_params_create_frame_info(void *control, void *hw_params, void *frame_info)
+{
+    pthread_once(&cpp_once, resolve_cpp);
+    if (!native_frame_info) {
+        return;
+    }
+    native_frame_info(control, hw_params, frame_info);
+    char value[PROP_VALUE_MAX] = {0};
+    if (!hw_params || !frame_info ||
+        __system_property_get("persist.vendor.camera.talkman.re16.asfds", value) != 1 ||
+        value[0] != '1') {
+        return;
+    }
+    static const char *const names[] = {
+        "applied", "scale>=0.7", "no table in this build", "scale unknown", "other filter",
+        "module build id"
+    };
+    float ratio = 0.f;
+    const int result = cpp_abi ? (int)tkd_asfds_apply(hw_params, frame_info, &ratio) : 5;
+    /* One line per outcome and process; the normal unscaled frame is not worth one. */
+    static unsigned logged;
+    if (result != TKD_ASFDS_NOT_SCALED &&
+        !(__atomic_fetch_or(&logged, 1u << result, __ATOMIC_RELAXED) & (1u << result))) {
+        LOG("RE16_ASFDS %s m_dsRatio=%.3f", names[result], (double)ratio);
+    }
 }
