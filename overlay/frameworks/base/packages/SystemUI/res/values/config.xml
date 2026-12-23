@@ -21,9 +21,6 @@
      for different hardware and product builds. -->
 <resources>
 
-    <!-- Vibration duration for MultiWaveView used in SearchPanelView -->
-    <integer translatable="false" name="config_search_panel_view_vibration_duration">10</integer>
-
     <!--
          Duke is command-mode AMOLED (W10M Glance). Panel DT has on/off DCS
          only — no MDSS doze/ULPS AOD tables, no HWC STATE_DOZE. Not marlin.
