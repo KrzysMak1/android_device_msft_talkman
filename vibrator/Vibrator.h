@@ -14,47 +14,57 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#ifndef ANDROID_HARDWARE_VIBRATOR_V1_0_VIBRATOR_H
-#define ANDROID_HARDWARE_VIBRATOR_V1_0_VIBRATOR_H
+#ifndef ANDROID_HARDWARE_VIBRATOR_V1_3_VIBRATOR_H
+#define ANDROID_HARDWARE_VIBRATOR_V1_3_VIBRATOR_H
 
-#include <android/hardware/vibrator/1.0/IVibrator.h>
+#include <android/hardware/vibrator/1.3/IVibrator.h>
 #include <hidl/Status.h>
 
-#include <mutex>
+#include <memory>
+
+#include "VibratorCore.h"
 
 namespace android {
 namespace hardware {
 namespace vibrator {
-namespace V1_0 {
+namespace V1_3 {
 namespace implementation {
 
+using Status = V1_0::Status;
+using EffectStrength = V1_0::EffectStrength;
+
+// Thin HIDL face of talkman::vibrator::Core.
 class Vibrator : public IVibrator {
   public:
-    Vibrator();
-
-    bool usable() const { return mEnableOk; }
+    explicit Vibrator(std::shared_ptr<talkman::vibrator::Core> core) : mCore(std::move(core)) {}
 
     Return<Status> on(uint32_t timeoutMs) override;
     Return<Status> off() override;
     Return<bool> supportsAmplitudeControl() override;
     Return<Status> setAmplitude(uint8_t amplitude) override;
-    Return<void> perform(Effect effect, EffectStrength strength, perform_cb _hidl_cb) override;
+    Return<void> perform(V1_0::Effect effect, EffectStrength strength,
+                         perform_cb _hidl_cb) override;
+    Return<void> perform_1_1(V1_1::Effect_1_1 effect, EffectStrength strength,
+                             perform_1_1_cb _hidl_cb) override;
+    Return<void> perform_1_2(V1_2::Effect effect, EffectStrength strength,
+                             perform_1_2_cb _hidl_cb) override;
+    Return<bool> supportsExternalControl() override;
+    Return<Status> setExternalControl(bool enabled) override;
+    Return<void> perform_1_3(Effect effect, EffectStrength strength,
+                             perform_1_3_cb _hidl_cb) override;
 
   private:
-    Status activate(uint32_t timeoutMs);
-    Status applyAmplitude(uint8_t amplitude);
+    // limit is the highest effect of the interface version that was called.
+    Return<void> performUpTo(int32_t effect, int32_t limit, EffectStrength strength,
+                             const perform_cb& _hidl_cb);
 
-    std::mutex mLock;
-    bool mEnableOk = false;
-    bool mHasAmplitude = false;
-    int mVtgMin = 0;
-    int mVtgMax = 0;
+    const std::shared_ptr<talkman::vibrator::Core> mCore;
 };
 
 }  // namespace implementation
-}  // namespace V1_0
+}  // namespace V1_3
 }  // namespace vibrator
 }  // namespace hardware
 }  // namespace android
 
-#endif  // ANDROID_HARDWARE_VIBRATOR_V1_0_VIBRATOR_H
+#endif  // ANDROID_HARDWARE_VIBRATOR_V1_3_VIBRATOR_H
