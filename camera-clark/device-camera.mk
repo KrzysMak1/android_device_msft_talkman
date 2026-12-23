@@ -33,9 +33,7 @@ PRODUCT_PACKAGES += \
     libactuator_talkman_bu24210_camera \
     libactuator_talkman_bu24210_camcorder \
     msm8992_camera.xml \
-    mot_imx230_chromatix.xml \
-    msm8992_camera.xml.system \
-    mot_imx230_chromatix.xml.system
+    mot_imx230_chromatix.xml
 
 # Windows stages (AF, AE/AWB, LSC, gamma, colour, ARC/Icaros, EIS).
 PRODUCT_PACKAGES += \
