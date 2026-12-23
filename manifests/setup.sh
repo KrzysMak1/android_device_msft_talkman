@@ -66,3 +66,6 @@ python3 "$here/apply-vsync-poll.py" "$PWD/hardware/qcom-caf/msm8994/display"
 
 # Do not send gain-dependent calibration if the ACDB loader did not initialize.
 python3 "$here/apply-audio-gain-cal.py" "$PWD/hardware/qcom/audio"
+
+# Release an already-open HWDEP descriptor if the loader lacks its optional callback.
+python3 "$here/apply-audio-hwdep-close.py" "$PWD/hardware/qcom/audio"

@@ -41,6 +41,7 @@ file of the lineage-19.1 device tree; other paths are in this tree.
 | Headphones on `SLIMBUS_0_RX`, no `headphones` backend tag | already in 24 | `audio/audio_platform_info.xml`; the remaining `SLIMBUS_5` names are the `_TX` capture used by sound trigger. |
 | Speaker and dual wired routing, SCO ringer aliases, NS-only capture | already in 24 | Integrated earlier; `audio/check-talkman-routes.py`, `audio/check-voice-effects.py`. |
 | Mixer path references | ported | New `audio/check-mixer-refs.py`. There are no playback paths for `speaker-and-bt-sco-wb`; wideband HFP is off. |
+| HWDEP descriptor lifetime | ported | The generic audio HAL now closes the open descriptor if `acdb_loader_get_calibration` is unavailable. The change is limited to that early return. The pinned 24 loader exports this symbol in both ABIs; the fix does not establish a leak on the phone or ACDB compatibility. |
 | ACDB files and IDs (19.1: Windows ACDB, HAL patch `patches/hardware/qcom/audio`) | open | 24 loads the Cityman ACDB files (`system.prop`) with Cityman IDs. On 19.1 a loader and kernel ABI mismatch crash-looped the audio HAL (19.1 `changes.md`), and talkman needed its own ACDB and a HAL change. Check on the first boot that the loader initialises and the HAL does not restart. |
 | ACDB IDs for the microphones (6, 13, 4, 52) | not applicable | They name entries of the Windows ACDB, which 24 does not load. |
 | `audio_output_policy.conf` | not applicable | 24 uses the XML audio policy. |
