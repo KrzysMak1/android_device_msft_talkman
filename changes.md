@@ -552,3 +552,5 @@ run; what was not compared or measured is said below.
 - GNSS: NMEA is copied within the length given by the modem (one byte past the buffer was read before).
 - Gyroscope: the register and the scale now both say +-2000 degrees/s.
 - Step counter and detector are not declared any more, because no HAL provided them.
+- zram: LZ4 can be chosen at build time (`TALKMAN_ZRAM_COMP=lz4`) with the current kernel; LZO stays the
+  default because LZ4 was not clearly faster on the phone.
