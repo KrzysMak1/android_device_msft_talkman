@@ -4,6 +4,18 @@ This file is a description of the tree. It is not a procedure.
 
 Purpose, Progress, and differences compared to the community repository stay in [`README.md`](README.md).
 
+### Vibration fixed (2026-12-23, host tests only)
+
+- **Status:** not built with Android, sepolicy not compiled, not run on the phone. All levels, lengths and effects are **estimates, not felt on a phone**, and **not 1:1 with Windows**.
+- **The new behaviour is on by default**, because the owner asked for vibration to be fixed. `ro.vendor.talkman.vib.legacy=true` brings back the previous one (linear 116..2300 mV, raw `on()` lengths, only a 20 ms click).
+- Cause of the weak or missing vibration (from the code): strength was mapped down to 116 mV, at which an ERM motor does not turn (amplitude 64 gave about 660 mV), and the overlays asked for 5 and 10 ms.
+- Strength 1..255 is now 1392..2300 mV in the 116 mV steps of the PMIC. `vtg_max` (3596 mV) is never used. A longer pulse starts with 50 ms at full level. An `on()` request shorter than 40 ms is stretched to 40 ms; an `off()` after the requested time lets it finish, and a short request that would merge with it is left out. Requests are cut at 15 s, as the kernel does.
+- Effects: click, double click, tick, texture tick, thud, pop, heavy click, three strengths each (mostly different lengths). No composition, no external control.
+- The service is now HIDL 1.3 (`android.hardware.vibrator@1.3-service.talkman`); `vibrator.talkman` (`vibrator.c`, loaded by nothing) and the unused fragment in `vintf/` are gone.
+- Overlay patterns: long press 60 ms, virtual key and keyboard tap 40 ms.
+- Phone tool `tools/haptics/`. Host tests: `vibrator/tests/run.sh`, `tools/haptics/test_talkman_haptics.py`.
+- To check on the phone: `dumpsys vibrator_manager`, `lshal | grep vibrator`, `avc:` lines for `hal_vibrator_default`, then the tool.
+
 ### Power HAL fixes and zram compressor switch (2026-12-22, host tests only)
 
 - **Status:** not built with Android, sepolicy not compiled, not run on the phone. Host tests: `power/tests/run.sh`.
@@ -351,7 +363,7 @@ Kernel fuel-gauge and charger drivers live in `android_kernel_mmo_msm8994`, not 
 - `dataservices` leftover is `librmnetctl` / `rmnetcli` for MSM8992 `rmnet_data`. It is not rild.
 - `BoardConfig` leftover is QCA BT (no BCM). `BOARD_USB_CONFIGFS` is false. No FPC (`5f1d786`).
 - GNSS leftover does not put a stock AOSP impl VINTF on the HIDL package (`903abd6`). `manifest.xml` lists GNSS and camera.provider. Health, power, and vibrator are `vintf_fragments` only. No radio. No FPC (`55b29f2`).
-- Vibrator HIDL 1.0 `android.hardware.vibrator@1.0-service.talkman` writes qpnp-haptic `timed_output`. It is not the AOSP passthrough impl.
+- Vibrator HIDL 1.0 `android.hardware.vibrator@1.0-service.talkman` writes qpnp-haptic `timed_output`. It is not the AOSP passthrough impl. (Replaced by the 1.3 service, see Vibration fixed above.)
 - QCOM `time_genoff` MATCH MSM8992 (`565f425`: ATS_DRM, ATS_TOD_MODEM).
 - Kernel USB-C leftover is iCE5LP2K + HD3SS460 UFP mux. No PD (`2c5bf855dfd`).
 - Kernel Duke WQHD leftover is dual-DSI command panel. TE is GPIO 10. Reset is GPIO 78 (`7fcefef793f`).

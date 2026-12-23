@@ -90,6 +90,7 @@ tested.
 | Area | State | Details |
 |---|---|---|
 | Loudspeaker, microphones | ✅ | |
+| Vibration | ❔ | new service (HIDL 1.3): levels, effects and minimum lengths are estimates, never felt on a phone; see [Vibration](#vibration) |
 | Earpiece, 3.5 mm headset | 🟡 | not all paths checked |
 | Accelerometer, light, proximity, compass, gyroscope, barometer | 🟡 | data arrives; calibration of several is not checked |
 | Step counter | 🧪 | runs inside the motion sensor, see [sensors/README.md](sensors/README.md) |
@@ -231,6 +232,26 @@ Set `ANDROID_SERIAL` to the adb serial of your phone before using the scripts in
 they no longer contain a default.
 
 ---
+
+## Vibration
+
+The motor is an ERM on the PMI8994 (2300 mV). The service in `vibrator/` maps
+strength to 1392–2300 mV, starts longer pulses at full level, makes `on()`
+pulses at least 40 ms long and implements click, double click, tick, texture
+tick, thud, pop and heavy click. It does not compose primitives: an ERM starts
+and stops too slowly for that. **All numbers are estimates, not felt on a
+phone, and not 1:1 with Windows.** To tune them by touch, use
+[`tools/haptics/`](tools/haptics/README.md).
+
+| Property (read when the service starts) | Default | Range |
+|---|---|---|
+| `ro.vendor.talkman.vib.hold_mv`, level of the weakest strength | 1392 | 116–2204 |
+| `ro.vendor.talkman.vib.kick_ms`, full level at the start (0 = off) | 50 | 0–200 |
+| `ro.vendor.talkman.vib.min_pulse_ms` (0 = off) | 40 | 0–100 |
+| `ro.vendor.talkman.vib.effect_scale_pct`, length of the effects | 100 | 50–200 |
+| `ro.vendor.talkman.vib.legacy`, `true` = the old behaviour | false | |
+
+Host tests: `vibrator/tests/run.sh`.
 
 ## Known gaps in this repository
 
