@@ -106,7 +106,7 @@ class CameraFamilySwitch(unittest.TestCase):
         top = cls.top = Path(cls.tmp.name)
         dev = top / 'device/msft/talkman'
         shutil.copytree(ROOT, dev, ignore=shutil.ignore_patterns(
-            '.git', 'prebuilts', '__pycache__', 'kernel-headers'), symlinks=True)
+            '.git', 'prebuilts', '__pycache__', 'kernel-headers', 'rom'), symlinks=True)
         pinned = top / 'vendor/msft/talkman'
         pinned.mkdir(parents=True)
         real = os.environ.get('TALKMAN_VENDOR_MK')
@@ -305,6 +305,41 @@ class CameraFamilySwitch(unittest.TestCase):
             hidden.rename(self.clark_vendor)
         self.assertNotEqual(run.returncode, 0)
         self.assertIn('extract-all.sh', run.stderr)
+
+    def test_clark_required_arc_prebuilts(self):
+        # The GPU executable is a product package; the latter two are
+        # LOCAL_REQUIRED_MODULES of talkman-icarosd. Only empty stand-ins.
+        self.extracted()
+        rom = self.top / 'device/msft/talkman/camera-clark/windows_arc/rom'
+        required = ('talkman-icaros-gpu', 'talkman-icaros-hdr-pair',
+                    'talkman-icaros-direct-analyzer')
+        for name in required:
+            (rom / name).touch()
+        for name in ('talkman-icaros-temp-gpu', 'talkman-icaros-worker'):
+            # Both optional workers remain absent throughout the test.
+            (rom / name).unlink(missing_ok=True)
+        for name in required:
+            with self.subTest(missing=name):
+                path = rom / name
+                path.unlink()
+                try:
+                    run = self.make('product.mk', 'clark')
+                    self.assertNotEqual(run.returncode, 0)
+                    self.assertIn('TALKMAN_CAMERA_FAMILY=clark: missing ' +
+                                  str(path.relative_to(self.top)) + ' - run', run.stderr)
+                finally:
+                    path.touch()
+        run = self.make('product.mk', 'clark')
+        self.assertEqual(run.returncode, 0, run.stderr)
+        for name in required:
+            (rom / name).unlink()
+        try:
+            run = self.make('product.mk', 'angler')
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertIn('PACKAGE Arco', run.stdout)
+        finally:
+            for name in required:
+                (rom / name).touch()
 
     def test_one_camera_daemon_service_per_family(self):
         dev = ROOT
