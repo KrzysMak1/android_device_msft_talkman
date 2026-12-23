@@ -3,6 +3,7 @@
 #include "front_face.h"
 #include "touch_roi.h"
 #include "rear_still.h"
+#include "aec_antiband.h"
 #include <fcntl.h>
 #include <time.h>
 #include <sys/system_properties.h>
@@ -22,6 +23,7 @@ struct original_aec_engine {
  unsigned face_active;
  /* Touch region of this frame (protocol 3, touch_roi.h); zero = none. */
  uint16_t touch_edges[4];
+ struct talkman_antiband antiband;uint32_t antiband_logged;
  struct tone_shadow *tone_shadow;
  /* Windows Nips3A bracketing (CNips3A::Run3A tail): frame info object, applied
   * TMultiframeMode (1 = OFF as after the original constructor). */
@@ -47,6 +49,7 @@ static void original_aec_release(struct original_aec_engine *e){
  if(e->micopt){FN(f3,0x49ab4c)(e->micopt,0,0);pool_free((void *)e->micopt);}e->micopt=0;e->micopt_failed=0;
  free((void *)e->commands);free((void *)e->caps);free((void *)e->hardware);if(e->frameinfo)pool_free((void *)e->frameinfo);e->frameinfo=0;free(e->bracket_tuning);e->bracket_tuning=NULL;
  e->aec=e->results=e->config=e->commands=e->caps=e->hardware=0;e->configured=0;e->face_active=0;
+ e->antiband=(struct talkman_antiband){0};e->antiband_logged=0;
 }
 static int original_run3a_enabled(void){
  char value[PROP_VALUE_MAX]={0};
@@ -167,6 +170,17 @@ static void original_bracketing_publish(struct original_aec_engine *e,uint32_t f
 static uint32_t original_bracketing_requested(void){
  char v[8]={0};int fd=open("/data/vendor/camera/windows-bracketing-mode",O_RDONLY|O_CLOEXEC);if(fd<0)return 1;
  ssize_t n=read(fd,v,sizeof v-1);close(fd);if(n<=0)return 1;unsigned m=(unsigned)atoi(v);return m<=9?m:1;
+}
+/* re16.antiband, read on every AE pass so that it can change during a stream. */
+static void original_antiband_frame(struct original_aec_engine *e){
+ char value[PROP_VALUE_MAX]={0};
+ __system_property_get(TALKMAN_ANTIBAND_PROPERTY,value);
+ const uint32_t mode=talkman_antiband_mode(value);
+ talkman_antiband_apply(&e->antiband,(uint8_t *)e->wb.settings,mode);
+ if(mode!=e->antiband_logged){
+  e->antiband_logged=mode;
+  __android_log_print(ANDROID_LOG_INFO,"TalkmanWindowsAEC","RE16_ANTIBAND profile=%d mode=%u",front_mode,mode);
+ }
 }
 typedef uintptr_t (*micopt_f2)(uintptr_t,uintptr_t);
 static int original_re16_la40_enabled(void){
@@ -298,6 +312,7 @@ static int original_aec_frame(struct original_aec_engine *e,const struct talkman
  if(original_re16_la40_enabled())original_micopt_frame(e,q,frame_lut);
  if(*(uint8_t *)(d+0xa4)&&ae_u32(d,0x4c)!=5&&!q->locked){
   FN(f3,0x48cc5c)(s,ae_u32(d,0x3c),0);
+  original_antiband_frame(e);
   ae_w8(st,0x163,0);ae_w8(st,0x164,0);ae_w8(st,0x2e6,1);ae_w8(st,0x2e5,1);
   FN(f3,0x4953ec)(st,r,ae_u32(d,0x3c));uintptr_t input=FN(f1,0x494104)(st),previous=FN(f1,0x48eca8)(r);
   ae_w32(d,0xc,ae_u32(d,0x3c));uint32_t stage=ae_u32(d,0x4c);ae_w8(d,0x15,stage==3||stage==4||stage==5);
