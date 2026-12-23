@@ -1,0 +1,4 @@
+# TALKMAN_CAMERA_FAMILY=clark only (camera-clark/BoardConfigCamera.mk).
+# The power HAL keeps the GPU floor of a camera render (power/), as on lineage-19.1.
+get_prop(hal_power_default, vendor_talkman_camera_prop)
+get_prop(hal_power_default, vendor_talkman_camera_boost_prop)

@@ -139,6 +139,7 @@ WCNSS_FILTER_USES_SIBS := true
 # Camera
 BOARD_QTI_CAMERA_32BIT_ONLY := true
 include $(DEVICE_PATH)/camera-family.mk
+$(info talkman camera family: $(TALKMAN_CAMERA_FAMILY) ($(TALKMAN_CAMERA_FAMILY_REASON)))
 ifeq ($(TALKMAN_CAMERA_FAMILY),clark)
 include $(DEVICE_PATH)/camera-clark/BoardConfigCamera.mk
 else

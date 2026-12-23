@@ -1,7 +1,8 @@
 # TALKMAN_CAMERA_FAMILY=clark only (camera-clark/BoardConfigCamera.mk).
 # ARC (Lumia processing) daemon and its workers: own domain, camera UID.
-# The camera app of lineage-19.1 is not bundled, so no app is allowed in here.
-type talkman_arc, domain;
+# The camera app's rules are in lumia_camera_app.te.
+# Trusted subject: the ARC server alone crosses app MLS categories.
+type talkman_arc, domain, mlstrustedsubject;
 type talkman_arc_exec, exec_type, vendor_file_type, file_type;
 init_daemon_domain(talkman_arc)
 
@@ -28,7 +29,8 @@ r_dir_file(talkman_arc, sysfs_camera)
 get_prop(talkman_arc, vendor_talkman_camera_prop)
 set_prop(talkman_arc, vendor_talkman_camera_boost_prop)
 
-# windows-arc.sock gets its own label: only the camera HAL may connect.
+# windows-arc.sock gets its own label: of the sockets on disk, only the HAL may
+# write it. Apps use the abstract socket (lumia_camera_app.te).
 type_transition talkman_arc vendor_camera_data_file:sock_file talkman_arc_socket "windows-arc.sock";
 allow talkman_arc talkman_arc_socket:sock_file create_file_perms;
 allow hal_camera_default talkman_arc_socket:sock_file write;

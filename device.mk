@@ -168,17 +168,21 @@ PRODUCT_PROPERTY_OVERRIDES += \
 PRODUCT_PACKAGES += \
     charger_res_images
 
-# Arco camera app (prebuilt release, updatable from GitHub)
-PRODUCT_PACKAGES += \
-    Arco
-
 # Camera. One family only (camera-family.mk, docs/port/camera.md); everything
 # down to the endif after vendor.qti.hardware.camera.device is the angler one.
 include $(LOCAL_PATH)/camera-family.mk
 ifeq ($(TALKMAN_CAMERA_FAMILY),clark)
 include $(LOCAL_PATH)/camera-clark/device-camera.mk
 else
+# Arco camera app (prebuilt release, updatable from GitHub). The clark family
+# has its own camera app instead (camera-clark/device-camera.mk).
+PRODUCT_PACKAGES += \
+    Arco
 PRODUCT_PACKAGES += init.talkman.camera.rc
+# Codec list and camcorder profiles; the clark family has its own.
+PRODUCT_COPY_FILES += \
+    $(LOCAL_PATH)/configs/media_codecs.xml:$(TARGET_COPY_OUT_SYSTEM)/etc/media_codecs.xml \
+    $(LOCAL_PATH)/configs/media_profiles.xml:$(TARGET_COPY_OUT_SYSTEM)/etc/media_profiles.xml
 # Angler camera defaults (moved from system.prop; the clark ones differ).
 # CDS=Off: no chroma downsampling; with it, low-light front camera photos came
 # out green except one quarter (6-7/11/2026, ISO above ~1000 in auto).
@@ -450,9 +454,7 @@ PRODUCT_PACKAGES += \
 PRODUCT_COPY_FILES += \
     frameworks/av/media/libstagefright/data/media_codecs_google_audio.xml:$(TARGET_COPY_OUT_SYSTEM)/etc/media_codecs_google_audio.xml \
     frameworks/av/media/libstagefright/data/media_codecs_google_telephony.xml:$(TARGET_COPY_OUT_SYSTEM)/etc/media_codecs_google_telephony.xml \
-    $(LOCAL_PATH)/configs/media_codecs.xml:$(TARGET_COPY_OUT_SYSTEM)/etc/media_codecs.xml \
     $(LOCAL_PATH)/configs/media_codecs_performance.xml:$(TARGET_COPY_OUT_SYSTEM)/etc/media_codecs_performance.xml \
-    $(LOCAL_PATH)/configs/media_profiles.xml:$(TARGET_COPY_OUT_SYSTEM)/etc/media_profiles.xml \
     $(LOCAL_PATH)/configs/seccomp/mediacodec.policy:$(TARGET_COPY_OUT_VENDOR)/etc/seccomp_policy/mediacodec.policy
 
 # MSM IRQ Balancer configuration file

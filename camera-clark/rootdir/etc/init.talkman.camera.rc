@@ -33,7 +33,7 @@ on boot
     # sampler stays at its module default (off).
     start qcamerasvr
 
-# No 'restart cameraserver' on boot_completed (see init.talkman.rc): the
+# No 'restart cameraserver' on boot_completed (the angler rc has one): the
 # boot-time cameraserver already has camera 0; the restart only created a
 # window with no ICameraService that crashed Snap on an empty camera list.
 on property:sys.boot_completed=1
@@ -44,8 +44,10 @@ service qcamerasvr /vendor/bin/mm-qcamera-daemon
     class main
     user camera
     group camera system inet input graphics
-    # WritePidToFiles visits these in order. Keep the old mask if the private group is unavailable.
-    writepid /dev/cpuset/system-background/tasks /dev/cpuset/talkman-camera/tasks
+    # One path only: Android 17 init turns a system cpuset path into a task
+    # profile and applies it after the other writes, which would take the daemon
+    # out of its private group again (lineage-19.1 wrote both paths in order).
+    writepid /dev/cpuset/talkman-camera/tasks
     onrestart setprop vendor.camera.talkman.streaming 0
 
 # Reset on disable (including malformed values) and after the last stream.

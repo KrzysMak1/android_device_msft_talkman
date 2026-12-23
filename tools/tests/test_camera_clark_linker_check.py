@@ -12,13 +12,17 @@ PATCH = ROOT / 'camera-clark/patches/bionic'
 
 @unittest.skipIf(shutil.which('make') is None, 'GNU make not installed')
 class CameraClarkLinkerCheck(unittest.TestCase):
-    def run_make(self, linker, **extra):
+    def run_make(self, linker, files=None, **extra):
         """Evaluate the clark board settings in a tree with this linker source."""
         with tempfile.TemporaryDirectory() as top:
             if linker is not None:
                 path = Path(top, 'bionic/linker/linker_relocate.cpp')
                 path.parent.mkdir(parents=True)
                 path.write_text(linker)
+            for name, text in (files or {}).items():
+                path = Path(top, name)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text)
             Path(top, 'Makefile').write_text(
                 'DEVICE_PATH := .\ninclude %s\nall:\n\t@:\n'
                 % (ROOT / 'camera-clark/BoardConfigCamera.mk'))
@@ -47,6 +51,17 @@ class CameraClarkLinkerCheck(unittest.TestCase):
 
     def test_override(self):
         run = self.run_make(None, TALKMAN_CAMERA_SKIP_LINKER_CHECK='true')
+        self.assertEqual(run.returncode, 0, run.stderr)
+
+    def test_unpatched_key_handler_stops(self):
+        parts = ROOT / 'camera-clark/patches/packages/apps/CitymanParts'
+        added = ''.join(line[1:] + '\n' for line in next(parts.glob('*.patch')).read_text().splitlines()
+                        if line.startswith('+') and not line.startswith('+++'))
+        key = 'packages/apps/CitymanParts/keyhandler/src/CameraKeyConfig.java'
+        run = self.run_make(self.patched_lines(), files={key: 'class CameraKeyConfig {}\n'})
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn('needs the CitymanParts patch', run.stderr)
+        run = self.run_make(self.patched_lines(), files={key: added})
         self.assertEqual(run.returncode, 0, run.stderr)
 
     def test_only_clark_reads_the_check(self):

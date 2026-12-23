@@ -1,4 +1,10 @@
 # Angler camera daemon (TALKMAN_CAMERA_FAMILY=angler).
+
+# Angler only: lineage-19.1, whose stack the clark family is, does not restart
+# cameraserver at boot (apps got an empty camera list in the gap).
+on property:sys.boot_completed=1
+    restart cameraserver
+
 # libcamera_delayfree keeps freed blocks mapped for a while: the angler AF port
 # reads a message after the AF thread may have freed it (fatal with scudo).
 # LD_PRELOAD needs the daemon without file capabilities (see config.fs).

@@ -24,3 +24,14 @@ ifneq ($(shell grep -qs unaligned_u32 bionic/linker/linker_relocate.cpp && echo 
 $(error TALKMAN_CAMERA_FAMILY=clark needs the bionic patch: run device/msft/talkman/camera-clark/apply-patches.sh <tree> (docs/port/camera.md))
 endif
 endif
+
+# Without patches/packages/apps/CitymanParts the camera key starts the camera on
+# release, not on press as on lineage-19.1.
+ifneq ($(wildcard packages/apps/CitymanParts/keyhandler),)
+ifneq ($(shell grep -rqs talkman_camera_key_windows packages/apps/CitymanParts/keyhandler && echo yes),yes)
+$(error TALKMAN_CAMERA_FAMILY=clark needs the CitymanParts patch: run device/msft/talkman/camera-clark/apply-patches.sh <tree> (docs/port/camera.md))
+endif
+endif
+
+# HIDL SensorService for the EIS observer and the AF posture reader.
+DEVICE_FRAMEWORK_MANIFEST_FILE += $(DEVICE_PATH)/camera-clark/vintf/talkman-sensorservice.xml

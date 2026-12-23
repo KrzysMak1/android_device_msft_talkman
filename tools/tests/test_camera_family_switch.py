@@ -48,7 +48,7 @@ inherit-product-if-exists =
 include device/msft/talkman/camera-family.mk
 # Only the camera-relevant part of the product: device.mk and the vendor choice.
 # As in product config, LOCAL_PATH is the directory of the inherited makefile.
-inherit-product = $(if $(filter %talkman-vendor.mk %clark-vendor.mk,$(1)),$(eval LOCAL_PATH := $(patsubst %/,%,$(dir $(1))))$(eval include $(1)))
+inherit-product = $(if $(filter %talkman-vendor.mk %clark-vendor.mk,$(1)),$(eval LOCAL_PATH := $(patsubst %/,%,$(dir $(1))))$(eval include $(1)))$(if $(filter %talkman-lumiacamera.mk,$(1)),$(eval include $(1)))
 LOCAL_PATH := device/msft/talkman
 include device/msft/talkman/device.mk
 $(eval $(shell sed -n '/^include device\/msft\/talkman\/camera-family.mk/,/^endif/p' device/msft/talkman/lineage_talkman.mk | sed 's/$$/\n/' >vendor-choice.mk))
@@ -225,6 +225,68 @@ class CameraFamilySwitch(unittest.TestCase):
         self.assertNotIn('persist.camera.CDS=Off', clark['SYSPROP'])
         self.assertFalse([p for p in clark['SYSPROP'] + clark['VENPROP'] if 'hillflash' in p
                           or 'hillapply' in p], 'Hill flash stays opt-in')
+
+    def test_clark_has_one_camera_app_as_on_19_1(self):
+        angler, clark = self.product('angler'), self.product('clark')
+        self.assertIn('Arco', angler['PACKAGE'])
+        self.assertNotIn('AparatLumia', angler['PACKAGE'])
+        self.assertIn('AparatLumia', clark['PACKAGE'])
+        self.assertNotIn('Arco', clark['PACKAGE'])
+        app = (ROOT / 'apps/lumiacamera/Android.mk').read_text()
+        self.assertIn('LOCAL_OVERRIDES_PACKAGES := Snap Camera2 Aperture Arco', app)
+        import hashlib
+        apk = (ROOT / 'apps/lumiacamera/AparatLumia.apk').read_bytes()
+        self.assertIn(hashlib.sha256(apk).hexdigest(), (ROOT / 'apps/lumiacamera/README.md').read_text())
+
+    def test_media_files_follow_the_family(self):
+        # The stubbed LOCAL_PATH expands late, so only the directory tail is checked.
+        for family in ('angler', 'clark'):
+            media = [c.split(':')[0] for c in self.product(family)['COPY']
+                     if re.search(r'/etc/media_(codecs|profiles)(_V1_0)?\.xml$', c)]
+            self.assertTrue(media, family)
+            self.assertEqual({'camera-clark/configs/' in c for c in media}, {family == 'clark'}, media)
+        base = (ROOT / 'configs/media_codecs.xml').read_text()
+        clark = (ROOT / 'camera-clark/configs/media_codecs.xml').read_text()
+        self.assertEqual(clark, base.replace('encoder-input-buffers" value="9"',
+                                             'encoder-input-buffers" value="11"'))
+
+    def test_missing_app_assets_are_skipped(self):
+        assets = self.clark_vendor / 'proprietary/vendor/etc/lumiacamera'
+        copies = lambda: [c for c in self.product('clark')['COPY'] if 'etc/lumiacamera/' in c]
+        self.assertEqual(copies(), [])
+        (assets / 'fonts').mkdir(parents=True)
+        (assets / 'fonts/segoeui.ttf').touch()
+        try:
+            self.assertEqual([c.split(':')[1] for c in copies()], ['VENDOR/etc/lumiacamera/fonts/segoeui.ttf'])
+        finally:
+            shutil.rmtree(assets)
+
+    def test_default_follows_the_extraction(self):
+        default = self.product(None)
+        self.assertIn('AparatLumia', default['PACKAGE'])
+        explicit = self.product('angler')
+        self.assertNotIn('AparatLumia', explicit['PACKAGE'])
+        hidden = self.top / 'missing-vendor'
+        self.clark_vendor.rename(hidden)
+        try:
+            run = self.make('product.mk', None)
+        finally:
+            hidden.rename(self.clark_vendor)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn('PACKAGE Arco', run.stdout)
+        self.assertNotIn('PACKAGE AparatLumia', run.stdout)
+
+    def test_the_choice_is_printed_once_by_the_board_config(self):
+        board = (ROOT / 'BoardConfig.mk').read_text()
+        self.assertEqual(board.count('$(info talkman camera family:'), 1)
+        for family, reason in ((None, 'found, set TALKMAN_CAMERA_FAMILY=angler'),
+                               ('angler', 'set by TALKMAN_CAMERA_FAMILY')):
+            (self.top / 'say.mk').write_text(
+                'include device/msft/talkman/camera-family.mk\n'
+                'include device/msft/talkman/camera-family.mk\n'
+                '$(info $(TALKMAN_CAMERA_FAMILY_REASON))\nall:\n\t@:\n')
+            run = self.make('say.mk', family)
+            self.assertIn(reason, run.stdout)
 
     def test_wrong_values_fail(self):
         for value in ('', 'Clark', 'cityman', 'angler clark', '%'):

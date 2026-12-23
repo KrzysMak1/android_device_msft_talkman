@@ -33,9 +33,7 @@ PRODUCT_PACKAGES += \
     libactuator_talkman_bu24210_camera \
     libactuator_talkman_bu24210_camcorder \
     msm8992_camera.xml \
-    mot_imx230_chromatix.xml \
-    msm8992_camera.xml.system \
-    mot_imx230_chromatix.xml.system
+    mot_imx230_chromatix.xml
 
 # Windows stages (AF, AE/AWB, LSC, gamma, colour, ARC/Icaros, EIS).
 PRODUCT_PACKAGES += \
@@ -57,7 +55,26 @@ PRODUCT_PACKAGES += \
     libtalkman_wineis_observer \
     libtalkman_wineis_warp
 
+# The camera app of lineage-19.1, and the only one of a clark build (its module
+# overrides the others). The Microsoft fonts, sounds and icons it can use come
+# from the owner's phone and are optional.
+PRODUCT_PACKAGES += AparatLumia
+ifneq ($(wildcard vendor/msft/talkman-camera-clark/talkman-lumiacamera.mk),)
+$(call inherit-product, vendor/msft/talkman-camera-clark/talkman-lumiacamera.mk)
+endif
+
+# Camcorder profiles of lineage-19.1 (rear IMX230 up to 4K30, front Ducati).
+# Android reads the _V1_0 file in /vendor/etc. The codec list is
+# ../configs/media_codecs.xml with the 11 encoder input buffers of lineage-19.1.
+PRODUCT_COPY_FILES += \
+    $(LOCAL_PATH)/camera-clark/configs/media_codecs.xml:$(TARGET_COPY_OUT_SYSTEM)/etc/media_codecs.xml \
+    $(LOCAL_PATH)/camera-clark/configs/media_profiles.xml:$(TARGET_COPY_OUT_SYSTEM)/etc/media_profiles.xml \
+    $(LOCAL_PATH)/camera-clark/configs/media_profiles_V1_0.xml:$(TARGET_COPY_OUT_VENDOR)/etc/media_profiles_V1_0.xml
+
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/camera-clark/actuators/talkman-ois.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/talkman-ois.rc
 
 include $(LOCAL_PATH)/camera-clark/properties.mk
+
+# Camera key as on lineage-19.1 (patches/packages/apps/CitymanParts).
+PRODUCT_SYSTEM_PROPERTIES += ro.config.talkman_camera_key_windows=true
