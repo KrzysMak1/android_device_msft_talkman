@@ -748,7 +748,12 @@ void talkman_windows_aec_native(void *ctx,unsigned type,const void *parameter,vo
  if(locked&&s->applied)r=&s->held;
  /* Clark AIS ctx+0x1254 selects OFF (0), AUTO (1) or ON (2).
   * out+0x90 is the current flash decision, so AUTO can change it on every frame.
-  * With the switch enabled, keep native metering from flash-mode setup through still. */
+  * With the switch enabled, keep native metering from flash-mode setup through still.
+  * AUTO cannot simply stay on Windows AE until the flash is wanted: the decision
+  * (libmmcamera2_q3a_core ais_aec_process_strobe_needed) uses the native lux index
+  * (ctx+0x7634) and native statistics. While Windows drives the sensor, the native
+  * AE is an open loop, and on a phone out+0x90 then toggled 0/1 many times.
+  * NOT 1:1 with Windows, which keeps one AE and decides about the flash itself. */
  uint32_t led_mode=get32(ctx,0x1254);
  char flash_native[PROP_VALUE_MAX]={0};
  int native_metering=profile==0 && (led_mode==1||led_mode==2) &&
