@@ -9,6 +9,10 @@ LOCAL_SRC_FILES := sensors_hal.c talkman_steps.c
 LOCAL_SHARED_LIBRARIES := liblog libm
 LOCAL_HEADER_LIBRARIES := libhardware_headers
 LOCAL_CFLAGS := -Wall -Wextra -Wno-unused-parameter
+include $(LOCAL_PATH)/als-option.mk
+ifeq ($(_talkman_als_variant),nominal)
+LOCAL_CFLAGS += -DTALKMAN_ALS_NOMINAL=1
+endif
 include $(BUILD_SHARED_LIBRARY)
 
 # Manual bring-up tool for the step counter. Not in PRODUCT_PACKAGES.

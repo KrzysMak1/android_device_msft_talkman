@@ -36,6 +36,10 @@
 #include <hardware/sensors.h>
 
 #include "talkman_steps.h"
+#ifdef TALKMAN_ALS_NOMINAL
+#include "talkman_als_nominal.h"
+static struct tm_nominal_als g_nominal_als;
+#endif
 
 #define I2C4_PATH "/dev/i2c-4"
 #define I2C7_PATH "/dev/i2c-7"
@@ -190,7 +194,11 @@ static const struct sensor_t k_list[] = {
         .version = 1,
         .handle = HANDLE_LIGHT,
         .type = SENSOR_TYPE_LIGHT,
+#ifdef TALKMAN_ALS_NOMINAL
+        .maxRange = ALS_LUX_SATURATED,
+#else
         .maxRange = 60000.0f,
+#endif
         .resolution = 1.0f,
         .power = 0.2f,
         .minDelay = 0,
@@ -812,8 +820,15 @@ static int apds_read(uint8_t reg, uint8_t *buf, uint16_t len)
 static int apds_init(void)
 {
     uint8_t id = 0;
-    if (i2c_read_regs(g_i2c7, APDS_ADDR, (uint8_t)(APDS_CMD | APDS_ID), &id, 1) != 0)
+    if (i2c_read_regs(g_i2c7, APDS_ADDR, (uint8_t)(APDS_CMD | APDS_ID), &id, 1) != 0) {
+#ifdef TALKMAN_ALS_NOMINAL
+        tm_als_init(&g_nominal_als, -1);
+#endif
         return -1;
+    }
+#ifdef TALKMAN_ALS_NOMINAL
+    tm_als_init(&g_nominal_als, id);
+#endif
     if (id != APDS_ID_VAL)
         ALOGW("APDS ID %02x (expected 39)", id);
     else
@@ -827,6 +842,7 @@ static int apds_init(void)
     return 0;
 }
 
+#ifndef TALKMAN_ALS_NOMINAL
 static float apds_lux(uint16_t ch0, uint16_t ch1)
 {
     float iac1;
@@ -841,6 +857,7 @@ static float apds_lux(uint16_t ch0, uint16_t ch1)
         return 0.0f;
     return iac * 0.52f;
 }
+#endif
 
 static int apds_read_both(int *got_prox, sensors_event_t *prox,
                           int *got_light, sensors_event_t *light)
@@ -851,13 +868,18 @@ static int apds_read_both(int *got_prox, sensors_event_t *prox,
     float lux;
     *got_prox = 0;
     *got_light = 0;
+#ifdef TALKMAN_ALS_NOMINAL
+    tm_als_prepare_read(&g_nominal_als, apds_write, now_ns);
+#endif
     if (apds_read(APDS_CDATAL, raw, 6) != 0)
         return -1;
     ch0 = (uint16_t)(raw[0] | (raw[1] << 8));
     ch1 = (uint16_t)(raw[2] | (raw[3] << 8));
     pdata = (uint16_t)(raw[4] | (raw[5] << 8));
     distance = pdata >= APDS_PROX_NEAR ? 0.0f : 5.0f;
+#ifndef TALKMAN_ALS_NOMINAL
     lux = apds_lux(ch0, ch1);
+#endif
     if ((g_enabled & (1 << HANDLE_PROX)) &&
         (!g_have_prox || distance != g_last_prox)) {
         fill_common(prox, HANDLE_PROX, SENSOR_TYPE_PROXIMITY);
@@ -867,7 +889,13 @@ static int apds_read_both(int *got_prox, sensors_event_t *prox,
         *got_prox = 1;
     }
     if ((g_enabled & (1 << HANDLE_LIGHT)) &&
+#ifdef TALKMAN_ALS_NOMINAL
+        tm_als_sample(&g_nominal_als, ch0, ch1, &lux, apds_write, now_ns) &&
+        (!g_have_light || fabsf(lux - g_last_light) >=
+            (lux < 2.0f || g_last_light < 2.0f ? 0.1f : 1.0f))) {
+#else
         (!g_have_light || fabsf(lux - g_last_light) >= 1.0f)) {
+#endif
         fill_common(light, HANDLE_LIGHT, SENSOR_TYPE_LIGHT);
         light->light = lux;
         g_last_light = lux;
@@ -1420,6 +1448,10 @@ static int activate(struct sensors_poll_device_t *dev, int handle, int enabled)
                        APDS_ENABLE_PON | APDS_ENABLE_AEN | APDS_ENABLE_PEN);
             g_have_prox = 0;
             g_have_light = 0;
+#ifdef TALKMAN_ALS_NOMINAL
+            if (handle == HANDLE_LIGHT)
+                tm_als_activate(&g_nominal_als, 1, apds_write, now_ns);
+#endif
         }
         if (handle == HANDLE_HALL_FRONT)
             g_have_hall_front = 0;
@@ -1441,6 +1473,10 @@ static int activate(struct sensors_poll_device_t *dev, int handle, int enabled)
             imu_enable();
     } else {
         g_enabled &= ~(1 << handle);
+#ifdef TALKMAN_ALS_NOMINAL
+        if (handle == HANDLE_LIGHT)
+            tm_als_activate(&g_nominal_als, 0, apds_write, now_ns);
+#endif
         if (handle == HANDLE_MAG)
             i2c_write_reg(g_i2c4, AK_ADDR, AK_CNTL2, AK_CNTL2_POWER_DOWN);
         if ((g_enabled & ((1 << HANDLE_PROX) | (1 << HANDLE_LIGHT))) == 0)
