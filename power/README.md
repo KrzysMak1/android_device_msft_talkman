@@ -61,7 +61,14 @@ The table above has the cityman values. In this branch:
 The MSM8992 has two A57s and an A57 maximum of 1824 MHz; balanced (`0x3DFD`)
 keeps both online. A min-frequency lock or the kernel input boost also raises
 the maximum when it is below the floor, so floors stay at the lowest
-thermal-engine step where possible. Host test: `sh tools/tests/talkman-power/run.sh`.
+thermal-engine step where possible.
+
+With the clark camera family, `init.talkman.camera.rc` holds CPU and GPU floors
+while a picture is rendered (`vendor.camera.talkman.arcboost=1`). Perf locks can
+only raise the CPU floors; the GPU floor is written by both, so the extension
+does not write a slower level than the camera floor (2) while the screen is on.
+
+Host test: `sh tools/tests/talkman-power/run.sh`.
 Nothing here was run on Android 17 or on a phone.
 
 ## Performance profiles

@@ -51,6 +51,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <initializer_list>
@@ -166,10 +167,24 @@ constexpr int64_t kRenewMarginUs = 300000;
  * with 19.1 (180 MHz: 12-14 ms per UI frame, 300 MHz: 7-9 ms). The cityman
  * needed 450 MHz on the Adreno 430; performance keeps that.
  */
-constexpr char kGpuMinLevelPath[] = "/sys/class/kgsl/kgsl-3d0/min_pwrlevel";
+#ifndef TALKMAN_GPU_MIN_LEVEL_PATH /* replaced by the host test */
+#define TALKMAN_GPU_MIN_LEVEL_PATH "/sys/class/kgsl/kgsl-3d0/min_pwrlevel"
+#endif
+const char* const kGpuMinLevelPath = TALKMAN_GPU_MIN_LEVEL_PATH;
 constexpr int kGpuFloorBalanced = 4;    /* 300 MHz */
 constexpr int kGpuFloorPerformance = 2; /* 450 MHz */
 constexpr int kGpuFloorMs = 1000;
+/*
+ * Camera still render (clark camera family): while both properties are 1, init
+ * holds the GPU at this level (init.talkman.camera.rc) and writes the rest level
+ * afterwards. A hint may not undo that floor, as the CAMERA_ARC hint of the
+ * lineage-19.1 power HAL did. The CPU floors there need nothing: perf locks can
+ * only raise them.
+ */
+constexpr char kArcWorkerProp[] = "persist.vendor.camera.talkman.re16.arcworker";
+constexpr char kArcBoostProp[] = "vendor.camera.talkman.arcboost";
+constexpr int kGpuFloorCameraArc = 2;
+constexpr int kGpuRestLevel = 5;
 
 /* Launch boost; released early when the framework ends the launch. */
 constexpr int kLaunchBoostMs = 1500;
@@ -200,7 +215,7 @@ bool g_low_power = false;
 int g_applied_profile = -1; /* -1: profile not applied (perfd not reached) */
 bool g_perfd_known = false; /* init has started perfd at least once */
 uint32_t g_perfd_serial = 0; /* serial of kPerfdProp: changes when perfd restarts */
-bool g_display_on = true;
+std::atomic<bool> g_display_on{true}; /* also read by the GPU floor worker */
 int64_t g_previous_boost_us = 0;
 int64_t g_previous_hint_us = 0;
 int64_t g_gesture_start_us = 0;
@@ -279,6 +294,24 @@ int read_gpu_level() {
     return length > 0 ? atoi(value) : -1;
 }
 
+bool camera_arc_floor() {
+    if (!g_display_on) return false; /* screen off wins */
+    char worker[PROPERTY_VALUE_MAX] = {}, boost[PROPERTY_VALUE_MAX] = {};
+    property_get(kArcWorkerProp, worker, "");
+    property_get(kArcBoostProp, boost, "");
+    return !strcmp(worker, "1") && !strcmp(boost, "1");
+}
+
+/* write_gpu_level(), but never below the floor of a running camera render. */
+bool write_gpu_keeping_arc(int level) {
+    const int held = level < kGpuFloorCameraArc ? level : kGpuFloorCameraArc;
+    const bool arc = camera_arc_floor();
+    if (!write_gpu_level(arc ? held : level)) return false;
+    /* init may have raised the floor between the property read and the write. */
+    if (!arc && camera_arc_floor()) return write_gpu_level(held);
+    return true;
+}
+
 /* Puts the default level back once the floor expires. */
 void gpu_floor_worker() {
     std::unique_lock<std::mutex> guard(g_gpu_lock);
@@ -292,7 +325,7 @@ void gpu_floor_worker() {
             g_gpu_cv.wait_for(guard, std::chrono::microseconds(left));
             continue;
         }
-        if (write_gpu_level(g_gpu_default_level)) g_gpu_level = g_gpu_default_level;
+        if (write_gpu_keeping_arc(g_gpu_default_level)) g_gpu_level = g_gpu_default_level;
         else g_gpu_disabled = true;
     }
 }
@@ -302,7 +335,8 @@ void gpu_floor(int level, int duration_ms) {
     std::lock_guard<std::mutex> guard(g_gpu_lock);
     if (g_gpu_disabled) return;
     if (g_gpu_default_level < 0) {
-        g_gpu_default_level = read_gpu_level();
+        /* The level read during a render is the camera floor, not the default. */
+        g_gpu_default_level = camera_arc_floor() ? kGpuRestLevel : read_gpu_level();
         if (g_gpu_default_level < 0) {
             ALOGE("cannot read %s, GPU floor disabled", kGpuMinLevelPath);
             g_gpu_disabled = true;
@@ -318,7 +352,7 @@ void gpu_floor(int level, int duration_ms) {
         if (until > g_gpu_until_us) g_gpu_until_us = until;
         /* A lower number is a faster level; keep the faster one. */
         if (level < g_gpu_level) {
-            if (write_gpu_level(level)) g_gpu_level = level;
+            if (write_gpu_keeping_arc(level)) g_gpu_level = level;
             else g_gpu_disabled = true;
         }
     }
