@@ -1,0 +1,12 @@
+diff --git a/hal/audio_extn/hwdep_cal.c b/hal/audio_extn/hwdep_cal.c
+index 3b96843..eb0ebc2 100644
+--- a/hal/audio_extn/hwdep_cal.c
++++ b/hal/audio_extn/hwdep_cal.c
+@@ -136,6 +136,7 @@
+     if (acdb_get_calibration == NULL) {
+         ALOGE("%s: ERROR. dlsym Error:%s acdb_loader_get_calibration", __func__,
+            dlerror());
++        close(fd);
+         return;
+     }
+     if (send_codec_cal(acdb_get_calibration, fd) < 0)

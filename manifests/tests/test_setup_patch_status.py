@@ -75,6 +75,7 @@ class SetupPatchStatusTest(unittest.TestCase):
                     if os.environ.get("TALKMAN_TEST_AUDIO_GIT"):
                         self.assertEqual(result.returncode, 0, result.stderr)
                         self.assertIn("audio-gain-cal: applied", result.stdout)
+                        self.assertIn("audio-hwdep-close: applied", result.stdout)
                     else:
                         self.assertNotEqual(result.returncode, 0)
                         self.assertIn("audio-gain-cal:", result.stderr)
