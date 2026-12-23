@@ -16,7 +16,7 @@ that only the phone shows.
 |---|---|---|---|
 | Camera app | Aparat Lumia, the same APK; only camera app and default of the camera intents; own SELinux domain; optional Microsoft assets | Also replaces Aperture and Arco | Start, the reflection read of properties (`SystemProperties`, a hidden API on both), both Quick Settings tiles |
 | Camera1 apps | They go through `Camera2Client`, as on 19.1 | Nothing for ordinary apps. Only the app's own `openLegacy` path is gone (below) | Preview and JPEG of a Camera1 app |
-| App's native HAL1 controls | - | Not ported: manual focus, exposure, white balance and ISO of its Camera1 controller | - |
+| App's native HAL1 controls | - | HAL1 is not ported. App sources newer than the bundled APK (`talkman_camera_app`, `claude/upbeat-einstein-mv6y3t`) apply these options through Camera2, except the metering mode; build and sign that version to get them | Focus positions, locks, zoom |
 | Camera2, DNG | Same HAL; DNG colour profile patch | Binderized provider instead of passthrough in `cameraserver`; its rules are on `hal_camera_default` | Both cameras, denials, the images |
 | AF, AE, AWB, LSC, colour, ARC | Same daemons, workers, sockets, peer checks, UIDs | Policy compiled for 17 | All of it |
 | EIS, AF posture | Same code, HIDL `ISensorManager` | The device tree declares the HIDL service (`camera-clark/vintf/`) | `lshal` lists `ISensorManager/default` |
