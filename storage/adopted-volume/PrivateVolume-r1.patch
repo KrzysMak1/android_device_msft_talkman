@@ -1,0 +1,62 @@
+--- a/model/PrivateVolume.cpp
++++ b/model/PrivateVolume.cpp
+@@ -151,11 +151,25 @@
+     setPath(mPath);
+
+-    if (PrepareDir(mPath, 0700, AID_ROOT, AID_ROOT)) {
+-        PLOG(ERROR) << getId() << " failed to create mount point " << mPath;
+-        return -EIO;
+-    }
+-
++    // A long filesystem check must not expose an incomplete adopted volume in
++    // /mnt/expand, where zygote expects the user directories to be ready.
+     if (mFsType == "ext4") {
+-        int res = ext4::Check(mDmDevPath, mPath, true);
++        // Use a fresh private directory, not a possibly stale prior check mount.
++        char checkPath[] = "/mnt/vold_check_XXXXXX";
++        if (mkdtemp(checkPath) == nullptr) {
++            PLOG(ERROR) << getId() << " failed to create filesystem check directory";
++            return -EIO;
++        }
++        if (PrepareDir(checkPath, 0700, AID_ROOT, AID_ROOT)) {
++            PLOG(ERROR) << getId() << " failed to prepare filesystem check directory";
++            if (TEMP_FAILURE_RETRY(rmdir(checkPath))) {
++                PLOG(WARNING) << getId() << " failed to remove filesystem check directory";
++            }
++            return -EIO;
++        }
++        int res = ext4::Check(mDmDevPath, checkPath, true);
++        if (TEMP_FAILURE_RETRY(rmdir(checkPath))) {
++            PLOG(ERROR) << getId() << " failed to remove filesystem check directory";
++            return -EIO;
++        }
+         if (res == 0 || res == 1) {
+             LOG(DEBUG) << getId() << " passed filesystem check";
+@@ -165,6 +179,13 @@
+         }
+
++        if (PrepareDir(mPath, 0700, AID_ROOT, AID_ROOT)) {
++            PLOG(ERROR) << getId() << " failed to create mount point " << mPath;
++            return -EIO;
++        }
+         if (ext4::Mount(mDmDevPath, mPath, false, false, true, "", true)) {
+             PLOG(ERROR) << getId() << " failed to mount";
++            if (TEMP_FAILURE_RETRY(rmdir(mPath.c_str()))) {
++                PLOG(WARNING) << getId() << " failed to remove mount point " << mPath;
++            }
+             return -EIO;
+         }
+@@ -179,6 +200,13 @@
+         }
+
++        if (PrepareDir(mPath, 0700, AID_ROOT, AID_ROOT)) {
++            PLOG(ERROR) << getId() << " failed to create mount point " << mPath;
++            return -EIO;
++        }
+         if (f2fs::Mount(mDmDevPath, mPath, "", true)) {
+             PLOG(ERROR) << getId() << " failed to mount";
++            if (TEMP_FAILURE_RETRY(rmdir(mPath.c_str()))) {
++                PLOG(WARNING) << getId() << " failed to remove mount point " << mPath;
++            }
+             return -EIO;
+         }
