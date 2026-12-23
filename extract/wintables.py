@@ -9,6 +9,7 @@ exact text of the header the ROM is built with (checked against sha256-manifest.
   ltm_luts_h            camera/windows_gamma/windows_ltm_luts.h     <- qccamcore8992.sys
   cpp_re16_data_h       vendor/msft/talkman/talkman_cpp_re16_data.h <- qccamrearsensor_primarySMIApp8992.sys
   pdaf_dcc_regs_h       camera/sensors/imx230_long_exposure/pdaf_dcc_regs.h <- 0AEACA05.dcc (rear camera tuning)
+  colour_prior          vendor/etc/lumia_colour_prior.bin (binary)  <- ColorData.bin (display calibration)
   (wingen.py, run through GENERATORS) talkman_cpp_n1_data.h, talkman_isp_demosaic_data.h
   and talkman_yboost_curve.h
 
@@ -259,6 +260,21 @@ def pdaf_dcc_regs_h(rear_dcc):
     return ('\n'.join(out) + '\n').encode('ascii')
 
 
+def colour_prior(data):
+    """"LCP1", 33 floats (generic panel fit), 33x33 floats (its covariance), 256 XYZ (generic grey ramp)."""
+    theta = struct.unpack_from('<33f', data, 128999)
+    cov = struct.unpack_from('<1089f', data, 129134)
+    ramp = [struct.unpack_from('<6f', data, 117271 + 24 * i) for i in range(256)]
+    # the offsets belong to one ColorData.bin version: refuse anything that does not look right
+    if (any(ramp[i][:3] != (i, i, i) for i in range(256))
+            or not all(0.5 < theta[11 * c + 1 + c] < 1.2 for c in range(3))
+            or not all(cov[m * 33 + n] == cov[n * 33 + m] for m in range(33) for n in range(33))
+            or not all(cov[m * 34] >= 0 for m in range(33))):
+        raise ValueError('unexpected ColorData.bin layout')
+    return (b'LCP1' + struct.pack('<33f', *theta) + struct.pack('<1089f', *cov)
+            + b''.join(struct.pack('<3f', *r[3:]) for r in ramp))
+
+
 def _wingen(name):
     def run(*files):
         import wingen                  # needs the Python package "unicorn" for cpp/demosaic
@@ -276,4 +292,5 @@ GENERATORS = {
     'ltm': ltm_luts_h,
     'cpp': cpp_re16_data_h,
     'pdaf': pdaf_dcc_regs_h,
+    'colour': colour_prior,
 }

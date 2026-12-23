@@ -4,6 +4,13 @@ This file is a description of the tree. It is not a procedure.
 
 Purpose, Progress, and differences compared to the community repository stay in [`README.md`](README.md).
 
+### Screen colours, memory card start-up (2026-12-23, on the phone)
+
+- Screen colours: `LumiaColourPipeline` / `LumiaColourMath` (patch `frameworks/base/0004`) and `colour/jni/` program the input LUT, the 11-term PCC polynomial and the output LUT as the Windows panel driver does, from the unit's own factory measurements (DPP) and the generic panel data in `lumia_colour_prior.bin`. Opt-in: `persist.sys.talkman.colour_win=1`. The maths was compared on a computer with the original driver run in an emulator.
+- Settings has one page, Display > Screen colours, instead of two. All modes were switched on the phone and the state of the display blocks was read back. Not checked: a flash while switching, TalkBack, Settings search. The colours were not measured with an instrument.
+- Known difference from Windows: the PA saturation of +1 (Vivid) and +2 (custom, saturation 100) is not applied yet.
+- With a memory card used as internal storage, one or two apps crashed (SIGABRT) at every boot, because the mount point existed before the card was checked and prepared. Fixed in `system/vold` and in the zygote (patches `system/vold/0001`, `frameworks/base/0007`). **Both need the `fs/pnode.c` fixes of the kernel branch.**
+
 ### Camera RE16: ISP/CPP tuning, native modes, ARC worker, ZSL, AF, flash (2026-12-18..21)
 
 - Source: the same offline method as above. Code comments name the rounds F4..F11, N1..N6, W1..W12 and L1. **Status:** W9..W12 and L1 have only passed offline tests (host tests and ARM emulation); they had not been flashed to the phone when this was written. Earlier rounds were only partly checked on one phone. Unless a line says otherwise every new switch is `persist.vendor.camera.talkman.re16.<name>`, **off by default**, and this tree does not turn it on. Where the code says it is a heuristic (not 1:1 with Windows), it is one.

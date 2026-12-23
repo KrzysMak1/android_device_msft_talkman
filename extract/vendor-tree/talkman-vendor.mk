@@ -307,3 +307,9 @@ PRODUCT_COPY_FILES += \
     device/msft/talkman/drm/prebuilt/vendor/lib64/mediadrm/libwvdrmengine.so:$(TARGET_COPY_OUT_VENDOR)/lib64/mediadrm/libwvdrmengine.so \
     vendor/msft/talkman/proprietary/vendor/media/LMspeed_508.emd:$(TARGET_COPY_OUT_VENDOR)/media/LMspeed_508.emd \
     vendor/msft/talkman/proprietary/vendor/media/PFFprec_600.emd:$(TARGET_COPY_OUT_VENDOR)/media/PFFprec_600.emd
+
+# Windows colour pipeline: generic panel data, made by extract-all.sh from ColorData.bin. Optional.
+ifneq ($(wildcard vendor/msft/talkman/proprietary/vendor/etc/lumia_colour_prior.bin),)
+PRODUCT_COPY_FILES += \
+    vendor/msft/talkman/proprietary/vendor/etc/lumia_colour_prior.bin:$(TARGET_COPY_OUT_VENDOR)/etc/lumia_colour_prior.bin
+endif

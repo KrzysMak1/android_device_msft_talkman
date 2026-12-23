@@ -175,6 +175,8 @@ Skrypt:
 * kopiuje czcionki Segoe, dźwięki aparatu i dwie ikony, które pokazuje aplikacja aparatu (z `Windows\Fonts`,
   `Windows\Media` i pakietu Aparat z `PROGRAMS`) do `vendor/msft/talkman/proprietary/vendor/etc/lumiacamera/`;
   ROM instaluje je jako `/vendor/etc/lumiacamera/`,
+* tworzy plik kalibracji ekranu `vendor/etc/lumia_colour_prior.bin` z
+  `Windows\System32\Drivers\ColorData.bin` (dla opcjonalnych kolorów jak w Windows),
 * liczy dwie tabele kolorów aparatu `camera/windows_color/windows-{rear,front}-color.lcm`
   (około dwóch minut; potrzebny `unicorn`, krok 1.5),
 * zapisuje źródło firmware układu NFC `nfc/src/libpn547_fw.c` z `Windows\System32\nxppn547fw.dat`,

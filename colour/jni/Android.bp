@@ -1,0 +1,14 @@
+// MDSS DSPP register writer for the Windows colour pipeline (LumiaColourPipeline in services.jar).
+cc_library_shared {
+    name: "liblumiacolour_jni",
+    srcs: ["lumia_colour_jni.cpp"],
+    header_libs: [
+        "generated_kernel_headers",
+        "jni_headers",
+    ],
+    shared_libs: ["liblog"],
+    cflags: [
+        "-Wall",
+        "-Werror",
+    ],
+}

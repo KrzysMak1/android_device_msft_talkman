@@ -1,0 +1,84 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: KrzysMak1 <181881039+KrzysMak1@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 19:06:12 +0100
+Subject: [PATCH 7/7] Zygote: wait for user and user_de of an adopted volume
+
+vold creates /mnt/expand/<uuid> before the user and user_de directories exist. An app started
+in that moment (during boot, with a memory card used as internal storage) failed to mount its
+tmpfs over them and aborted (SIGABRT). Wait for both directories, and relabel only the volumes
+where the tmpfs was mounted.
+
+Needs a kernel with the fs/pnode.c fixes ("treat zero mnt_group_id-s as unequal"): on an older
+3.10 kernel the changed mount order can cause a kernel panic. Goes together with the system/vold
+patch.
+
+Base: LineageOS lineage-19.1 3676eb651a39 (2026-11-18).
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ core/jni/com_android_internal_os_Zygote.cpp | 19 ++++++++++---------
+ 1 file changed, 10 insertions(+), 9 deletions(-)
+
+diff --git a/core/jni/com_android_internal_os_Zygote.cpp b/core/jni/com_android_internal_os_Zygote.cpp
+index bed0aae..cb9bbc4 100644
+--- a/core/jni/com_android_internal_os_Zygote.cpp
++++ b/core/jni/com_android_internal_os_Zygote.cpp
+@@ -789,6 +789,8 @@ static void BindMount(const std::string& source_dir, const std::string& target_d
+   }
+ }
+ 
++static void WaitUntilDirReady(const std::string& target, fail_fn_t fail_fn);
++
+ static void MountAppDataTmpFs(const std::string& target_dir,
+                       fail_fn_t fail_fn) {
+   if (TEMP_FAILURE_RETRY(mount("tmpfs", target_dir.c_str(), "tmpfs",
+@@ -1261,6 +1263,7 @@ static void isolateAppData(JNIEnv* env, const std::vector<std::string>& merged_d
+     fail_fn(CREATE_ERROR("Failed to opendir %s", externalPrivateMountPath));
+   }
+   struct dirent* ent;
++  std::vector<std::string> isolatedVols;
+   while ((ent = readdir(dir))) {
+     if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) continue;
+     if (ent->d_type != DT_DIR) {
+@@ -1269,8 +1272,12 @@ static void isolateAppData(JNIEnv* env, const std::vector<std::string>& merged_d
+     auto volPath = StringPrintf("%s/%s", externalPrivateMountPath, ent->d_name);
+     auto cePath = StringPrintf("%s/user", volPath.c_str());
+     auto dePath = StringPrintf("%s/user_de", volPath.c_str());
++    // vold creates the mount point before user and user_de are there.
++    WaitUntilDirReady(cePath, fail_fn);
+     MountAppDataTmpFs(cePath.c_str(), fail_fn);
++    WaitUntilDirReady(dePath, fail_fn);
+     MountAppDataTmpFs(dePath.c_str(), fail_fn);
++    isolatedVols.push_back(volPath);
+   }
+   closedir(dir);
+ 
+@@ -1354,14 +1361,9 @@ static void isolateAppData(JNIEnv* env, const std::vector<std::string>& merged_d
+   // Relabel /data/user_de
+   relabelDir(internalDePath, dataDataContext, fail_fn);
+ 
+-  // Relabel CE and DE dirs under /mnt/expand
+-  dir = opendir(externalPrivateMountPath);
+-  if (dir == nullptr) {
+-    fail_fn(CREATE_ERROR("Failed to opendir %s", externalPrivateMountPath));
+-  }
+-  while ((ent = readdir(dir))) {
+-    if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) continue;
+-    auto volPath = StringPrintf("%s/%s", externalPrivateMountPath, ent->d_name);
++  // Relabel CE and DE dirs under /mnt/expand, only where the tmpfs above was mounted: a volume
++  // that appeared since then shows its real directories.
++  for (const auto& volPath : isolatedVols) {
+     auto cePath = StringPrintf("%s/user", volPath.c_str());
+     auto dePath = StringPrintf("%s/user_de", volPath.c_str());
+ 
+@@ -1370,7 +1372,6 @@ static void isolateAppData(JNIEnv* env, const std::vector<std::string>& merged_d
+     relabelAllDirs(dePath.c_str(), dataDataContext, fail_fn);
+     relabelDir(dePath.c_str(), dataDataContext, fail_fn);
+   }
+-  closedir(dir);
+ 
+   freecon(dataDataContext);
+ }
+-- 
+2.56.1
+

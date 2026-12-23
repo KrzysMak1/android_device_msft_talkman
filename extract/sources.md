@@ -1,7 +1,7 @@
 # Where every proprietary file comes from
 
 This table is the technical companion of `docs/EXTRACT.md`. The numbers match
-`sha256-manifest.txt` (562 rows; the two `stale` ones are optional). A hash in the manifest is a fact about a file, not
+`sha256-manifest.txt` (566 rows; the two `stale` ones are optional). A hash in the manifest is a fact about a file, not
 the file itself, so the manifest can be published.
 
 How the origin was proven: each file of the working tree was compared by SHA-256 with
@@ -51,6 +51,7 @@ does not matter.
 | `Windows\System32\Drivers\qccamcore8992.sys` (again) | the seven static local-tone-mapping banks (MC, SC, SS, MS, spatial mask, 3x3 and 1x1 weights; `camera/windows_gamma/windows_ltm_luts.h`) | C header written by `wintables.py` |
 | `qccamrearsensor_primarySMIApp8992.sys` (again) | the six-region CPP ASF 9x9 and WNR rows the driver returns for command 0x72 (block at file offset 0x47aa8, 0x884c bytes) | `vendor/msft/talkman/talkman_cpp_re16_data.h`, written by `wintables.py` |
 | `0AEACA05.dcc` (again) | 16 + 4 IMX230 PDAF readout/mode register values of block 0x0000 (`camera/sensors/imx230_long_exposure/pdaf_dcc_regs.h`) | C header written by `wintables.py` |
+| `Windows\System32\Drivers\ColorData.bin` | generic data of this panel model for the Windows colour pipeline: fit, covariance and grey ramp (no data of a single phone) | `vendor/etc/lumia_colour_prior.bin`, written by `wintables.py` |
 | `0A214000.dcc` (again) | the 805 + 8 x 49 register writes of the Ducati front sensor (`camera/sensors/ducati/ducati_dcc_tables.h`) | C header written by `wintables.py` |
 | `qccamcore8992.sys`, `0AEACA05.dcc` and `0A214001.dcc` (in `Windows\System32\Drivers`) | six-gain CPP ASF 9x9, WNR and TNR rows of both cameras, computed by the original AutoTuner and converted to the Clark layout (`vendor/msft/talkman/talkman_cpp_n1_data.h`) | C header written by `extract/wingen.py` (needs `unicorn`) |
 | `qccamcore8992.sys`, `0AEACA05.dcc` | the 376-byte demosaic block of `Demosaic_s4` (`vendor/msft/talkman/talkman_isp_demosaic_data.h`) | `wingen.py` (needs `unicorn`) |

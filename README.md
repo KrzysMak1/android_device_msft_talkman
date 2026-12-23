@@ -56,17 +56,18 @@ phone at run time and checks its structure.
 
 | Area | State |
 |---|---|
-| Boot, display 1440x2560, touch, backlight, colour profile (hardware PCC) | works |
+| Boot, display 1440x2560, touch, backlight | works |
+| Screen colours | one page in Settings: Windows (Standard, Vivid, Cool), Android (Natural, Boosted), custom. The Windows calibration pipeline runs on the display hardware and is opt-in (`persist.sys.talkman.colour_win=1`); all modes were switched on the phone, the colours were not measured |
 | Wi-Fi 2.4 / 5 GHz | works |
 | Bluetooth (QCA6174): enable, scan, pair, A2DP | works |
 | Modem, SIM, LTE registration and mobile data | works (see telephony notes) |
 | Calls, SMS, MMS | tested with a second phone; DTMF, call waiting and long or Unicode SMS not tested |
 | VoLTE / Wi-Fi Calling | **not possible** with this modem firmware (IMS bridge runs; the modem has no IMS profile for the tested carrier) |
 | Audio: loudspeaker (TAS2553) | works; earpiece, microphones, headset and Bluetooth calls are not all verified (see `audio/`, `changes.md`) |
-| USB charging, battery percent | works; reduced current below 15 °C, none below 0 °C (kernel, cold range not tested) |
+| USB charging, battery percent | works; currents, voltage steps and temperature zones follow the Windows driver, see the kernel README. A full charge cycle, a wall charger and the cold and hot zones are not tested yet |
 | Vibration | HIDL 1.3 service with the levels, start pulse and notification pattern of Windows; runs on the phone, strength not compared |
 | Automatic brightness | Windows curve and the light sensor's factory calibration, read from the phone's own DPP partition; not compared with a lux meter |
-| microSD | FAT32, exFAT, NTFS, ext4; also as internal storage. Read speed is about 22 MB/s for now, see the kernel README |
+| microSD | FAT32, exFAT, NTFS, ext4; also as internal storage. A 256 GB card keeps the fast 1.8 V mode (DDR50) after sleep and reads 38-44 MB/s (it was 22). Apps no longer crash at boot while the card is being checked |
 | Off-mode (power-off) charging | not working: an experiment caused a boot loop and is disabled (see `power/README.md`) |
 | Qi charging, USB-PD, USB OTG, Display Dock, Continuum | not working / not started (hardware has no PD) |
 | Rear camera (IMX230): preview, stills, Windows-derived AE/AWB/LSC/gamma/colour/ARC, OIS, flash (on/off only) | works, quality work continues |

@@ -175,6 +175,8 @@ The script:
   `Windows\Fonts`, `Windows\Media` and the Windows Camera package on `PROGRAMS`) to
   `vendor/msft/talkman/proprietary/vendor/etc/lumiacamera/`; the ROM installs them as
   `/vendor/etc/lumiacamera/`,
+* makes the display calibration file `vendor/etc/lumia_colour_prior.bin` from
+  `Windows\System32\Drivers\ColorData.bin` (used by the optional Windows colour pipeline),
 * computes the two camera colour tables `camera/windows_color/windows-{rear,front}-color.lcm`
   (about two minutes; needs `unicorn`, step 1.5),
 * writes the NFC chip firmware source `nfc/src/libpn547_fw.c` from `Windows\System32\nxppn547fw.dat`,

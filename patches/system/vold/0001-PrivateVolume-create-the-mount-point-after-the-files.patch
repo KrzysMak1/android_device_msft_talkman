@@ -1,0 +1,81 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: KrzysMak1 <181881039+KrzysMak1@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 19:06:12 +0100
+Subject: [PATCH] PrivateVolume: create the mount point after the filesystem
+ check
+
+/mnt/expand/<uuid> existed for the whole e2fsck run, without user and user_de. The zygote mounts
+over both in every app it starts, so apps started during that time aborted. Check the filesystem
+with a mount point outside /mnt/expand and create the real one only just before mounting; remove
+it again if the mount fails.
+
+Goes together with the frameworks/base Zygote patch and needs a kernel with the fs/pnode.c fixes.
+
+Base: LineageOS lineage-19.1 e1a267ae74d6 (2023-07-02).
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ model/PrivateVolume.cpp | 28 ++++++++++++++++++++++------
+ 1 file changed, 22 insertions(+), 6 deletions(-)
+
+diff --git a/model/PrivateVolume.cpp b/model/PrivateVolume.cpp
+index b714f30..88ad09f 100644
+--- a/model/PrivateVolume.cpp
++++ b/model/PrivateVolume.cpp
+@@ -149,13 +149,19 @@ status_t PrivateVolume::doMount() {
+     mPath = StringPrintf("/mnt/expand/%s", mFsUuid.c_str());
+     setPath(mPath);
+ 
+-    if (PrepareDir(mPath, 0700, AID_ROOT, AID_ROOT)) {
+-        PLOG(ERROR) << getId() << " failed to create mount point " << mPath;
+-        return -EIO;
+-    }
+-
++    // Every directory in /mnt/expand must have user and user_de: the zygote mounts over both in
++    // each app it starts and aborts the app if they are missing. So check the filesystem first,
++    // which can take long, and only then create the mount point.
+     if (mFsType == "ext4") {
+-        int res = ext4::Check(mDmDevPath, mPath, true);
++        std::string checkPath = StringPrintf("/mnt/vold_check_%s", mFsUuid.c_str());
++        if (PrepareDir(checkPath, 0700, AID_ROOT, AID_ROOT)) {
++            PLOG(ERROR) << getId() << " failed to create " << checkPath;
++            return -EIO;
++        }
++        int res = ext4::Check(mDmDevPath, checkPath, true);
++        if (TEMP_FAILURE_RETRY(rmdir(checkPath.c_str()))) {
++            PLOG(WARNING) << getId() << " failed to rmdir " << checkPath;
++        }
+         if (res == 0 || res == 1) {
+             LOG(DEBUG) << getId() << " passed filesystem check";
+         } else {
+@@ -163,8 +169,13 @@ status_t PrivateVolume::doMount() {
+             return -EIO;
+         }
+ 
++        if (PrepareDir(mPath, 0700, AID_ROOT, AID_ROOT)) {
++            PLOG(ERROR) << getId() << " failed to create mount point " << mPath;
++            return -EIO;
++        }
+         if (ext4::Mount(mDmDevPath, mPath, false, false, true, "", true)) {
+             PLOG(ERROR) << getId() << " failed to mount";
++            rmdir(mPath.c_str());
+             return -EIO;
+         }
+ 
+@@ -177,8 +188,13 @@ status_t PrivateVolume::doMount() {
+             return -EIO;
+         }
+ 
++        if (PrepareDir(mPath, 0700, AID_ROOT, AID_ROOT)) {
++            PLOG(ERROR) << getId() << " failed to create mount point " << mPath;
++            return -EIO;
++        }
+         if (f2fs::Mount(mDmDevPath, mPath, "", true)) {
+             PLOG(ERROR) << getId() << " failed to mount";
++            rmdir(mPath.c_str());
+             return -EIO;
+         }
+ 
+-- 
+2.56.1
+

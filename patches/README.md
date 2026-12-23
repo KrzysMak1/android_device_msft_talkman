@@ -16,21 +16,22 @@ is not the commit in `BASES.txt` the script warns; the patches may still apply (
 otherwise merge by hand. The series were generated from the maintainers' tree with `git format-patch`
 (every project there is a one-commit shallow clone of `lineage-19.1`, so the "base" is that clone's
 `HEAD`) and checked by applying them to a copy of the base files: the result is byte for byte the
-working tree, apart from three comments that named private note files.
+working tree, apart from four comments that named private note files.
 
 ## What is in it
 
 | Project | Patches | Purpose |
 |---|---|---|
-| `frameworks/base` | 6 | native HAL1 `Camera.openLegacy`; DNG vendor-tag colour profile; app freezer on cgroup v1 (kernel 3.10); Lumia colour profile + PCC path + Extra dim fix; camera key; microG signature spoofing on user builds |
+| `frameworks/base` | 7 | native HAL1 `Camera.openLegacy`; DNG vendor-tag colour profile; app freezer on cgroup v1 (kernel 3.10); Lumia colour profile, Windows colour pipeline (DSPP) + PCC path + Extra dim fix; zygote waits for a memory card used as internal storage; camera key; microG signature spoofing on user builds |
 | `frameworks/av` | 2 | native HAL1 client for `connectLegacy()` (cameraserver, 32-bit); optional AVC level preset |
 | `frameworks/opt/telephony`, `frameworks/opt/net/ims` | 1 + 1 | legacy radio HAL data profiles; IMS binder state reset |
 | `hardware/interfaces` | 1 | audio HAL service: check HIDL transport of optional services |
 | `hardware/qcom/{audio,bt,display,gps,media}` | 1 each | CAF msm8994 HALs for 12L (clang, C++17, vendor partition, headers, Windows ACDB) |
 | `lineage-sdk`, `vendor/lineage` | 1 + 1 | `CAMERA_LAUNCH` default; charger modules guard |
-| `packages/apps/Settings` | 1 | Display > Color profile page |
+| `packages/apps/Settings` | 1 | Display > Screen colours: Windows, Android and custom colours in one list |
 | `packages/modules/adb` | 1 | adbd blocking FunctionFS fallback (no AIO on 3.10) |
 | `bionic`, `build/make`, `system/core` | 1 each | unaligned `DT_REL` reads; `BOARD_SKIP_RECOVERY_PATCH`; cgroup v1 freezer |
+| `system/vold` | 1 | mount point of a card used as internal storage is created after the filesystem check |
 | `system/bpf`, `system/netd` | 1 + 1 | no-eBPF path (iptables + xt_qtaguid) for kernel 3.10 |
 
 Code in these patches comes from or follows: AOSP / LineageOS (all base code), the Android 11
@@ -54,6 +55,15 @@ Linux 5.15 for the Binder freeze ABI. See `../CREDITS.md`.
   Windows display driver data for this panel model (not per-unit), and reads the unit's own
   factory calibration at run time from `/data/system/lumia/linearDispCalProd.bin` (copied from
   the phone's DPP partition by the device's init script). Nothing per-unit is stored here.
+* **Windows colour pipeline.** Off by default. It is switched on with
+  `persist.sys.talkman.colour_win=1` and then used for the Windows profiles in Settings. It needs a
+  kernel from the `lineage-19.1` branch with the `talkman_pp` node, `liblumiacolour_jni`
+  (`colour/jni/`) and `/vendor/etc/lumia_colour_prior.bin`, which `extract-all.sh` makes from
+  `ColorData.bin` of your phone. If one is missing, the simpler matrix is used.
+* **Zygote (patch `0007`) and `system/vold` belong together and need the kernel branch `lineage-19.1`
+  of 2026-12-23 or newer** (three `fs/pnode.c` fixes). On an older 3.10 kernel the two patches lead
+  to a kernel panic at boot when a memory card is used as internal storage: it happened on our phone
+  in 2 of 2 starts.
 * `PackageManagerService` (patch `0006` of `frameworks/base`) lets microG spoof signatures on a
   release build. Skip that patch if you do not ship microG.
 * Not exported (no clean base): `external/chromium-webview/prebuilt/arm/webview.apk` is a

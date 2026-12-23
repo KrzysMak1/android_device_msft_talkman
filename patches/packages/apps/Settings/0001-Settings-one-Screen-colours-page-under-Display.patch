@@ -1,0 +1,780 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: KrzysMak1 <181881039+KrzysMak1@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 19:06:12 +0100
+Subject: [PATCH] Settings: one "Screen colours" page under Display
+
+One list replaces the separate "Colors" and "Color profile" entries on talkman:
+Windows (Standard, Vivid, Cool), Android (Natural, Boosted) and the Windows custom profile with
+its three sliders. The old Colors page is hidden, also in search. Other devices are unchanged
+(ro.talkman.color_profile). English and Polish texts.
+
+The four preview pictures are Microsoft's and are not part of this patch, see patches/README.md.
+
+Base: LineageOS lineage-19.1 3794ac65095e (2026-11-15).
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ res/layout/lumia_color_preview.xml            |  13 ++
+ res/layout/lumia_color_preview_item.xml       |   6 +
+ res/layout/lumia_slider_preference.xml        |  49 +++++
+ res/values-pl/lumia_color_strings.xml         |  26 +++
+ res/values/lumia_color_strings.xml            |  28 +++
+ res/xml/display_settings.xml                  |   9 +
+ res/xml/lumia_color_settings.xml              |  53 +++++
+ .../ColorModePreferenceController.java        |   4 +
+ .../display/ColorModePreferenceFragment.java  |   4 +-
+ .../settings/display/LumiaColorChoice.java    |  93 ++++++++
+ .../settings/display/LumiaColorFragment.java  | 198 ++++++++++++++++++
+ .../LumiaColorPreferenceController.java       |  77 +++++++
+ .../display/LumiaSliderPreference.java        |  83 ++++++++
+ 13 files changed, 642 insertions(+), 1 deletion(-)
+ create mode 100644 res/layout/lumia_color_preview.xml
+ create mode 100644 res/layout/lumia_color_preview_item.xml
+ create mode 100644 res/layout/lumia_slider_preference.xml
+ create mode 100644 res/values-pl/lumia_color_strings.xml
+ create mode 100644 res/values/lumia_color_strings.xml
+ create mode 100644 res/xml/lumia_color_settings.xml
+ create mode 100644 src/com/android/settings/display/LumiaColorChoice.java
+ create mode 100644 src/com/android/settings/display/LumiaColorFragment.java
+ create mode 100644 src/com/android/settings/display/LumiaColorPreferenceController.java
+ create mode 100644 src/com/android/settings/display/LumiaSliderPreference.java
+
+diff --git a/res/layout/lumia_color_preview.xml b/res/layout/lumia_color_preview.xml
+new file mode 100644
+index 0000000..20e8c1c
+--- /dev/null
++++ b/res/layout/lumia_color_preview.xml
+@@ -0,0 +1,13 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Swipeable preview of the four Windows sample images (1..4_WXGA_Color.jpg). -->
++<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
++    android:layout_width="match_parent"
++    android:layout_height="wrap_content"
++    android:importantForAccessibility="noHideDescendants">
++    <androidx.recyclerview.widget.RecyclerView
++        android:id="@+id/lumia_color_preview_pager"
++        android:layout_width="match_parent"
++        android:layout_height="240dp"
++        android:scrollbars="none"
++        android:overScrollMode="never" />
++</FrameLayout>
+diff --git a/res/layout/lumia_color_preview_item.xml b/res/layout/lumia_color_preview_item.xml
+new file mode 100644
+index 0000000..feb3ac1
+--- /dev/null
++++ b/res/layout/lumia_color_preview_item.xml
+@@ -0,0 +1,6 @@
++<?xml version="1.0" encoding="utf-8"?>
++<ImageView xmlns:android="http://schemas.android.com/apk/res/android"
++    android:layout_width="match_parent"
++    android:layout_height="240dp"
++    android:scaleType="centerCrop"
++    android:importantForAccessibility="no" />
+diff --git a/res/layout/lumia_slider_preference.xml b/res/layout/lumia_slider_preference.xml
+new file mode 100644
+index 0000000..a51a75c
+--- /dev/null
++++ b/res/layout/lumia_slider_preference.xml
+@@ -0,0 +1,49 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Lumia colour slider: title, slider, captions left / middle / right (as in Windows). -->
++<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
++    android:layout_width="match_parent"
++    android:layout_height="wrap_content"
++    android:orientation="vertical"
++    android:paddingStart="?android:attr/listPreferredItemPaddingStart"
++    android:paddingEnd="?android:attr/listPreferredItemPaddingEnd"
++    android:paddingTop="12dp"
++    android:paddingBottom="12dp">
++    <TextView
++        android:id="@+id/lumia_slider_title"
++        android:importantForAccessibility="no"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:textAppearance="?android:attr/textAppearanceListItem" />
++    <SeekBar
++        android:id="@+id/lumia_slider"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:paddingTop="8dp"
++        android:paddingBottom="8dp" />
++    <LinearLayout
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:orientation="horizontal">
++        <TextView
++            android:id="@+id/lumia_caption_left"
++            android:layout_width="0dp"
++            android:layout_height="wrap_content"
++            android:layout_weight="1"
++            android:gravity="start"
++            android:textAppearance="?android:attr/textAppearanceSmall" />
++        <TextView
++            android:id="@+id/lumia_caption_middle"
++            android:layout_width="0dp"
++            android:layout_height="wrap_content"
++            android:layout_weight="1"
++            android:gravity="center_horizontal"
++            android:textAppearance="?android:attr/textAppearanceSmall" />
++        <TextView
++            android:id="@+id/lumia_caption_right"
++            android:layout_width="0dp"
++            android:layout_height="wrap_content"
++            android:layout_weight="1"
++            android:gravity="end"
++            android:textAppearance="?android:attr/textAppearanceSmall" />
++    </LinearLayout>
++</LinearLayout>
+diff --git a/res/values-pl/lumia_color_strings.xml b/res/values-pl/lumia_color_strings.xml
+new file mode 100644
+index 0000000..71274d8
+--- /dev/null
++++ b/res/values-pl/lumia_color_strings.xml
+@@ -0,0 +1,26 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- talkman: teksty strony "Kolory ekranu" (nazwy profili i suwaków jak w Windows, pl-PL). -->
++<resources xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
++    <string name="lumia_color_page_title">Kolory ekranu</string>
++    <string name="lumia_color_group_windows">Windows</string>
++    <string name="lumia_color_group_android">Android</string>
++    <string name="lumia_color_group_custom">Własne ustawienia (Windows)</string>
++    <string name="lumia_color_summary"><xliff:g id="group" example="Windows">%1$s</xliff:g>: <xliff:g id="mode" example="Standardowy">%2$s</xliff:g></string>
++    <string name="lumia_color_unavailable">Niedostępne, gdy włączona jest inwersja lub korekcja kolorów</string>
++    <string name="lumia_color_keywords">kolory, kolory ekranu, profil kolorów, kolor, colors, Windows, standardowy, żywy, chłodny, naturalne, wzmocnione, sRGB, RGB, nasycenie, odcień, temperatura kolorów</string>
++    <string name="lumia_color_profile_standard">Standardowy</string>
++    <string name="lumia_color_profile_vivid">Żywy</string>
++    <string name="lumia_color_profile_cool">Chłodny</string>
++    <string name="lumia_color_profile_advanced">Zaawansowany</string>
++    <string name="lumia_color_temperature_title">Temperatura kolorów</string>
++    <string name="lumia_color_warm">Ciepła</string>
++    <string name="lumia_color_neutral">Neutralna</string>
++    <string name="lumia_color_cool">Chłodna</string>
++    <string name="lumia_color_tint_title">Odcień</string>
++    <string name="lumia_color_green">Zielony</string>
++    <string name="lumia_color_tint_neutral">Neutralny</string>
++    <string name="lumia_color_purple">Fioletowy</string>
++    <string name="lumia_color_saturation_title">Nasycenie kolorów</string>
++    <string name="lumia_color_natural">Naturalne</string>
++    <string name="lumia_color_vivid_caption">Żywe</string>
++</resources>
+diff --git a/res/values/lumia_color_strings.xml b/res/values/lumia_color_strings.xml
+new file mode 100644
+index 0000000..a65de20
+--- /dev/null
++++ b/res/values/lumia_color_strings.xml
+@@ -0,0 +1,28 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- talkman: texts of "Screen colours" (profile names and sliders as in Windows, en-US). -->
++<resources>
++    <string name="lumia_color_page_title">Screen colours</string>
++    <string name="lumia_color_group_windows">Windows</string>
++    <string name="lumia_color_group_android">Android</string>
++    <string name="lumia_color_group_custom">Custom (Windows)</string>
++    <string name="lumia_color_summary"><xliff:g id="group" example="Windows"
++        xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">%1$s</xliff:g>: <xliff:g id="mode"
++        example="Standard" xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">%2$s</xliff:g></string>
++    <string name="lumia_color_unavailable">Unavailable while color inversion or color correction is on</string>
++    <string name="lumia_color_keywords">screen colours, colors, colour, color, color profile, colour profile, Windows, standard, vivid, cool, natural, boosted, vibrant, sRGB, RGB, saturation, tint, color temperature</string>
++    <string name="lumia_color_profile_standard">Standard</string>
++    <string name="lumia_color_profile_vivid">Vivid</string>
++    <string name="lumia_color_profile_cool">Cool</string>
++    <string name="lumia_color_profile_advanced">Advanced</string>
++    <string name="lumia_color_temperature_title">Color temperature</string>
++    <string name="lumia_color_warm">Warm</string>
++    <string name="lumia_color_neutral">Neutral</string>
++    <string name="lumia_color_cool">Cool</string>
++    <string name="lumia_color_tint_title">Tint</string>
++    <string name="lumia_color_green">Green</string>
++    <string name="lumia_color_tint_neutral">Neutral</string>
++    <string name="lumia_color_purple">Purple</string>
++    <string name="lumia_color_saturation_title">Color saturation</string>
++    <string name="lumia_color_natural">Natural</string>
++    <string name="lumia_color_vivid_caption">Vivid</string>
++</resources>
+diff --git a/res/xml/display_settings.xml b/res/xml/display_settings.xml
+index a8ff1d2..a21daa0 100644
+--- a/res/xml/display_settings.xml
++++ b/res/xml/display_settings.xml
+@@ -105,6 +105,15 @@
+             android:key="livedisplay"
+             lineage:requiresConfig="@*lineageos.platform:bool/config_enableLiveDisplay" />
+ 
++        <!-- talkman: replaces "color_mode" below on devices with the Lumia colour profile -->
++        <Preference
++            android:key="lumia_color_entry"
++            android:title="@string/lumia_color_page_title"
++            android:summary="@string/summary_placeholder"
++            android:fragment="com.android.settings.display.LumiaColorFragment"
++            settings:controller="com.android.settings.display.LumiaColorPreferenceController"
++            settings:keywords="@string/lumia_color_keywords"/>
++
+         <Preference
+             android:key="color_mode"
+             android:title="@string/color_mode_title"
+diff --git a/res/xml/lumia_color_settings.xml b/res/xml/lumia_color_settings.xml
+new file mode 100644
+index 0000000..2f218eb
+--- /dev/null
++++ b/res/xml/lumia_color_settings.xml
+@@ -0,0 +1,53 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- talkman: "Screen colours": preview and one single choice list (radios are added in code). -->
++<PreferenceScreen
++    xmlns:android="http://schemas.android.com/apk/res/android"
++    xmlns:settings="http://schemas.android.com/apk/res-auto"
++    android:title="@string/lumia_color_page_title">
++
++    <com.android.settingslib.widget.LayoutPreference
++        android:key="lumia_color_preview"
++        android:layout="@layout/lumia_color_preview"
++        android:selectable="false" />
++
++    <Preference
++        android:key="lumia_color_unavailable"
++        android:summary="@string/lumia_color_unavailable"
++        android:persistent="false"
++        android:selectable="false"
++        settings:isPreferenceVisible="false" />
++
++    <PreferenceCategory
++        android:key="lumia_color_windows"
++        android:title="@string/lumia_color_group_windows" />
++
++    <PreferenceCategory
++        android:key="lumia_color_android"
++        android:title="@string/lumia_color_group_android" />
++
++    <PreferenceCategory
++        android:key="lumia_color_custom"
++        android:title="@string/lumia_color_group_custom">
++
++        <com.android.settings.display.LumiaSliderPreference
++            android:key="lumia_color_temperature"
++            android:title="@string/lumia_color_temperature_title"
++            android:order="1"
++            android:persistent="false"
++            settings:isPreferenceVisible="false" />
++
++        <com.android.settings.display.LumiaSliderPreference
++            android:key="lumia_color_tint"
++            android:title="@string/lumia_color_tint_title"
++            android:order="2"
++            android:persistent="false"
++            settings:isPreferenceVisible="false" />
++
++        <com.android.settings.display.LumiaSliderPreference
++            android:key="lumia_color_saturation"
++            android:title="@string/lumia_color_saturation_title"
++            android:order="3"
++            android:persistent="false"
++            settings:isPreferenceVisible="false" />
++    </PreferenceCategory>
++</PreferenceScreen>
+diff --git a/src/com/android/settings/display/ColorModePreferenceController.java b/src/com/android/settings/display/ColorModePreferenceController.java
+index 14a2241..c486e71 100644
+--- a/src/com/android/settings/display/ColorModePreferenceController.java
++++ b/src/com/android/settings/display/ColorModePreferenceController.java
+@@ -28,6 +28,10 @@ public class ColorModePreferenceController extends BasePreferenceController {
+ 
+     @Override
+     public int getAvailabilityStatus() {
++        // talkman: the colour modes are part of the "Screen colours" page there
++        if (LumiaColorPreferenceController.isAvailableOnDevice()) {
++            return UNSUPPORTED_ON_DEVICE;
++        }
+         final int[] availableColorModes = mContext.getResources().getIntArray(
+                 com.android.internal.R.array.config_availableColorModes);
+         return mContext.getSystemService(ColorDisplayManager.class)
+diff --git a/src/com/android/settings/display/ColorModePreferenceFragment.java b/src/com/android/settings/display/ColorModePreferenceFragment.java
+index ce33e67..2afcdec 100644
+--- a/src/com/android/settings/display/ColorModePreferenceFragment.java
++++ b/src/com/android/settings/display/ColorModePreferenceFragment.java
+@@ -392,7 +392,9 @@ public class ColorModePreferenceFragment extends RadioButtonPickerFragment {
+                 protected boolean isPageSearchEnabled(Context context) {
+                     final int[] availableColorModes = context.getResources().getIntArray(
+                             com.android.internal.R.array.config_availableColorModes);
+-                    return availableColorModes != null && availableColorModes.length > 0
++                    // talkman: "Screen colours" replaces this page, do not offer it in search
++                    return !LumiaColorPreferenceController.isAvailableOnDevice()
++                            && availableColorModes != null && availableColorModes.length > 0
+                             && !ColorDisplayManager.areAccessibilityTransformsEnabled(context);
+                 }
+             };
+diff --git a/src/com/android/settings/display/LumiaColorChoice.java b/src/com/android/settings/display/LumiaColorChoice.java
+new file mode 100644
+index 0000000..edf5b3c
+--- /dev/null
++++ b/src/com/android/settings/display/LumiaColorChoice.java
+@@ -0,0 +1,93 @@
++/*
++ * SPDX-License-Identifier: Apache-2.0
++ *
++ * talkman (Lumia 950): one item of the single "Screen colours" list and the two settings it stands
++ * for: the Windows colour profile (Settings.Secure lumia_color_profile, -1 = off) and the Android
++ * colour mode. Plain Java, tested on the host.
++ */
++package com.android.settings.display;
++
++import java.util.ArrayList;
++import java.util.List;
++import java.util.function.IntConsumer;
++
++final class LumiaColorChoice {
++    static final int PROFILE_OFF = -1; // raw panel colours, only the Android mode acts
++    static final int PROFILE_STANDARD = 0;
++    static final int PROFILE_VIVID = 1;
++    static final int PROFILE_COOL = 2;
++    static final int PROFILE_ADVANCED = 3;
++    /** ColorDisplayManager.COLOR_MODE_NATURAL: what every Windows profile runs on. */
++    private static final int MODE_NATURAL = 0;
++
++    final int profile;
++    final int colorMode;
++
++    private LumiaColorChoice(int profile, int colorMode) {
++        this.profile = profile;
++        this.colorMode = colorMode;
++    }
++
++    static LumiaColorChoice windows(int profile) {
++        return new LumiaColorChoice(profile, MODE_NATURAL);
++    }
++
++    static LumiaColorChoice android(int colorMode) {
++        return new LumiaColorChoice(PROFILE_OFF, colorMode);
++    }
++
++    /** All items in the order of the page: Windows presets, Android modes, Advanced. */
++    static List<LumiaColorChoice> all(int[] availableColorModes) {
++        final List<LumiaColorChoice> items = new ArrayList<>();
++        items.add(windows(PROFILE_STANDARD));
++        items.add(windows(PROFILE_VIVID));
++        items.add(windows(PROFILE_COOL));
++        for (int mode : availableColorModes) {
++            items.add(android(mode));
++        }
++        items.add(windows(PROFILE_ADVANCED));
++        return items;
++    }
++
++    /** The one item that is checked, for any stored values. */
++    static LumiaColorChoice current(int storedProfile, int colorMode, int[] availableColorModes) {
++        if (storedProfile >= PROFILE_STANDARD) {
++            return windows(Math.min(PROFILE_ADVANCED, storedProfile));
++        }
++        for (int mode : availableColorModes) {
++            if (mode == colorMode) {
++                return android(mode);
++            }
++        }
++        return android(MODE_NATURAL);
++    }
++
++    boolean isAndroid() {
++        return profile == PROFILE_OFF;
++    }
++
++    /** Preference key. */
++    String key() {
++        return isAndroid() ? "lumia_color_android_" + colorMode : "lumia_color_windows_" + profile;
++    }
++
++    /**
++     * The colour mode first, then the profile. ColorDisplayService waits for both and updates the
++     * display once.
++     */
++    void write(IntConsumer setColorMode, IntConsumer setProfile) {
++        setColorMode.accept(colorMode);
++        setProfile.accept(profile);
++    }
++
++    @Override
++    public boolean equals(Object o) {
++        return o instanceof LumiaColorChoice && ((LumiaColorChoice) o).profile == profile
++                && ((LumiaColorChoice) o).colorMode == colorMode;
++    }
++
++    @Override
++    public int hashCode() {
++        return 31 * profile + colorMode;
++    }
++}
+diff --git a/src/com/android/settings/display/LumiaColorFragment.java b/src/com/android/settings/display/LumiaColorFragment.java
+new file mode 100644
+index 0000000..7c65643
+--- /dev/null
++++ b/src/com/android/settings/display/LumiaColorFragment.java
+@@ -0,0 +1,198 @@
++/*
++ * SPDX-License-Identifier: Apache-2.0
++ *
++ * talkman (Lumia 950): the "Screen colours" page. A swipeable preview of the four Windows sample
++ * images and one single choice list: the Windows 10 Mobile "Color profile" presets, the Android
++ * colour modes (raw panel colours) and the Windows "Advanced" profile with its sliders Color
++ * temperature (0..9000), Tint (90..110) and Color saturation (0..100). Android's Night Light etc.
++ * stay separate and work on top.
++ */
++package com.android.settings.display;
++
++import android.app.settings.SettingsEnums;
++import android.content.ContentResolver;
++import android.database.ContentObserver;
++import android.hardware.display.ColorDisplayManager;
++import android.os.Bundle;
++import android.os.Handler;
++import android.os.Looper;
++import android.provider.Settings;
++import android.view.LayoutInflater;
++import android.view.View;
++import android.view.ViewGroup;
++import android.widget.ImageView;
++
++import androidx.annotation.NonNull;
++import androidx.preference.Preference;
++import androidx.preference.PreferenceCategory;
++import androidx.recyclerview.widget.LinearLayoutManager;
++import androidx.recyclerview.widget.PagerSnapHelper;
++import androidx.recyclerview.widget.RecyclerView;
++
++import com.android.settings.R;
++import com.android.settings.SettingsPreferenceFragment;
++import com.android.settingslib.widget.LayoutPreference;
++import com.android.settingslib.widget.RadioButtonPreference;
++
++import java.util.LinkedHashMap;
++import java.util.Map;
++
++public class LumiaColorFragment extends SettingsPreferenceFragment
++        implements RadioButtonPreference.OnClickListener {
++    static final String KEY_TEMPERATURE = "lumia_color_temperature";
++    static final String KEY_TINT = "lumia_color_tint";
++    static final String KEY_SATURATION = "lumia_color_saturation";
++    private static final String STATE_PREVIEW = "lumia_color_preview_position";
++    private static final int[] PREVIEWS = {R.drawable.lumia_color_preview_1,
++            R.drawable.lumia_color_preview_2, R.drawable.lumia_color_preview_3,
++            R.drawable.lumia_color_preview_4};
++
++    private final Map<LumiaColorChoice, RadioButtonPreference> mRadios = new LinkedHashMap<>();
++    private LumiaSliderPreference[] mSliders;
++    private Preference mUnavailable;
++    private LinearLayoutManager mPreviewLayout;
++    private ContentObserver mObserver;
++
++    @Override
++    public int getMetricsCategory() {
++        return SettingsEnums.DISPLAY;
++    }
++
++    @Override
++    public void onCreate(Bundle icicle) {
++        super.onCreate(icicle);
++        addPreferencesFromResource(R.xml.lumia_color_settings);
++
++        final LayoutPreference preview = findPreference("lumia_color_preview");
++        setUpPreview(preview.findViewById(R.id.lumia_color_preview_pager),
++                icicle == null ? PREVIEWS.length * 500
++                        : icicle.getInt(STATE_PREVIEW, PREVIEWS.length * 500));
++        mUnavailable = findPreference("lumia_color_unavailable");
++
++        final LumiaSliderPreference temperature = findPreference(KEY_TEMPERATURE);
++        temperature.configure(0, 9000, 4500, getText(R.string.lumia_color_warm),
++                getText(R.string.lumia_color_neutral), getText(R.string.lumia_color_cool));
++        final LumiaSliderPreference tint = findPreference(KEY_TINT);
++        tint.configure(90, 110, 100, getText(R.string.lumia_color_green),
++                getText(R.string.lumia_color_tint_neutral), getText(R.string.lumia_color_purple));
++        final LumiaSliderPreference saturation = findPreference(KEY_SATURATION);
++        saturation.configure(0, 100, 25, getText(R.string.lumia_color_natural),
++                getText(R.string.lumia_color_vivid_caption));
++        mSliders = new LumiaSliderPreference[] {temperature, tint, saturation};
++
++        final PreferenceCategory windows = findPreference("lumia_color_windows");
++        final PreferenceCategory android = findPreference("lumia_color_android");
++        final PreferenceCategory custom = findPreference("lumia_color_custom");
++        for (LumiaColorChoice choice : LumiaColorChoice.all(
++                LumiaColorPreferenceController.availableColorModes(getContext()))) {
++            final RadioButtonPreference radio = new RadioButtonPreference(getPrefContext());
++            radio.setKey(choice.key());
++            radio.setTitle(LumiaColorPreferenceController.label(getContext(), choice));
++            radio.setPersistent(false);
++            radio.setOnClickListener(this);
++            if (choice.isAndroid()) {
++                android.addPreference(radio);
++            } else if (choice.profile == LumiaColorChoice.PROFILE_ADVANCED) {
++                radio.setOrder(0); // above its sliders
++                custom.addPreference(radio);
++            } else {
++                windows.addPreference(radio);
++            }
++            mRadios.put(choice, radio);
++        }
++    }
++
++    @Override
++    public void onStart() {
++        super.onStart();
++        mObserver = new ContentObserver(new Handler(Looper.getMainLooper())) {
++            @Override
++            public void onChange(boolean selfChange) {
++                refresh();
++            }
++        };
++        final ContentResolver cr = getContentResolver();
++        cr.registerContentObserver(Settings.Secure.getUriFor(
++                LumiaColorPreferenceController.KEY_PROFILE), false, mObserver);
++        cr.registerContentObserver(Settings.System.getUriFor(Settings.System.DISPLAY_COLOR_MODE),
++                false, mObserver);
++        cr.registerContentObserver(Settings.Secure.getUriFor(
++                Settings.Secure.ACCESSIBILITY_DISPLAY_INVERSION_ENABLED), false, mObserver);
++        cr.registerContentObserver(Settings.Secure.getUriFor(
++                Settings.Secure.ACCESSIBILITY_DISPLAY_DALTONIZER_ENABLED), false, mObserver);
++        refresh();
++    }
++
++    @Override
++    public void onStop() {
++        getContentResolver().unregisterContentObserver(mObserver);
++        super.onStop();
++    }
++
++    @Override
++    public void onSaveInstanceState(Bundle outState) {
++        super.onSaveInstanceState(outState);
++        final int position = mPreviewLayout.findFirstVisibleItemPosition();
++        if (position != RecyclerView.NO_POSITION) {
++            outState.putInt(STATE_PREVIEW, position);
++        }
++    }
++
++    @Override
++    public void onRadioButtonClicked(RadioButtonPreference clicked) {
++        for (Map.Entry<LumiaColorChoice, RadioButtonPreference> item : mRadios.entrySet()) {
++            if (item.getValue() == clicked) {
++                // The saved Advanced sliders are kept when something else is chosen.
++                item.getKey().write(
++                        getContext().getSystemService(ColorDisplayManager.class)::setColorMode,
++                        profile -> Settings.Secure.putInt(getContentResolver(),
++                                LumiaColorPreferenceController.KEY_PROFILE, profile));
++            }
++        }
++        refresh();
++    }
++
++    /** Checks exactly the item in effect; greys all out under inversion or colour correction. */
++    private void refresh() {
++        final boolean unavailable =
++                ColorDisplayManager.areAccessibilityTransformsEnabled(getContext());
++        final LumiaColorChoice now = LumiaColorPreferenceController.current(getContext());
++        mRadios.forEach((choice, radio) -> {
++            radio.setChecked(choice.equals(now));
++            radio.setEnabled(!unavailable);
++        });
++        for (LumiaSliderPreference slider : mSliders) {
++            slider.setVisible(now.profile == LumiaColorChoice.PROFILE_ADVANCED);
++            slider.setEnabled(!unavailable);
++        }
++        mUnavailable.setVisible(unavailable);
++    }
++
++    /** Swipeable, wrapping preview like Windows (snaps one image at a time). */
++    private void setUpPreview(RecyclerView pager, int position) {
++        mPreviewLayout = new LinearLayoutManager(getContext(), LinearLayoutManager.HORIZONTAL,
++                false);
++        pager.setLayoutManager(mPreviewLayout);
++        new PagerSnapHelper().attachToRecyclerView(pager);
++        pager.setAdapter(new RecyclerView.Adapter<RecyclerView.ViewHolder>() {
++            @NonNull
++            @Override
++            public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int type) {
++                final View v = LayoutInflater.from(parent.getContext())
++                        .inflate(R.layout.lumia_color_preview_item, parent, false);
++                return new RecyclerView.ViewHolder(v) { };
++            }
++
++            @Override
++            public void onBindViewHolder(@NonNull RecyclerView.ViewHolder holder, int item) {
++                ((ImageView) holder.itemView).setImageResource(PREVIEWS[item % PREVIEWS.length]);
++            }
++
++            @Override
++            public int getItemCount() {
++                return PREVIEWS.length * 1000; // wraps both ways like the Windows carousel
++            }
++        });
++        pager.scrollToPosition(position);
++    }
++}
+diff --git a/src/com/android/settings/display/LumiaColorPreferenceController.java b/src/com/android/settings/display/LumiaColorPreferenceController.java
+new file mode 100644
+index 0000000..6dd8b1b
+--- /dev/null
++++ b/src/com/android/settings/display/LumiaColorPreferenceController.java
+@@ -0,0 +1,77 @@
++/*
++ * SPDX-License-Identifier: Apache-2.0
++ *
++ * talkman (Lumia 950): entry "Screen colours" in Display, shown when ro.talkman.color_profile=true.
++ * It replaces the stock "Colors" entry there; the summary names the checked item of the page.
++ */
++package com.android.settings.display;
++
++import android.content.Context;
++import android.content.res.Resources;
++import android.hardware.display.ColorDisplayManager;
++import android.os.SystemProperties;
++import android.provider.Settings;
++
++import com.android.settings.R;
++import com.android.settings.core.BasePreferenceController;
++
++public class LumiaColorPreferenceController extends BasePreferenceController {
++    /** Settings.Secure key read by ColorDisplayService. */
++    static final String KEY_PROFILE = "lumia_color_profile";
++
++    public LumiaColorPreferenceController(Context context, String key) {
++        super(context, key);
++    }
++
++    static boolean isAvailableOnDevice() {
++        return SystemProperties.getBoolean("ro.talkman.color_profile", false);
++    }
++
++    @Override
++    public int getAvailabilityStatus() {
++        return isAvailableOnDevice() ? AVAILABLE : UNSUPPORTED_ON_DEVICE;
++    }
++
++    @Override
++    public CharSequence getSummary() {
++        // the entry stays usable: the page explains why the list is greyed out
++        if (ColorDisplayManager.areAccessibilityTransformsEnabled(mContext)) {
++            return mContext.getText(R.string.lumia_color_unavailable);
++        }
++        final LumiaColorChoice choice = current(mContext);
++        return mContext.getString(R.string.lumia_color_summary,
++                mContext.getText(choice.isAndroid() ? R.string.lumia_color_group_android
++                        : R.string.lumia_color_group_windows),
++                label(mContext, choice));
++    }
++
++    static int[] availableColorModes(Context context) {
++        return context.getResources().getIntArray(
++                com.android.internal.R.array.config_availableColorModes);
++    }
++
++    static LumiaColorChoice current(Context context) {
++        return LumiaColorChoice.current(
++                Settings.Secure.getInt(context.getContentResolver(), KEY_PROFILE,
++                        LumiaColorChoice.PROFILE_STANDARD),
++                context.getSystemService(ColorDisplayManager.class).getColorMode(),
++                availableColorModes(context));
++    }
++
++    static CharSequence label(Context context, LumiaColorChoice choice) {
++        final Resources res = context.getResources();
++        if (choice.isAndroid()) {
++            return ColorModeUtils.getColorModeMapping(res).get(choice.colorMode);
++        }
++        switch (choice.profile) {
++            case LumiaColorChoice.PROFILE_VIVID:
++                return res.getText(R.string.lumia_color_profile_vivid);
++            case LumiaColorChoice.PROFILE_COOL:
++                return res.getText(R.string.lumia_color_profile_cool);
++            case LumiaColorChoice.PROFILE_ADVANCED:
++                return res.getText(R.string.lumia_color_profile_advanced);
++            default:
++                return res.getText(R.string.lumia_color_profile_standard);
++        }
++    }
++}
+diff --git a/src/com/android/settings/display/LumiaSliderPreference.java b/src/com/android/settings/display/LumiaSliderPreference.java
+new file mode 100644
+index 0000000..38d2c05
+--- /dev/null
++++ b/src/com/android/settings/display/LumiaSliderPreference.java
+@@ -0,0 +1,83 @@
++/*
++ * SPDX-License-Identifier: Apache-2.0
++ *
++ * talkman: slider row of "Screen colours" (Advanced): title, slider and the Windows captions
++ * underneath (e.g. Warm · Neutral · Cool). Stores its value in a Settings.Secure key.
++ */
++package com.android.settings.display;
++
++import android.content.Context;
++import android.provider.Settings;
++import android.util.AttributeSet;
++import android.view.View;
++import android.widget.SeekBar;
++import android.widget.TextView;
++
++import androidx.preference.Preference;
++import androidx.preference.PreferenceViewHolder;
++
++import com.android.settings.R;
++
++public class LumiaSliderPreference extends Preference implements SeekBar.OnSeekBarChangeListener {
++    private int mMin;
++    private int mMax;
++    private int mDefault;
++    private CharSequence[] mCaptions = new CharSequence[0];
++
++    public LumiaSliderPreference(Context context, AttributeSet attrs) {
++        super(context, attrs);
++        setLayoutResource(R.layout.lumia_slider_preference);
++        setSelectable(false);
++    }
++
++    /** Range, default and captions (2 or 3: left, [middle,] right). */
++    public void configure(int min, int max, int def, CharSequence... captions) {
++        mMin = min;
++        mMax = max;
++        mDefault = def;
++        mCaptions = captions;
++        notifyChanged();
++    }
++
++    private int value() {
++        final int v = Settings.Secure.getInt(getContext().getContentResolver(), getKey(), mDefault);
++        return Math.max(mMin, Math.min(mMax, v));
++    }
++
++    @Override
++    public void onBindViewHolder(PreferenceViewHolder holder) {
++        super.onBindViewHolder(holder);
++        ((TextView) holder.findViewById(R.id.lumia_slider_title)).setText(getTitle());
++        final SeekBar bar = (SeekBar) holder.findViewById(R.id.lumia_slider);
++        bar.setOnSeekBarChangeListener(null);
++        bar.setMax(mMax - mMin);
++        bar.setProgress(value() - mMin);
++        bar.setContentDescription(getTitle()); // TalkBack: which slider this is
++        bar.setOnSeekBarChangeListener(this);
++        final int[] ids = {R.id.lumia_caption_left, R.id.lumia_caption_middle,
++                R.id.lumia_caption_right};
++        final CharSequence[] c = mCaptions.length == 2
++                ? new CharSequence[] {mCaptions[0], "", mCaptions[1]} : mCaptions;
++        for (int i = 0; i < 3; i++) {
++            final TextView t = (TextView) holder.findViewById(ids[i]);
++            t.setText(i < c.length ? c[i] : "");
++            t.setVisibility(i < c.length && c[i].length() > 0 ? View.VISIBLE : View.INVISIBLE);
++        }
++    }
++
++    @Override
++    public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
++        if (fromUser) {
++            // Live like Windows: every move re-applies the profile (ColorDisplayService observes).
++            Settings.Secure.putInt(getContext().getContentResolver(), getKey(), mMin + progress);
++        }
++    }
++
++    @Override
++    public void onStartTrackingTouch(SeekBar seekBar) {
++    }
++
++    @Override
++    public void onStopTrackingTouch(SeekBar seekBar) {
++    }
++}
+-- 
+2.56.1
+
