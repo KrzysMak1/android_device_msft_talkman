@@ -32,7 +32,7 @@ static void check(const std::string& got, const std::string& want, const char* w
 }
 
 int main() {
-    const std::string body = "$GPGGA,000000.00,,,,,0,00,,,M,,M,,*66";
+    const std::string body = "$GPGGA,000000.00,,,,,0,00,,,M,,M,,*48";
     const std::string full = body + "\r\n";
     // Modem path: strlen() bytes, no terminator in the buffer.
     check(run(full, full.size()), full, "modem span");
@@ -44,6 +44,14 @@ int main() {
     check(run(full, -1), "", "negative length");
     check(copyNmea(nullptr, 5), "", "null");
     check(run(std::string(400, 'A'), 400), std::string(255, 'A'), "too long");
+    const std::string bad = "$GPGGA,000000.00,,,,,0,00,,,M,,M,,*66\r";
+    check(run(bad, bad.size()), bad, "invalid checksum unchanged");
+    check(run("abc\r", 4), "abc\r", "arbitrary incomplete text unchanged");
+    const std::string truncated = full.substr(0, full.size() - 1);
+    check(run(truncated + '\0', truncated.size() + 1), truncated,
+          "counted terminator does not justify restoration");
+    const std::string batch = full + truncated;
+    check(run(batch, batch.size()), batch, "complete plus partial batch unchanged");
     printf("%d failed\n", fails);
     return fails != 0;
 }
