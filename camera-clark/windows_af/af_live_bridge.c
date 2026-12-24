@@ -32,6 +32,11 @@
 extern void talkman_af_preview_status(uint32_t,uint32_t,unsigned) __attribute__((weak));
 extern int talkman_af_applied_distance(uint32_t,uint64_t,uint64_t,uint32_t,uint32_t,
  unsigned,int16_t *) __attribute__((weak));
+extern int talkman_af_face_rect_v1(uint64_t,uint32_t,uint32_t,uint32_t *) __attribute__((weak));
+/* X1 face AF for the rear camera (the only one with a lens). Default off. */
+#define AF_FACE_PROP "persist.vendor.camera.talkman.re16.afface"
+/* Current v1 producer limit: TALKMAN_FACE_MAX_AGE_US in windows_aec/front_face.h. */
+#define AF_FACE_MAX_AGE_US 250000u
 #include "af_measure_cache.h"
 #include "af_rgb_cache.h"
 #include "original_af_ae.h"
@@ -65,6 +70,8 @@ struct af_live {
   * wait_timeouts/caf_off: consecutive restore timeouts, Windows CAF disabled for the session. */
  int roi_why,cfg_stale,wait_timeouts,caf_off;uint8_t stale_cfg[0xf8];
  unsigned pd_grid_misses;
+ /* X1: this exchange's face rectangle (sensor pixels) and face window, plus log state. */
+ uint32_t face_rect[4];int face_window,face_logged;
 };
 static struct af_live slots[4];
 static void (*pack)(void *,void *);static void (*focus_status)(void *,int,int);
@@ -175,7 +182,7 @@ static int af_live_geometry(const struct af_live *s,struct af_reply *r,
  if(!af_region_inside(view,sensor.width,sensor.height))return -1;
  /* 0x48b9d8 returns sensor coordinates, including the minimum BF size
   * at high zoom. Only ISP44 quantization belongs after this step. */
- if(s->win_bf)return af_geometry_make(g,r,sensor.width,sensor.height,generation);
+ if(s->win_bf||s->face_window)return af_geometry_make(g,r,sensor.width,sensor.height,generation);
  if(!af_touch_window(s,r->window)){
   if(s->roi_active)return -1;
   r->window[0]=(view.x+view.width*.5f)/sensor.width;
@@ -218,6 +225,8 @@ static int native_sensor_flag(const char *symbol)
  return installed;
 }
 static int exchange(struct af_live *s,struct af_request *q,struct af_reply *r){
+ s->face_window=0;
+ memset(s->face_rect,0,sizeof(s->face_rect));
  if(s->fd<0){
   int fd=socket(AF_UNIX,SOCK_SEQPACKET|SOCK_CLOEXEC,0);if(fd<0)return -1;
   struct timeval t={0,100000};setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&t,sizeof(t));setsockopt(fd,SOL_SOCKET,SO_SNDTIMEO,&t,sizeof(t));
@@ -276,6 +285,36 @@ static int exchange(struct af_live *s,struct af_request *q,struct af_reply *r){
    q->flags|=1;
    af_region_normalize(q->roi,roi,view);
   }
+ }
+ /* X1: Windows cnips3a_apply_face_roi (0x452fcc) makes the face the AF ROI through
+  * 0x48cbd0(..., is_face=1), which a user ROI overrides (settings+0x1e1). The worker
+  * refuses a ROI together with AF_DARK_NO_SWEEP, so that request goes without it. */
+ int face_roi=0;
+ if(!s->roi_active&&!s->roi_fallback&&!s->video_crop&&!(q->flags&AF_DARK_NO_SWEEP)&&
+    talkman_af_face_rect_v1&&af_opt_in(AF_FACE_PROP)){
+  /* v1 does not carry a session identity. Wait out its maximum event age
+   * after the latest AF sensor configuration, so any accepted event cannot
+   * predate that timestamp. Busy/absent results never reuse a prior face. */
+  const uint64_t now=now_us();
+  uint32_t rect[4];
+  if(s->sensor_start&&now>=s->sensor_start&&now-s->sensor_start>=AF_FACE_MAX_AGE_US&&
+     talkman_af_face_rect_v1(now,sensor.width,sensor.height,rect)>0){
+   memcpy(s->face_rect,rect,sizeof(rect));
+   const struct af_region face=af_region_clip((struct af_region){s->face_rect[0],s->face_rect[1],
+       s->face_rect[2],s->face_rect[3]},view);
+   if(face.width&&face.height){
+    q->flags|=1;q->roi_type=1;
+    af_region_normalize(q->roi,face,view);
+    face_roi=1;
+    /* The single-AF reset reply still carries the default window (no face yet). */
+    s->face_window=q->command==2||q->mode==1;
+   }
+  }
+ }
+ if(face_roi!=s->face_logged){
+  s->face_logged=face_roi;
+  LOG("RE16_AF_FACE frame=%u active=%d rect=%u/%u/%u/%u",q->frame,face_roi,
+      s->face_rect[0],s->face_rect[1],s->face_rect[2],s->face_rect[3]);
  }
  const void *wire=q;size_t wire_bytes=sizeof(*q),reply_bytes=sizeof(*r);struct af_rgb_reply full={0};void *reply=r;
  int rgb=q->command==2&&s->rgb_wire&&s->rgb_wire->rgb.frame==q->frame;

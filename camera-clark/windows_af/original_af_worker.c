@@ -261,6 +261,9 @@ static void af_set_view(struct original_af_engine *e,const struct af_request *q)
  *(uint32_t *)settings=q->mode;*(uint32_t *)(settings+4)=q->range;
  *(uint8_t *)(settings+0x30)=!!(q->flags&1);
  if(q->flags&1)memcpy((void *)(settings+0x18),q->roi,16);
+ /* TRoi type, copied with the rectangle by 0x48cbd0: 1 = face (0x4f36xx sizes the BF window
+  * from the face), 0 = touch and the constructor default. The weight stays 0 (TRoi default). */
+ *(uint32_t *)(settings+0x28)=q->roi_type;
  memcpy((void *)(e->settings+0x338),q->viewport,16);memcpy((void *)(e->settings+0x348),&q->zoom,4);
 }
 static int process_af_inner(struct original_af_engine *e,struct original_histogram_engine *hist,struct af_request *q,struct af_reply *r,
@@ -270,7 +273,7 @@ static int process_af_inner(struct original_af_engine *e,struct original_histogr
  if(q->magic!=TALKMAN_AF_MAGIC||q->version!=(rgb?TALKMAN_AF_RGB_VERSION:TALKMAN_AF_VERSION)||q->command>2||q->mode>2||q->range>4||
  q->flags&~(127u|TALKMAN_AF_CAF_RGB|AF_DARK_NO_SWEEP)||
  ((q->flags&AF_DARK_NO_SWEEP)&&(q->command!=1||q->mode!=1||q->controls||(q->flags&1u)))||(caf_rgb&&(!rgb||q->command!=2||q->mode!=1))||
- ((q->flags&34u)==34u)||((q->flags&32u)&&q->command!=2)||q->controls&~7u||q->roi_type||!talkman_af_dac_in_range(q->physical)||q->busy>1||
+ ((q->flags&34u)==34u)||((q->flags&32u)&&q->command!=2)||q->controls&~7u||q->roi_type>1||(q->roi_type&&!(q->flags&1u))||!talkman_af_dac_in_range(q->physical)||q->busy>1||
  ((q->flags&64u)?((q->flags&36u)!=36u||!q->reserved[0]||q->reserved[0]>0x7fffffffu):q->reserved[0]!=0)||
  q->reserved[1]||q->reserved[2]||q->pad||!rectangle(q->viewport)||
  !isfinite(q->zoom)||q->zoom<1||q->zoom>16||((q->flags&1)&&!rectangle(q->roi)))return 1;
