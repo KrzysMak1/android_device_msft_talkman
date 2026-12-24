@@ -1,0 +1,5 @@
+# Owner-only optional camera source experiments
+
+Two independent opt-in source reviews are available in the owner's private camera review branch at `camera-parallel-review/experimental-cafwait/README.md` and `camera-parallel-review/experimental-clarity-pbo/README.md` (commit `a0160ee9a7ac11e676f39c2b179e86db8bdc67f9`). This PR is documentation only; it contains neither implementation nor test code.
+
+The first reviews optional focus-before-still capability negotiation; the second reviews an existing preview transport optimization with a conservative buffer-commit boundary and unchanged shader. The focus experiment passed 4096 neutral feature-expression cases. The preview experiment passed 13 neutral dispatch/failure scenarios. Existing selected source test suites passed on the documented independent projections. Neither experiment is part of the ordinary build or has been activated; neither establishes actual native/GPU/camera operation, physical image quality, a ROM build, or Windows 1:1 parity. Use only its own documented exact private delta and verify real operation before considering adoption.
