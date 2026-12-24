@@ -114,6 +114,7 @@ struct sensors_module_t {
 #define SENSOR_FLAG_CONTINUOUS_MODE 0
 #define SENSOR_FLAG_ON_CHANGE_MODE 2
 #define SENSOR_STATUS_UNRELIABLE 0
+#define SENSOR_STATUS_ACCURACY_LOW 1
 #define SENSOR_STATUS_ACCURACY_MEDIUM 2
 #define META_DATA_FLUSH_COMPLETE 1
 H
@@ -147,7 +148,7 @@ for args in "" "0" "false" "1 noimage"; do
     echo "ok same list and bus trace as baseline: property '${args:-unset}'"
 done
 
-for t in list no_image no_imu modes events start_failure read_failure reopen \
+for t in list no_image no_imu modes events mag_status start_failure read_failure reopen \
          adopt left_running poll backoff accel_first settle gyro_scale total_writes \
          no_rewake failure_limit; do
     "$tmp/new" "$t"
