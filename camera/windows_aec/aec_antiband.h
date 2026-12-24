@@ -12,13 +12,40 @@
  * frame, which switches the frequency off again. Both are written after 0x48cc5c
  * and before the AE step 0x4891b0; the ISO bound itself stays in place.
  *
- * NOT 1:1 with Windows: the frequency comes from a property, not from the app. */
+ * NokiaElfsPlugIn::ConfigFlickerCancelMode (0x53a5a0): the mobile country code selects
+ * 60 Hz for the countries at 0x5de930 and 50 Hz for all others.
+ * re16.antiband: unset = by country, "50" / "60" = fixed, "0" = off (as before).
+ *
+ * NOT 1:1 with Windows: without a country code Windows reads its power line setting;
+ * the port assumes 50 Hz. */
 #define TALKMAN_ANTIBAND_PROPERTY "persist.vendor.camera.talkman.re16.antiband"
 #define TALKMAN_ANTIBAND_MODE_OFFSET 0x14u
 #define TALKMAN_ANTIBAND_INHIBIT_OFFSET 0xa8u
 
-/* "50" -> 1, "60" -> 2, anything else (including "0" and unset) -> 0. */
-static inline uint32_t talkman_antiband_mode(const char *value){
+/* The 50 codes at 0x5de930. */
+static const uint16_t talkman_antiband_60hz[50]={
+ 302,310,311,312,313,314,315,316,330,334,338,344,346,348,350,354,356,363,364,365,368,370,372,374,376,
+ 420,450,466,515,534,544,547,550,551,552,618,702,704,706,708,710,712,714,716,724,732,734,738,740,746};
+/* gsm.*.numeric: "26003", ",26003" (second slot only) or "" -> country code or 0. */
+static inline unsigned talkman_antiband_mcc(const char *numeric){
+ while(*numeric==',')++numeric;
+ unsigned mcc=0;
+ for(unsigned i=0;i<5;++i){
+  if(numeric[i]<'0'||numeric[i]>'9')return 0;
+  if(i<3)mcc=mcc*10u+(unsigned)(numeric[i]-'0');
+ }
+ return mcc;
+}
+static inline uint32_t talkman_antiband_country(const char *network,const char *sim){
+ unsigned mcc=talkman_antiband_mcc(network);
+ if(!mcc)mcc=talkman_antiband_mcc(sim);
+ for(unsigned i=0;i<sizeof(talkman_antiband_60hz)/sizeof(talkman_antiband_60hz[0]);++i)
+  if(talkman_antiband_60hz[i]==mcc)return 2;
+ return 1;
+}
+/* "50" -> 1, "60" -> 2, unset -> by country, anything else (including "0") -> 0. */
+static inline uint32_t talkman_antiband_mode(const char *value,const char *network,const char *sim){
+ if(!*value)return talkman_antiband_country(network,sim);
  if(!strcmp(value,"50"))return 1;
  if(!strcmp(value,"60"))return 2;
  return 0;

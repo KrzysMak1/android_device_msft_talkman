@@ -82,8 +82,7 @@ def run(front, workdir):
     for hz in (None, '50', '60'):
         for level in LEVELS:
             cam = Cam(front, workdir)
-            if hz:
-                cam.h.props[PROP] = hz
+            cam.h.props[PROP] = hz or '0'
             table[hz, level] = out = cam.settle(level)
             word, inhibit = cam.settings_word()
             if hz:
@@ -109,10 +108,15 @@ def run(front, workdir):
         cam.h.props[PROP] = value
         out = cam.settle(20)
         word, inhibit = cam.settings_word()
-        check((word, inhibit) == {'': (0, 1), '0': (0, 1), '50': (1, 0), '60': (2, 0)}[value],
+        check((word, inhibit) == {'': (1, 0), '0': (0, 1), '50': (1, 0), '60': (2, 0)}[value],
               f'{name} toggle to {value!r}: {word} {inhibit}')
         if value in ('50', '60'):
             check(on_grid(out['us'], value), f'{name} toggle to {value}: {out["us"]}')
+    for network, sim, expected in (('26003', '', 1), ('310260', '26003', 2), ('', '44010', 1), ('', '45005', 2)):
+        cam.h.props.update({PROP: '', 'gsm.operator.numeric': network, 'gsm.sim.operator.numeric': sim})
+        cam.settle(20)
+        check(cam.settings_word() == (expected, 0), f'{name} country {network!r}/{sim!r}: {cam.settings_word()}')
+    cam.h.props[PROP] = '50'
     held = cam.settle(20)
     locked = cam.frame(200, locked=1)
     check((locked['us'], locked['ag'], locked['dg']) == (held['us'], held['ag'], held['dg']),

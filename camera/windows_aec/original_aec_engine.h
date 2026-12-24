@@ -183,11 +183,15 @@ static uint32_t original_bracketing_requested(void){
  if(m==10&&original_re16_richon_enabled())return 10;
  return m<=9?m:1;
 }
-/* re16.antiband, read on every AE pass so that it can change during a stream. */
+/* re16.antiband and the country, read on every AE pass so that they can change during a stream. */
 static void original_antiband_frame(struct original_aec_engine *e){
- char value[PROP_VALUE_MAX]={0};
+ char value[PROP_VALUE_MAX]={0},network[PROP_VALUE_MAX]={0},sim[PROP_VALUE_MAX]={0};
  __system_property_get(TALKMAN_ANTIBAND_PROPERTY,value);
- const uint32_t mode=talkman_antiband_mode(value);
+ if(!*value){
+  __system_property_get("gsm.operator.numeric",network);
+  __system_property_get("gsm.sim.operator.numeric",sim);
+ }
+ const uint32_t mode=talkman_antiband_mode(value,network,sim);
  talkman_antiband_apply(&e->antiband,(uint8_t *)e->wb.settings,mode);
  if(mode!=e->antiband_logged){
   e->antiband_logged=mode;
