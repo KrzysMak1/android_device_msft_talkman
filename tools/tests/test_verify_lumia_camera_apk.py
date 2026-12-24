@@ -33,7 +33,7 @@ SIGN=(
 def badging(version=9670,min_sdk=24,target=36,package='org.lineageos.lumiacamera'):
     return (f"package: name='{package}' versionCode='{version}' versionName='neutral' "
             "platformBuildVersionName='16' compileSdkVersion='36'\n"
-            f"sdkVersion:'{min_sdk}'\ntargetSdkVersion:'{target}'\n"
+            f"minSdkVersion:'{min_sdk}'\ntargetSdkVersion:'{target}'\n"
             "application-label:'neutral'\n")
 
 class APKVerifyNeutral(unittest.TestCase):
@@ -95,14 +95,14 @@ class APKVerifyNeutral(unittest.TestCase):
             base.replace("name='org.lineageos.lumiacamera'","name='org.lineageos.lumiacamera' name='other'"),
             base.replace("versionCode='9670'","versionCode=9670"),
             base.replace("versionName='neutral'",''),
-            base.replace("sdkVersion:'24'","sdkVersion:'Q'"),
+            base.replace("minSdkVersion:'24'","minSdkVersion:'Q'"),
             base.replace("targetSdkVersion:'36'","targetSdkVersion:'-1'"),
-            base+"sdkVersion:'24'\n",
+            base+"minSdkVersion:'24'\n",
             base+"targetSdkVersion:'36'\n",
             base.replace("versionName='neutral'","versionName='neutral' split='config.arm'"),
             base+"maxSdkVersion:'36'\nmaxSdkVersion:'37'\n",
             base+"application-debuggable\napplication-debuggable\n",
-            base+"sdkVersion : '24'\n",
+            base+"minSdkVersion : '24'\n",
             base+"package : name='org.lineageos.lumiacamera'\n",
             base+"WARNING: neutral badging warning\n",
             base.replace("versionName='neutral'","versionName='neutral' versionCodeMajor='1'"),
@@ -140,7 +140,7 @@ class APKVerifyNeutral(unittest.TestCase):
         self.assertEqual(meta.version,9670)
         self.assertEqual(cert,CERT)
         self.assertEqual(run.call_args_list,[
-            mock.call([str(sign),'verify','--verbose','--print-certs','-Werr',str(apk)]),
+            mock.call([str(sign),'-J-enable-native-access=ALL-UNNAMED','verify','--verbose','--print-certs','-Werr',str(apk)]),
             mock.call([str(aapt),'dump','badging',str(apk)])])
 
     def test_command_status_stderr_timeout_and_execution_contract(self):
