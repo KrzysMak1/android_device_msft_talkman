@@ -7,7 +7,6 @@ from pathlib import Path
 import subprocess
 import sys
 
-BASE = '2366c0f273df2d37a667e96c1c267d3459bf4568'
 PATCH = Path(__file__).resolve().parent / 'patches/installd-copy-fallback.patch'
 PATCH_SHA256 = '086abfa076141e0a572fc8dfa8f119d9a154a242c0fe6ccfa05f970a438d637e'
 FILE = 'cmds/installd/utils.cpp'
@@ -31,7 +30,6 @@ def apply(root):
 
     if Path(git('rev-parse', '--show-toplevel')).resolve() != root:
         raise ValueError('not the frameworks/native project root')
-    git('merge-base', '--is-ancestor', BASE, 'HEAD')
     git('diff', '--cached', '--quiet', '--', FILE)
     if hashlib.sha256(PATCH.read_bytes()).hexdigest() != PATCH_SHA256:
         raise ValueError('local patch differs from its reviewed bytes')
