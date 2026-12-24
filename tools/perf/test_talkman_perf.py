@@ -375,6 +375,43 @@ class IdleTest(Base):
         self.assertIn("no baseline", text)
 
 
+class MemoryValidityTest(unittest.TestCase):
+    def entry(self, apps=None, first=2, checked=2):
+        return {"apps": apps or {"settings": "a/.A", "gallery": "b/.B"},
+                "memory": {"apps": 2, "first_pass_checked": first,
+                           "checked": checked, "alive": checked}}
+
+    def test_requires_matching_complete_workload(self):
+        a = self.entry()
+        self.assertTrue(tp.memory_comparable([a], [self.entry()]))
+        self.assertFalse(tp.memory_comparable([a], [self.entry(first=1)]))
+        self.assertFalse(tp.memory_comparable([a], [self.entry(checked=1)]))
+        self.assertFalse(tp.memory_comparable([a], [self.entry(
+            {"settings": "a/.A", "gallery": "c/.C"})]))
+        self.assertFalse(tp.memory_comparable([a], [self.entry(
+            {"gallery": "b/.B", "settings": "a/.A"})]))
+        legacy = self.entry()
+        del legacy["memory"]["first_pass_checked"]
+        self.assertFalse(tp.memory_comparable([a], [legacy]))
+        self.assertFalse(tp.memory_comparable([], [a]))
+
+    def test_incomplete_launch_and_reset_not_counted(self):
+        adb = mock.Mock()
+        adb.sh.return_value = "123"
+        launches = [{"total": 10, "state": "COLD"},
+                    {"total": 10, "state": tp.NA}]
+        with mock.patch.object(tp, "am_start", side_effect=launches), \
+             mock.patch.object(tp, "memory_counters", side_effect=[
+                 ({"pgmajfault": 20, "pswpin": 2}, {}),
+                 ({"pgmajfault": 5, "pswpin": 3}, {})]), \
+             mock.patch.object(tp.time, "sleep"):
+            m = tp.memory_load(adb, {"settings": "a/.A"})
+        self.assertEqual(m["first_pass_checked"], 1)
+        self.assertEqual(m["checked"], 0)
+        self.assertIsNone(m["alive"])
+        self.assertEqual(m["vmstat"], {"pswpin": 1})
+
+
 class CompareTest(Base):
     def make(self, label, values):
         d = self.dir / "results"
@@ -394,11 +431,68 @@ class CompareTest(Base):
         self.assertEqual(code, 0, text)
         return [l for l in text.split("\n") if "settings median" in l][0]
 
+    def test_compare_memory_only_for_matching_workloads(self):
+        for label in ("a", "b"):
+            self.make(label, [500, 510, 520])
+            path = self.dir / "results" / (label + ".json")
+            data = json.loads(path.read_text())
+            for row in data["bench"]:
+                row["apps"] = {"settings": "a/.A"}
+                row["memory"] = {"apps": 1, "checked": 1,
+                                 "first_pass_checked": 1, "alive": 1}
+            path.write_text(json.dumps(data))
+        code, text = self.run_tool("compare", "a", "b")
+        self.assertEqual(code, 0, text)
+        self.assertIn("apps alive on return", text)
+        path = self.dir / "results" / "b.json"
+        data = json.loads(path.read_text())
+        data["bench"][0]["apps"] = {"settings": "b/.B"}
+        path.write_text(json.dumps(data))
+        code, text = self.run_tool("compare", "a", "b")
+        self.assertEqual(code, 0, text)
+        self.assertNotIn("apps alive on return", text)
+        self.assertIn("memory metrics omitted", text)
+        self.assertIn("cold start settings", text)
+
     def test_verdicts(self):
         self.assertIn("B better", self.row([500, 510, 520], [400, 410, 420]))
         self.assertIn("B worse", self.row([400, 410, 420], [500, 510, 520]))
         self.assertIn("no clear difference", self.row([500, 510, 520], [490, 505, 530]))
         self.assertIn("too few rounds", self.row([500], [100]))
+
+
+    def test_idle_comparison_ignores_invalid_current(self):
+        def make(label, runs):
+            d = self.dir / "results"
+            d.mkdir(exist_ok=True)
+            (d / (label + ".json")).write_text(json.dumps(
+                {"label": label, "bench": [], "idle": runs}))
+
+        normal = {"hours": 2.0, "mA": 100.0, "warnings": [],
+                  "awake_pct": 10.0, "wakeup_count": 100}
+        make("a", [dict(normal) for _ in range(3)])
+        invalid = [
+            dict(normal, mA=-10.0, warnings=["charge went UP: it was charging, mA is not valid"]),
+            dict(normal, mA=20.0, warnings=["battery was charging at the baseline"]),
+            dict(normal, mA=30.0, warnings=["started near full: the gauge resets its counter in constant-voltage charging, start at 90 % or less"]),
+            dict(normal, mA=40.0, warnings=["no snapshot at plug-in: end taken now, time on charge unknown (if it was plugged in, mA is too low)"]),
+        ]
+        make("b", invalid + [dict(normal, mA=80.0)])
+        code, text = self.run_tool("compare", "a", "b")
+        self.assertEqual(code, 0, text)
+        current = next(l for l in text.splitlines() if l.startswith("standby mA"))
+        self.assertIn("too few rounds", current)
+        self.assertNotIn("B better", current)
+        self.assertIn("80.0", current)
+        self.assertIn("charge went UP", text)
+        awake = next(l for l in text.splitlines() if l.startswith("standby awake %"))
+        self.assertIn("no clear difference", awake)
+
+    def test_idle_current_legacy_and_valid_runs(self):
+        self.assertEqual(tp.idle_metrics({"mA": 20.0})["standby mA"], (20.0, -1))
+        self.assertEqual(tp.idle_metrics({"mA": -2.0})["standby mA"], (None, -1))
+        self.assertEqual(tp.idle_metrics({"mA": 0.0})["standby mA"], (0.0, -1))
+        self.assertEqual(tp.idle_metrics({"mA": None})["standby mA"], (None, -1))
 
 
 class DeviceScriptTest(Base):

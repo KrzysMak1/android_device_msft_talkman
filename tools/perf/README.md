@@ -81,6 +81,13 @@ One night each is a hint, not proof. Run each three times (same label) and
 `compare` gives a verdict. A large drop in mA together with far fewer events on
 `qmuxd_port_wl_0` / `smdcntl0` supports the modem explanation.
 
+For `compare`, standby current samples with a charging baseline, rising charge,
+near-full gauge reset risk, or missing plug-in snapshot are excluded from the
+mA verdict (including previously saved runs with these warnings). The raw
+report and warnings are preserved; other standby metrics are not filtered by
+this current-specific rule. The mA sample count may therefore differ from the
+awake-percent sample count.
+
 In the report: `mA` is the average from the coulomb counter; `awake %` is the
 share of time not suspended (boot time minus monotonic time); wakeup sources
 are the difference between the two snapshots. Runs under 1 hour are rough.
@@ -91,3 +98,12 @@ are the difference between the two snapshots. Runs under 1 hour are rough.
 
 No serial number, IMEI, account or network name is stored or printed.
 `results/` is ignored by git.
+
+Memory comparisons require the identical ordered, resolved app components in
+every round and a successful, classified launch of every app on both passes.
+Older results without first-pass validation, missing launch states, and
+different app sets are retained on disk but excluded from memory verdicts.
+Re-run matching workloads rather than interpreting unequal survival counts as
+a zram improvement. A decreasing VM counter is omitted rather than interpreted
+as a negative number of faults or stalls. Other benchmark comparisons are
+unchanged. This is a measurement-quality fix, not a change to memory tunables.
