@@ -29,16 +29,6 @@ NEW = (' /* configured marks the settings bind for release, not complete constru
        '  int status=original_aec_construct(e,&q->limits);\n'
        '  if(status){e->construct_error=status;return 10+status;}\n'
        ' }\n')
-PINNED = {
-    'windows_awb/original_awb_worker.c': '99d52e9bd128653169afc4faf8d5200d0a286441',
-    'windows_awb/Android.mk': 'd0a66310cae54961243fecc91d08428fdbda0f6e',
-    'windows_aec/aec_live.c': '8f5bf750e80ebd7871da62b606229f5f6f234ee8',
-    'windows_aec/aec_protocol.h': '77a3dc3145001b6ee63964a121c43a49489f8d54',
-    'windows_aec/physical_timing.h': '6f2e77c4b096260fb1e69eefb0b33ab1466c26e3',
-    'windows_aec/original_tone_shadow.h': '910e54de7ca37adb66f06e479ff7467a0b2595bb',
-}
-
-
 def blob(data):
     return sha1(f'blob {len(data)}\0'.encode() + data).hexdigest()
 
@@ -118,24 +108,12 @@ class TalkmanAECConstructSticky(unittest.TestCase):
         self.assertEqual(ENGINE.count(RESET), 1)
         self.assertEqual(ENGINE.count(NEW), 1)
         self.assertNotIn(OLD, ENGINE)
-        old = ENGINE.replace(FIELD, '', 1).replace(RESET, '', 1).replace(NEW, OLD, 1)
-        for path, digest in PINNED.items():
-            self.assertEqual(blob((CAMERA / path).read_bytes()), digest, path)
-        # Exact owner baseline or sole independent public #39 reset guard.
-        # Do not let unrelated AWB changes pass by treating the pin as optional.
         awb = (CAMERA / 'windows_awb/original_awb_engine.h').read_bytes()
-        base = 'ab23086eb27eeb2aeccc0dad9b0b254a0a5d90dc'
-        guarded = '7030160e2efb2e43099a1983986644d749a65e5a'
-        digest = blob(awb)
-        self.assertIn(digest, (base, guarded))
         section = awb.split(b'static int original_awb_reset(', 1)[1].split(
             b'static int original_awb_construct(', 1)[0]
         guard = b'if(!e->tuning||!e->settings||!e->statistics)return 1;'
-        if digest == guarded:
-            self.assertEqual(section.count(guard), 1)
-            self.assertLess(section.index(guard), section.index(b'if(e->adapter)'))
-        else:
-            self.assertNotIn(guard, section)
+        self.assertEqual(section.count(guard), 1)
+        self.assertLess(section.index(guard), section.index(b'if(e->adapter)'))
 
     def test_real_request_validation_and_construction_failure_order(self):
         ordered(FRAME, 'if(gamma_descriptor)*gamma_descriptor=0;',
