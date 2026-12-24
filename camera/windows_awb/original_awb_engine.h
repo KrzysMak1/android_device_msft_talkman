@@ -21,6 +21,8 @@ static int original_facemap_enabled(void){
  return !(value[0]=='0'&&!value[1]);
 }
 static int original_awb_reset(struct original_awb_engine *e){
+ /* Tuning can survive a failed construct without settings or statistics. */
+ if(!e->tuning||!e->settings||!e->statistics)return 1;
  if(e->adapter){FN(f1,0x497354)(e->adapter);pool_free((void *)e->adapter);e->adapter=0;}
  uint32_t cfg[16]={0};((uint16_t *)cfg)[6]=64;((uint16_t *)cfg)[7]=48;uintptr_t t=e->tuning;
  e->adapter=FN(f6,0x497048)(t+0x9c,t+0x2f4,t+0x30c,t+0x4f8,t+0x500,(uintptr_t)cfg);
