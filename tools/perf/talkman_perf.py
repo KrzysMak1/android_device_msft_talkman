@@ -462,7 +462,9 @@ def ui_frames(adb, apps, launcher, iterations):
         print("  ui %-9s %4d frames, p50 %s p90 %s p95 %s ms, >16.7 ms %s %%" % (
             name, s["frames"], fmt(s["p50"]), fmt(s["p90"]), fmt(s["p95"]),
             fmt(s["over16_pct"])))
-    return result
+    workload = {"iterations": iterations, "size": [w, h] if m else None,
+                "launcher": launcher, "settings": apps.get("settings")}
+    return result, workload
 
 
 # --------------------------------------------------------------- memory load
@@ -626,7 +628,8 @@ def cmd_bench(args, adb):
                      "state": state, "cooling": cool, "notes": notes,
                      "apps": apps, "before": read_env(adb)}
             entry["launch"] = cold_starts(adb, apps, args.launches)
-            entry["ui"] = ui_frames(adb, apps, launcher, args.ui_iterations)
+            entry["ui"], entry["ui_workload"] = ui_frames(
+                adb, apps, launcher, args.ui_iterations)
             entry["memory"] = memory_load(adb, apps)
             entry["after"] = read_env(adb)
             limits = entry["before"]["limits"] + entry["after"]["limits"]
@@ -954,6 +957,23 @@ def compare_rows(entries_a, entries_b, extract):
     return rows
 
 
+def ui_workload_warning(entries):
+    """Only compare UI metrics collected with matching recorded workloads."""
+    seen = []
+    for entry in entries:
+        if not any(v.get(k) is not None for v in entry.get("ui", {}).values()
+                   for k in ("p50", "p90", "p95", "over16_pct")):
+            continue
+        w = entry.get("ui_workload")
+        if (not isinstance(w, dict) or not w.get("size") or
+                not w.get("iterations") or not w.get("launcher") or "settings" not in w):
+            return "UI workload unverified"
+        seen.append(w)
+    if seen and any(w != seen[0] for w in seen[1:]):
+        return "different UI workloads"
+    return None
+
+
 def cmd_compare(args, adb):
     a = load_label(args, args.a, True)
     b = load_label(args, args.b, True)
@@ -968,7 +988,10 @@ def cmd_compare(args, adb):
         raise Fail("nothing to compare")
     print("%-34s %14s %3s %14s %3s %14s  %s" % (
         "metric", "A", "n", "B", "n", "B - A", "verdict"))
+    ui_warning = ui_workload_warning(a["bench"] + b["bench"])
     for key, ma, na, mb, nb, diff, v in rows:
+        if key.startswith("ui ") and na and nb and ui_warning:
+            v = ui_warning
         print("%-34s %14s %3d %14s %3d %14s  %s" % (
             key, fmt(ma), na, fmt(mb), nb, fmt(diff), v))
     for name, data in ((args.a, a), (args.b, b)):

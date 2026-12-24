@@ -217,6 +217,10 @@ class BenchTest(Base):
         self.assertEqual(r["launch"]["camera"], {"times": [500, 500], "median": 500, "p90": 500})
         self.assertEqual(r["ui"]["settings"]["over16_pct"], 25.0)
         self.assertEqual(r["ui"]["settings"]["p90"], 20.0)
+        self.assertEqual(r["ui"]["settings"]["p95"], 20.0)
+        self.assertEqual(r["ui_workload"], {
+            "iterations": 1, "size": [1440, 2560],
+            "launcher": "com.android.launcher3", "settings": "com.android.settings/.Settings"})
         self.assertEqual(r["memory"]["vmstat"], {"allocstall": 0, "pgmajfault": 0,
                          "pswpin": 0, "pswpout": 0, "pgscan_direct": 0})
         self.assertEqual(r["memory"]["zram"]["compr_bytes"], 400000)
@@ -493,6 +497,38 @@ class CompareTest(Base):
         self.assertEqual(tp.idle_metrics({"mA": -2.0})["standby mA"], (None, -1))
         self.assertEqual(tp.idle_metrics({"mA": 0.0})["standby mA"], (0.0, -1))
         self.assertEqual(tp.idle_metrics({"mA": None})["standby mA"], (None, -1))
+
+    def test_ui_comparison_requires_matching_workloads(self):
+        def make(label, workload, value):
+            d = self.dir / "results"
+            d.mkdir(exist_ok=True)
+            rounds = [{"launch": {"settings": {"median": value}},
+                       "ui": {"settings": {"p95": value}}, "memory": {},
+                       "cooling": {"status": "ok"},
+                       "state": {"nodes": {}, "props": {}},
+                       "before": {"limits": []}, "after": {"limits": []}}
+                      for _ in range(3)]
+            if workload is not None:
+                for r in rounds:
+                    r["ui_workload"] = workload
+            (d / (label + ".json")).write_text(json.dumps(
+                {"label": label, "bench": rounds, "idle": []}))
+        w = {"iterations": 3, "size": [1440, 2560],
+             "launcher": "com.android.launcher3", "settings": "com.android.settings/.Settings"}
+        make("a", w, 20.0)
+        for workload, expected in (
+                (dict(w, iterations=1), "different UI workloads"),
+                (dict(w, size=[1080, 1920]), "different UI workloads"),
+                (dict(w, launcher="com.other.launcher"), "different UI workloads"),
+                (dict(w, size=None), "UI workload unverified"),
+                (None, "UI workload unverified"), (w, "B better")):
+            make("b", workload, 10.0)
+            code, text = self.run_tool("compare", "a", "b")
+            self.assertEqual(code, 0, text)
+            ui = next(l for l in text.splitlines() if l.startswith("ui settings p95"))
+            self.assertIn(expected, ui)
+            cold = next(l for l in text.splitlines() if l.startswith("cold start settings median"))
+            self.assertIn("B better", cold)
 
 
 class DeviceScriptTest(Base):
