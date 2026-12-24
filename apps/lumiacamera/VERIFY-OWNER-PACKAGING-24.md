@@ -43,8 +43,9 @@ to the LineageOS 24 Clark product, not Angler or a presumed 19.1 layout.
 4. From the unchanged original verifier checkout, rerun the original
    owner APK verifier against the **actual installed staging APK** at
    `<PRODUCT_OUT>/system/app/AparatLumia/AparatLumia.apk` (candidate
-   argument), the original APK (existing argument), and your genuine SDK
-   tools. Require the same actual qualified hash, app ID, version and
+   argument), the original APK (existing argument), the **same unchanged
+   reviewed app/src/main/AndroidManifest.xml** (`--candidate-manifest`),
+   and your genuine SDK tools. Require the same actual qualified hash, app ID, version and
    signer. Neither tool repairs or re-signs APKs.
 
 The packaging check expects one evaluated `AparatLumia` APPS module in
