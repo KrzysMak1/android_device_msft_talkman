@@ -326,6 +326,8 @@ private:
         camera3_stream_t *stream;
         // Buffer handle
         buffer_handle_t *buffer;
+        // Frame length asked for (exposure or frame duration)
+        int64_t frame_ns;
     } PendingBufferInfo;
 
     typedef struct {
@@ -352,6 +354,22 @@ private:
     pthread_cond_t mRequestCond;
     int mPendingRequest;
     bool mWokenUpByDaemon;
+    // X4: the daemon sometimes keeps the last preview buffer when requests stop.
+    static void *rescueRoutine(void *data);
+    void rescueLostBuffers();
+    pthread_t mRescueThread;
+    bool mRescueRunning = false;           // thread exists
+    pthread_mutex_t mRescueStopLock = PTHREAD_MUTEX_INITIALIZER;
+    pthread_cond_t mRescueStopCond = PTHREAD_COND_INITIALIZER;
+    bool mRescueStop = false;              // guarded by mRescueStopLock
+    // Held while the rescue restarts the streams; taken before mMutex.
+    pthread_mutex_t mRescueLock = PTHREAD_MUTEX_INITIALIZER;
+    // Guarded by mMutex.
+    bool mRescueArmed = false;             // an image buffer came back since the stream start
+    bool mRescueActive = false;            // streams are being restarted, requests wait
+    pthread_cond_t mRescueDone = PTHREAD_COND_INITIALIZER;
+    uint64_t mRescueActivityUs = 0;        // last request, image buffer or finished request
+    int64_t mRescueFrameNs = 0;            // longer of exposure and frame duration, last settings
     int32_t mCurrentRequestId;
     cam_stream_size_info_t mStreamConfigInfo;
 

@@ -453,6 +453,14 @@ QCamera3HardwareInterface::QCamera3HardwareInterface(uint32_t cameraId,
 QCamera3HardwareInterface::~QCamera3HardwareInterface()
 {
     CDBG("%s: E", __func__);
+    if (mRescueRunning) {
+        pthread_mutex_lock(&mRescueStopLock);
+        mRescueStop = true;
+        pthread_cond_signal(&mRescueStopCond);
+        pthread_mutex_unlock(&mRescueStopLock);
+        pthread_join(mRescueThread, NULL);
+        mRescueRunning = false;
+    }
     /* We need to stop all streams before deleting any stream */
 
 
@@ -1134,6 +1142,19 @@ int QCamera3HardwareInterface::configureStreams(
         }
     }
 
+    float eisMargin = margin_index < 0 ? 0.f :
+            gCamCapability[mCameraId]->supported_is_type_margins[margin_index];
+    /* X4: this liboemcamera fills cam_capability_t only up to no_per_frame_control_support
+     * (0x282c) and never writes the IS types that follow, so EIS 2.0 was never reported and
+     * the Clark/Windows video stabiliser could not start. re16.eiscap=1 (default 0) states
+     * it for the rear camera; 10 % is the margin of the Clark scaler and of Windows. */
+    char eiscap[PROPERTY_VALUE_MAX];
+    property_get("persist.vendor.camera.talkman.re16.eiscap", eiscap, "0");
+    if (!eisSupported && mCameraId == 0 && !strcmp(eiscap, "1")) {
+        eisSupported = true;
+        eisMargin = 0.1f;
+    }
+
     count = CAM_OPT_STAB_MAX;
     count = MIN(gCamCapability[mCameraId]->optical_stab_modes_count, count);
     for (size_t i = 0; i < count; i++) {
@@ -1146,10 +1167,10 @@ int QCamera3HardwareInterface::configureStreams(
     if (eisSupported) {
         maxEisWidth = (uint32_t)
             ((gCamCapability[mCameraId]->active_array_size.width * 1.0) /
-            (1+ gCamCapability[mCameraId]->supported_is_type_margins[margin_index]));
+            (1+ eisMargin));
          maxEisHeight = (uint32_t)
             ((gCamCapability[mCameraId]->active_array_size.height * 1.0) /
-            (1+ gCamCapability[mCameraId]->supported_is_type_margins[margin_index]));
+            (1+ eisMargin));
     }
 
     /* EIS setprop control */
@@ -1754,8 +1775,7 @@ int QCamera3HardwareInterface::configureStreams(
                 " clarkTrial=%d eisCap=%d margin=%f",
                 mCameraId, wineisVideoWidth, wineisVideoHeight,
                 fullHd ? "2112x1188" : hd ? "1408x792" : "unsupported",
-                clarkTrial, eisSupported, margin_index < 0 ? 0.f :
-                    gCamCapability[mCameraId]->supported_is_type_margins[margin_index]);
+                clarkTrial, eisSupported, eisMargin);
     }
     //Get min frame duration for this streams configuration
     deriveMinFrameDuration();
@@ -2732,6 +2752,7 @@ int QCamera3HardwareInterface::processCaptureRequest(
     camera3_stream_buffer_t *pInputBuffer;
 
     pthread_mutex_lock(&mMutex);
+    while (mRescueActive) pthread_cond_wait(&mRescueDone, &mMutex);
 
     rc = validateCaptureRequest(request);
     if (rc != NO_ERROR) {
@@ -3202,6 +3223,15 @@ int QCamera3HardwareInterface::processCaptureRequest(
     }
     pendingRequest.capture_intent = mCaptureIntent;
 
+    // Settings are NULL when they repeat: keep the last known frame length.
+    if (request->settings) {
+        camera_metadata_ro_entry_t e;
+        mRescueFrameNs = 0;
+        for (uint32_t tag : {ANDROID_SENSOR_EXPOSURE_TIME, ANDROID_SENSOR_FRAME_DURATION})
+            if (!find_camera_metadata_ro_entry(request->settings, tag, &e) && e.count &&
+                    e.data.i64[0] > mRescueFrameNs)
+                mRescueFrameNs = e.data.i64[0];
+    }
     for (size_t i = 0; i < request->num_output_buffers; i++) {
         RequestedBufferInfo requestedBuf;
         requestedBuf.stream = request->output_buffers[i].stream;
@@ -3210,6 +3240,7 @@ int QCamera3HardwareInterface::processCaptureRequest(
 
         // Add to buffer handle the pending buffers list
         PendingBufferInfo bufferInfo;
+        bufferInfo.frame_ns = mRescueFrameNs;
         bufferInfo.frame_number = frameNumber;
         bufferInfo.buffer = request->output_buffers[i].buffer;
         bufferInfo.stream = request->output_buffers[i].stream;
@@ -3331,6 +3362,7 @@ int QCamera3HardwareInterface::processCaptureRequest(
     }
     //Block on conditional variable
 
+    mRescueActivityUs = talkmanMonotonicUs();
     mPendingRequest++;
     while (mPendingRequest >= MIN_INFLIGHT_REQUESTS) {
         if (!isValidTimeout) {
@@ -3475,7 +3507,9 @@ int QCamera3HardwareInterface::flush()
     pthread_cond_signal(&mRequestCond);
 
     pendingRequestIterator i = mPendingRequestsList.begin();
-    frameNum = i->frame_number;
+    // No pending request: the metadata of every pending buffer was already sent.
+    frameNum = i == mPendingRequestsList.end() ? UINT32_MAX : i->frame_number;
+    mRescueArmed = false;
     CDBG("%s: Oldest frame num on  mPendingRequestsList = %d",
       __func__, frameNum);
 
@@ -3678,6 +3712,74 @@ int QCamera3HardwareInterface::flush()
     return 0;
 }
 
+/* X4: watch for a request that will never finish. After the last request of a
+ * session the daemon can keep one preview buffer until stream-off; the framework
+ * then waits 5 s for the drain and reports a device error ("cannot start camera").
+ * If nothing moved for 1.5 s although buffers came back before, flush() returns the
+ * pending buffers as errors and restarts the streams. Not a Windows behaviour. */
+void *QCamera3HardwareInterface::rescueRoutine(void *data)
+{
+    auto *hw = static_cast<QCamera3HardwareInterface *>(data);
+    pthread_mutex_lock(&hw->mRescueStopLock);
+    while (!hw->mRescueStop) {
+        struct timespec ts;
+        clock_gettime(CLOCK_REALTIME, &ts);
+        ts.tv_nsec += 250000000;
+        if (ts.tv_nsec >= 1000000000) { ts.tv_sec++; ts.tv_nsec -= 1000000000; }
+        pthread_cond_timedwait(&hw->mRescueStopCond, &hw->mRescueStopLock, &ts);
+        if (hw->mRescueStop) break;
+        pthread_mutex_unlock(&hw->mRescueStopLock);
+        hw->rescueLostBuffers();
+        pthread_mutex_lock(&hw->mRescueStopLock);
+    }
+    pthread_mutex_unlock(&hw->mRescueStopLock);
+    return NULL;
+}
+
+void QCamera3HardwareInterface::rescueLostBuffers()
+{
+    // configureStreams() or a framework flush is running: they clean up themselves.
+    if (pthread_mutex_trylock(&mRescueLock)) return;
+    pthread_mutex_lock(&mMutex);
+    const uint64_t idle = talkmanMonotonicUs() - mRescueActivityUs;
+    bool lost = mRescueArmed && !mFlush && !mPendingBuffersMap.mPendingBufferList.empty();
+    int64_t longestNs = 0;
+    uint32_t frame = 0;
+    for (List<PendingBufferInfo>::iterator k = mPendingBuffersMap.mPendingBufferList.begin();
+            lost && k != mPendingBuffersMap.mPendingBufferList.end(); k++) {
+        // Photos and RAW may take long: leave them to the framework.
+        if (k->stream->format != HAL_PIXEL_FORMAT_IMPLEMENTATION_DEFINED ||
+                k->stream->stream_type != CAMERA3_STREAM_OUTPUT)
+            lost = false;
+        frame = k->frame_number;
+        if (k->frame_ns > longestNs) longestNs = k->frame_ns;
+    }
+    if (idle <= 1500000u + uint64_t(longestNs / 1000) * 3) lost = false;
+    const uint32_t count = mPendingBuffersMap.num_buffers;
+    mRescueActive = lost;
+    pthread_mutex_unlock(&mMutex);
+    int rc = 0;
+    if (lost) {
+        ALOGW("RE16_RESCUE camera=%u buffers=%u lastFrame=%u idleUs=%llu",
+                mCameraId, count, frame, (unsigned long long)idle);
+        rc = flush();
+        pthread_mutex_lock(&mMutex);
+        mRescueActive = false;
+        pthread_cond_broadcast(&mRescueDone);
+        pthread_mutex_unlock(&mMutex);
+    }
+    pthread_mutex_unlock(&mRescueLock);
+    // Without mRescueLock: the framework may hold its lock in configure_streams().
+    if (rc) {
+        ALOGE("RE16_RESCUE restart failed rc=%d", rc);
+        camera3_notify_msg_t msg;
+        memset(&msg, 0, sizeof(msg));
+        msg.type = CAMERA3_MSG_ERROR;
+        msg.message.error.error_code = CAMERA3_MSG_ERROR_DEVICE;
+        mCallbackOps->notify(mCallbackOps, &msg);
+    }
+}
+
 /*===========================================================================
  * FUNCTION   : captureResultCb
  *
@@ -3695,10 +3797,15 @@ void QCamera3HardwareInterface::captureResultCb(mm_camera_super_buf_t *metadata_
                 camera3_stream_buffer_t *buffer, uint32_t frame_number)
 {
     pthread_mutex_lock(&mMutex);
+    // SOF-only metadata keeps coming while a buffer is lost: it is not progress.
+    const size_t pendingRequests = mPendingRequestsList.size();
     if (metadata_buf)
         handleMetadataWithLock(metadata_buf);
     else
         handleBufferWithLock(buffer, frame_number);
+    if (!metadata_buf) mRescueArmed = true;
+    if (!metadata_buf || mPendingRequestsList.size() != pendingRequests)
+        mRescueActivityUs = talkmanMonotonicUs();
     pthread_mutex_unlock(&mMutex);
     return;
 }
@@ -8298,7 +8405,17 @@ int QCamera3HardwareInterface::configure_streams(
         ALOGE("%s: NULL camera device", __func__);
         return -ENODEV;
     }
+    pthread_mutex_lock(&hw->mRescueLock);
     int rc = hw->configureStreams(stream_list);
+    pthread_mutex_lock(&hw->mMutex);
+    hw->mRescueArmed = false;
+    hw->mRescueFrameNs = 0;
+    pthread_mutex_unlock(&hw->mMutex);
+    char rescue[PROPERTY_VALUE_MAX];
+    property_get("persist.vendor.camera.talkman.re16.rescue", rescue, "1");
+    if (!hw->mRescueRunning && strcmp(rescue, "0"))
+        hw->mRescueRunning = !pthread_create(&hw->mRescueThread, NULL, rescueRoutine, hw);
+    pthread_mutex_unlock(&hw->mRescueLock);
     CDBG("%s: X", __func__);
     return rc;
 }
@@ -8416,7 +8533,9 @@ int QCamera3HardwareInterface::flush(
         return -EINVAL;
     }
 
+    pthread_mutex_lock(&hw->mRescueLock);
     rc = hw->flush();
+    pthread_mutex_unlock(&hw->mRescueLock);
     CDBG("%s: X", __func__);
     return rc;
 }

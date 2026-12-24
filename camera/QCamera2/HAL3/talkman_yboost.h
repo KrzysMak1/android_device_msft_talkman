@@ -3,6 +3,8 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
+#include "talkman_blockread.h"
 #include "../../windows_color/windows_saturation.h"
 
 #define TALKMAN_YBOOST_PROP "persist.vendor.camera.talkman.re16.yboost"
@@ -10,7 +12,7 @@
 // One cache per output stream. NV12 pairs are indexed in Cb,Cr byte order.
 class TalkmanYBoost {
     struct Pair { uint8_t u, v; };
-    Pair table[65536];
+    union { Pair table[65536]; uint16_t table16[65536]; };
     unsigned lastStrength = 0, lastSkin = 0;
     float lastSat = 0;
 
@@ -56,12 +58,19 @@ public:
             lastSkin = skin;
             lastSat = sat;
         }
+        // Little endian: the pair read as one number is Cb + 256*Cr, the table index.
+        static_assert(sizeof(Pair) == 2 && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__, "NV12 pair");
+        alignas(64) uint16_t block[960];
+        const uint16_t *lookup = table16;
         for (unsigned j=0; j<h/2; ++j) {
             uint8_t *row = uv + size_t(j)*stride;
-            for (unsigned i=0; i<w; i+=2) {
-                Pair p = table[row[i]+256*row[i+1]];
-                row[i] = p.u;
-                row[i+1] = p.v;
+            // Video buffers are mapped uncached: single byte reads there cost most
+            // of a frame period. Move whole blocks, look up in cached memory.
+            for (unsigned i=0; i<w; i+=sizeof(block)) {
+                const unsigned n = w-i < sizeof(block) ? w-i : unsigned(sizeof(block));
+                talkman_block_read(block, row+i, n);
+                for (unsigned k=0; k<n/2; ++k) block[k] = lookup[block[k]];
+                memcpy(row+i, block, n);
             }
         }
         return true;

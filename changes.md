@@ -4,10 +4,15 @@ This file is a description of the tree. It is not a procedure.
 
 Purpose, Progress, and differences compared to the community repository stay in [`README.md`](README.md).
 
-### Known bugs found in video (2026-12-24, not fixed)
+### Rear video frame rate, lost preview buffer (2026-12-24, installed on a phone)
 
-- Rear 1080p video in a dim room has about 18 frames per second: groups of five frames, then a gap of 130 to 230 ms. The files from before and after the 24 December changes gave the same result (18.0 fps, 26 and 25 gaps), so those changes did not cause it. Cause unknown.
-- The Windows video stabiliser code rejects every frame (`WINEIS_WARP ... status=invalid_timing`, 132 of 132, also with the older files): the HAL passes a wall-clock frame time and `talkman_wineis_observer.cpp` expects a monotonic one.
+- Rear 1080p video had about 18 frames per second. Cause: the colour filter (`re16.yboost`) and Clarity run on the CPU for every frame, and the video buffer is mapped uncached and was read byte by byte. The filter now moves 64-byte blocks (`talkman_blockread.h`), and Clarity reads the GPU result through pixel buffers. Measured on one RM-1104: 29.5 and 29.7 fps with one or two gaps of about 70 ms in 5 s; front camera 30.0 fps, no gap. The colour filter gives the same bytes as before; the Clarity preview can differ by 1 of 255 (rarely 2). The recorded file does not contain Clarity.
+- Start of recording: sometimes the camera daemon keeps the last preview buffer when the requests stop. The framework then waits 5 s and reports "cannot start the camera". This was already seen on 13 December; with the faster filter it happened in 2 of 25 starts. **The cause in the daemon is not known.** The HAL now notices that nothing has moved for 1.5 s (longer for long exposures), returns the buffer as an error and restarts the streams (log: `RE16_RESCUE`). Test with a driver that loses one buffer on purpose: 4 of 4 recordings start, without the rescue 0 of 2. `persist.vendor.camera.talkman.re16.rescue=0` turns it off. NOT 1:1 with Windows.
+
+### Video stabiliser (2026-12-24, switch off, never run)
+
+- The Windows video stabiliser has never started: `liboemcamera.so` does not fill the list of stabilisation types, so the HAL sees `eisCap=0`. `re16.eiscap=1` (default 0, rear camera only) fills it in. Before it can be on by default it needs a test with a moving phone: direction of the gyroscope axes, frame edges, `WINEISWARP_APPLY` in the log.
+- The log line `WINEIS_WARP ... status=invalid_timing` comes from an observer that only watches. An earlier version of this file named it as the cause; that was wrong.
 
 ### Cover picture of HDR and flash/no-flash shots (2026-12-23, installed on a phone 2026-12-24, switch off, effect not tested)
 

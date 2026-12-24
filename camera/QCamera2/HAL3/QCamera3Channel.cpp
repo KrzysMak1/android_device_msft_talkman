@@ -630,13 +630,15 @@ void QCamera3RegularChannel::applyYBoost(QCamera3Stream *stream, uint8_t index, 
                    mStreamType == CAM_STREAM_TYPE_VIDEO,applied,inv,clean,cpuLine);
 }
 
-void QCamera3RegularChannel::applyPreviewClarity(QCamera3Stream *stream,
-                                                 uint8_t index, int32_t frame)
+// Returns true if the colour step (applyYBoost) was run as well.
+bool QCamera3RegularChannel::applyPreviewClarity(QCamera3Stream *stream,
+                                                 uint8_t index, int32_t frame, uint32_t driverFrame)
 {
+    bool boosted = false;
     char prop[PROPERTY_VALUE_MAX];
     if (property_get("persist.vendor.camera.talkman.re16.clarity", prop, "0") != 1 ||
         prop[0] != '1' || !mUserData)
-        return;
+        return boosted;
 
     const uint32_t camera = static_cast<QCamera3HardwareInterface *>(mUserData)->cameraId();
     cam_format_t fmt;
@@ -653,14 +655,15 @@ void QCamera3RegularChannel::applyPreviewClarity(QCamera3Stream *stream,
         uint64_t(y.len) + uv.len > (uint64_t)size ||
         uint64_t(uv.stride) * (mHeight/2) > uv.len) {
         if (!mClarityFrames++) ALOGW("RE16_CLARITY skip=layout camera=%u",camera);
-        return;
+        return boosted;
     }
     struct timespec begin, end;
     clock_gettime(CLOCK_MONOTONIC, &begin);
     if (!mClarity) mClarity = new (std::nothrow) TalkmanClarity;
     int inv = mMemory.invalidateCache(index);
     bool applied = !inv && mClarity &&
-        mClarity->apply(base,size,mWidth,mHeight,y.stride,y.len,camera);
+        mClarity->apply(base,size,mWidth,mHeight,y.stride,y.len,camera,
+                        [&] { applyYBoost(stream,index,driverFrame); boosted = true; });
     int clean = applied ? mMemory.cleanInvalidateCache(index) : 0;
     clock_gettime(CLOCK_MONOTONIC, &end);
     if (mClarityFrames++ < 4 || !(mClarityFrames % 120))
@@ -668,6 +671,7 @@ void QCamera3RegularChannel::applyPreviewClarity(QCamera3Stream *stream,
               "grid=72x54 amount=76 inv=%d clean=%d us=%lld",
               camera,frame,mWidth,mHeight,y.stride,applied,inv,clean,
               (end.tv_sec-begin.tv_sec)*1000000LL+(end.tv_nsec-begin.tv_nsec)/1000);
+    return boosted;
 }
 
 /*===========================================================================
@@ -929,11 +933,13 @@ void QCamera3RegularChannel::streamCbRoutine(
     resultBuffer = (buffer_handle_t *)mMemory.getBufferHandle(frameIndex);
     resultFrameNumber = mMemory.getFrameNumber(frameIndex);
     stream->logWineisBuffer(resultFrameNumber, *super_frame->bufs[0]);
+    bool boosted = false;
     if (resultFrameNumber >= 0 && resultBuffer && mStreamType == CAM_STREAM_TYPE_PREVIEW &&
             mCamera3Stream->stream_type == CAMERA3_STREAM_OUTPUT &&
             mCamera3Stream->format == HAL_PIXEL_FORMAT_IMPLEMENTATION_DEFINED)
-        applyPreviewClarity(stream, frameIndex, resultFrameNumber);
-    if (resultFrameNumber >= 0 && resultBuffer &&
+        boosted = applyPreviewClarity(stream, frameIndex, resultFrameNumber,
+                                      super_frame->bufs[0]->frame_idx);
+    if (!boosted && resultFrameNumber >= 0 && resultBuffer &&
             (mStreamType == CAM_STREAM_TYPE_PREVIEW || mStreamType == CAM_STREAM_TYPE_VIDEO) &&
             mCamera3Stream->stream_type == CAMERA3_STREAM_OUTPUT &&
             mCamera3Stream->format == HAL_PIXEL_FORMAT_IMPLEMENTATION_DEFINED)
