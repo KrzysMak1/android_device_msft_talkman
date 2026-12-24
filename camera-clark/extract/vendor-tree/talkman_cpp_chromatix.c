@@ -14,6 +14,7 @@
 #define TALKMAN_CPP_FRONT 0
 #endif
 #include "talkman_cpp_n1_data.h"
+#include "talkman_cpp_n1_knots_data.h"
 
 extern unsigned char talkman_cpp_chromatix_data[0x884c];
 static pthread_once_t init = PTHREAD_ONCE_INIT;
@@ -317,16 +318,32 @@ static void configure_re16_wnr(unsigned char *data, bool keep_trigger)
     }
 }
 
-static void configure_n1_cppdyn(unsigned char *data, bool *asf_out, bool *wnr_out)
+/* A11: 1 = the WNR/TNR rows of cppdyn/tnrwin take their gain knots where the
+ * Windows curves bend (1,3,4,6,8,16) instead of 1,2,4,8,16,32. ASF is not
+ * affected. Has no effect unless cppdyn or tnrwin is 1. */
+static bool re16_cppknots(void)
+{
+    return property_mode("persist.vendor.camera.talkman.re16.cppknots") == 1;
+}
+
+static const char *n1_knots_name(bool windows_knots)
+{
+    return windows_knots ? "1-2.5,3-4,4-6,6-8,8-16,16" : "1,2,4,8,16,32";
+}
+
+static void configure_n1_cppdyn(unsigned char *data, bool windows_knots,
+                                bool *asf_out, bool *wnr_out)
 {
     _Static_assert(sizeof(n1_dyn_asf_rows[0]) == ASF_STRIDE, "N1 ASF row size");
     _Static_assert(sizeof(n1_dyn_wnr_rows[0]) == WNR_STRIDE, "N1 WNR row size");
+    _Static_assert(sizeof(n1k_dyn_wnr_rows) == sizeof(n1_dyn_wnr_rows), "N1 WNR knot table");
     bool do_asf = data[ASF_CONTROL] == 1;
     bool do_wnr = data[WNR_CONTROL] == 1;
     if (do_asf)
         memcpy(data + ASF_ROWS, n1_dyn_asf_rows, sizeof(n1_dyn_asf_rows));
     if (do_wnr)
-        memcpy(data + WNR_ROWS, n1_dyn_wnr_rows, sizeof(n1_dyn_wnr_rows));
+        memcpy(data + WNR_ROWS, windows_knots ? n1k_dyn_wnr_rows : n1_dyn_wnr_rows,
+               sizeof(n1_dyn_wnr_rows));
     *asf_out = do_asf;
     *wnr_out = do_wnr;
 }
@@ -345,11 +362,15 @@ static void configure_n1_tnrwin(unsigned char *data)
         return;
     if (property_mode("persist.vendor.camera.talkman.re16.tnrwin") != 1)
         return;
+    _Static_assert(sizeof(n1k_dyn_tnr_rows) == sizeof(n1_dyn_tnr_rows), "N1 TNR knot table");
+    const bool windows_knots = re16_cppknots();
     data[TNR_CONTROL] = 1;
-    memcpy(data + TNR_ROWS, n1_dyn_tnr_rows, sizeof(n1_dyn_tnr_rows));
+    memcpy(data + TNR_ROWS, windows_knots ? n1k_dyn_tnr_rows : n1_dyn_tnr_rows,
+           sizeof(n1_dyn_tnr_rows));
     __android_log_print(ANDROID_LOG_INFO, "TalkmanCPP",
-        "RE16_TNRWIN sensor=%s role=%s tnr=1 rows=6 knots=1,2,4,8,16,32",
-        TALKMAN_CPP_FRONT ? "0A214001" : "0AEACA05", TALKMAN_CPP_NAME);
+        "RE16_TNRWIN sensor=%s role=%s tnr=1 rows=6 knots=%s",
+        TALKMAN_CPP_FRONT ? "0A214001" : "0AEACA05", TALKMAN_CPP_NAME,
+        n1_knots_name(windows_knots));
 }
 
 static void configure_cpp(void)
@@ -364,12 +385,13 @@ static void configure_cpp(void)
      * and F5 test contract that cpproles=2 is a no-op). */
     if (property_mode("persist.vendor.camera.talkman.re16.cppdyn") == 1) {
         bool dyn_asf = false, dyn_wnr = false;
-        configure_n1_cppdyn(data, &dyn_asf, &dyn_wnr);
+        const bool windows_knots = re16_cppknots();
+        configure_n1_cppdyn(data, windows_knots, &dyn_asf, &dyn_wnr);
         if (dyn_asf || dyn_wnr)
             __android_log_print(ANDROID_LOG_INFO, "TalkmanCPP",
-                "RE16_CPPDYN sensor=%s role=%s asf=%d wnr=%d knots=1,2,4,8,16,32",
+                "RE16_CPPDYN sensor=%s role=%s asf=%d wnr=%d asf_knots=1,2,4,8,16,32 wnr_knots=%s",
                 TALKMAN_CPP_FRONT ? "0A214001" : "0AEACA05",
-                TALKMAN_CPP_NAME, dyn_asf, dyn_wnr);
+                TALKMAN_CPP_NAME, dyn_asf, dyn_wnr, n1_knots_name(windows_knots));
         return;
     }
     if (TALKMAN_CPP_FRONT) {
