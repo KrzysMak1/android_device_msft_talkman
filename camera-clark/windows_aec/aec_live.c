@@ -153,6 +153,30 @@ static int awb_face_enabled(void){
  char value[PROP_VALUE_MAX]={0};
  return __system_property_get("persist.vendor.camera.talkman.re16.awbface",value)==1&&value[0]=='1';
 }
+static int af_face_enabled(unsigned profile){
+ char value[PROP_VALUE_MAX]={0};
+ return !profile&&__system_property_get("persist.vendor.camera.talkman.re16.afface",value)==1&&value[0]=='1';
+}
+/* X1: the selected rear face as sensor pixels {x,y,w,h} for the AF bridge (the mapping of
+ * talkman_front_face_edges without the BG grid). 1 = face, 0 = none, -1 = state busy: the
+ * caller holds the AF bridge mutex, so never block here. */
+EXPORT int talkman_af_face_rect_v1(uint64_t now,uint32_t sensor_w,uint32_t sensor_h,uint32_t rect[4]){
+ if(!rect||pthread_mutex_trylock(&guard))return -1;
+ const struct ae_state *s=state;
+ const struct talkman_face_box *vfe=&s->face_geometry.vfe,*box=&s->face.box;
+ const uint32_t width=s->face_geometry.output_w,height=s->face_geometry.output_h;
+ int valid=s->owner&&s->active&&!s->manual&&s->face.event_us&&now>=s->face.event_us&&
+     now-s->face.event_us<=TALKMAN_FACE_MAX_AGE_US&&width&&height&&vfe->w&&vfe->h&&
+     vfe->x<=sensor_w&&vfe->w<=sensor_w-vfe->x&&vfe->y<=sensor_h&&vfe->h<=sensor_h-vfe->y;
+ if(valid){
+  rect[0]=vfe->x+box->x*vfe->w/width;rect[1]=vfe->y+box->y*vfe->h/height;
+  rect[2]=vfe->x+(box->x+box->w)*vfe->w/width-rect[0];
+  rect[3]=vfe->y+(box->y+box->h)*vfe->h/height-rect[1];
+  valid=rect[2]&&rect[3];
+ }
+ pthread_mutex_unlock(&guard);
+ return valid;
+}
 EXPORT int talkman_windows_aec_face_edges_v1(unsigned profile,uint64_t start,uint32_t session,
  const struct talkman_awb_grid *grid,uint64_t now,uint16_t edges[4]){
  if(profile>1||!grid||!edges||!awb_face_enabled())return 0;
@@ -167,7 +191,7 @@ static void face_update(void *ctx,unsigned type,const void *parameter){
  const uint32_t ll=get32(ctx,0x43b0),vt=get32(ctx,0x43ac),fl=get32(ctx,0x4398);
  unsigned profile=0;
  while(profile<2&&!talkman_timing_mode_valid(profile,ll,vt,fl))++profile;
- if(profile==2||(!face_enabled(profile)&&!awb_face_enabled()))return;
+ if(profile==2||(!face_enabled(profile)&&!awb_face_enabled()&&!af_face_enabled(profile)))return;
  pthread_mutex_lock(&guard);
  struct ae_state *s=state+profile;
  if(s->owner!=ctx||!s->active){pthread_mutex_unlock(&guard);return;}
@@ -360,7 +384,7 @@ EXPORT void talkman_windows_aec_submit_v1(unsigned profile,uint64_t start,uint32
   memcpy(q->reserved,edges,sizeof(edges));
  }
  unsigned face_active=q->version==TALKMAN_AEC_FACE_VERSION;
- if(!use_face&&!awb_face_enabled())s->face=(struct talkman_front_face){0};
+ if(!use_face&&!awb_face_enabled()&&!af_face_enabled(profile))s->face=(struct talkman_front_face){0};
  if(s->face_submitted!=face_active||(face_active&&frame%30==0)){
   s->face_submitted=face_active;
   LOG("WIN_%s_FACE_INPUT profile=%u frame=%u active=%u edges=%u/%u/%u/%u",
