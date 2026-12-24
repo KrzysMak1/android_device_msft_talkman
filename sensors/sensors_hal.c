@@ -537,6 +537,15 @@ static int ak_init(void)
     return 0;
 }
 
+/* This raw HAL has no magnetometer calibration or bias-confidence signal. */
+static int ak_raw_status(float x, float y, float z)
+{
+    if (!isfinite(x) || !isfinite(y) || !isfinite(z) ||
+        (x == 0.0f && y == 0.0f && z == 0.0f))
+        return SENSOR_STATUS_UNRELIABLE;
+    return SENSOR_STATUS_ACCURACY_LOW;
+}
+
 static int ak_read(sensors_event_t *ev)
 {
     uint8_t st1 = 0;
@@ -557,7 +566,7 @@ static int ak_read(sensors_event_t *ev)
     ev->magnetic.x = x * AK_SCALE_UT;
     ev->magnetic.y = y * AK_SCALE_UT;
     ev->magnetic.z = z * AK_SCALE_UT;
-    ev->magnetic.status = SENSOR_STATUS_ACCURACY_MEDIUM;
+    ev->magnetic.status = ak_raw_status(ev->magnetic.x, ev->magnetic.y, ev->magnetic.z);
     return 1;
 }
 

@@ -45,6 +45,8 @@ static uint8_t g_who = 0xab;
 static uint8_t g_mem[65536]; /* DMP memory, for the real talkman_steps.c */
 static int g_bad_mem = -1;   /* a DMP address that reads wrong */
 static const char *g_prop = "";
+static int g_mag_test;
+static uint8_t g_mag_status, g_mag_frame[8];
 
 static int fake_ioctl(int fd, unsigned long req, void *arg)
 {
@@ -71,6 +73,17 @@ static int fake_ioctl(int fd, unsigned long req, void *arg)
         return 0;
     }
     trace("R %02x: %02x %u\n", m->addr, m[0].buf[0], (unsigned)m[1].len);
+    if (g_mag_test && m[0].addr == 0x0c) {
+        if (m[0].buf[0] == 0x10 && m[1].len == 1) {
+            m[1].buf[0] = g_mag_status;
+            return 0;
+        }
+        if (m[0].buf[0] == 0x11 && m[1].len == sizeof(g_mag_frame)) {
+            memcpy(m[1].buf, g_mag_frame, sizeof(g_mag_frame));
+            return 0;
+        }
+        abort();
+    }
     memset(m[1].buf, 0, m[1].len);
     for (i = 0; i < m[1].len; i++) {
         uint8_t reg = (uint8_t)(m[0].buf[0] + i);
@@ -445,6 +458,39 @@ static void scenario_modes(void)
     clear(); act(10, 1); act(10, 0);
     CHECK(has("ts_start 0") && has("ts_stop") && has("ts_imu_sleep") && !has(WOKE));
     clear(); act(1, 1); act(1, 0); CHECK(!has("ts_"));
+}
+
+static void mag_sample(uint8_t ready, uint8_t overflow, int16_t x,
+                       int16_t y, int16_t z, int event, int status)
+{
+    sensors_event_t ev = {0};
+    uint16_t axes[] = { (uint16_t)x, (uint16_t)y, (uint16_t)z };
+    g_mag_status = ready;
+    for (unsigned i = 0; i < 3; i++) {
+        g_mag_frame[2*i] = axes[i] & 0xff;
+        g_mag_frame[2*i + 1] = axes[i] >> 8;
+    }
+    g_mag_frame[7] = overflow;
+    CHECK(ak_read(&ev) == event);
+    if (event) {
+        CHECK(ev.type == SENSOR_TYPE_MAGNETIC_FIELD && ev.sensor == HANDLE_MAG);
+        CHECK(ev.magnetic.x == x * AK_SCALE_UT);
+        CHECK(ev.magnetic.y == y * AK_SCALE_UT);
+        CHECK(ev.magnetic.z == z * AK_SCALE_UT);
+        CHECK(ev.magnetic.status == status);
+    }
+}
+
+static void scenario_mag_status(void)
+{
+    g_mag_test = 1;
+    mag_sample(1, 0, 0, 0, 0, 1, SENSOR_STATUS_UNRELIABLE);
+    mag_sample(1, 0, -267, 0, 0, 1, SENSOR_STATUS_ACCURACY_LOW);
+    mag_sample(1, 0, 0, -32768, 0, 1, SENSOR_STATUS_ACCURACY_LOW);
+    mag_sample(1, 0, 0, 0, 32767, 1, SENSOR_STATUS_ACCURACY_LOW);
+    mag_sample(1, 0, -32768, 32767, -1, 1, SENSOR_STATUS_ACCURACY_LOW);
+    mag_sample(0, 0, 1, 2, 3, 0, 0);
+    mag_sample(1, 8, 1, 2, 3, 0, 0);
 }
 
 static void scenario_events(void)
@@ -1029,7 +1075,7 @@ int main(int argc, char **argv)
         { "backoff", scenario_backoff }, { "accel_first", scenario_accel_first },
         { "list", scenario_list }, { "no_image", scenario_no_image },
         { "no_imu", scenario_no_imu }, { "modes", scenario_modes },
-        { "events", scenario_events }, { "start_failure", scenario_start_failure },
+        { "events", scenario_events }, { "mag_status", scenario_mag_status }, { "start_failure", scenario_start_failure },
         { "read_failure", scenario_read_failure }, { "reopen", scenario_reopen },
         { "adopt", scenario_adopt }, { "left_running", scenario_left_running },
         { "poll", scenario_poll }, { "settle", scenario_settle }, { "gyro_scale", scenario_gyro_scale }, { "total_writes", scenario_total_writes },
