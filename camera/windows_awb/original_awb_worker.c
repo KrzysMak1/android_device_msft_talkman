@@ -40,7 +40,7 @@ int main(int argc,char **argv){
  struct sockaddr_un address={.sun_family=AF_UNIX};strcpy(address.sun_path,argv[1]);umask(0077);unlink(argv[1]);
  if(bind(server,(void *)&address,sizeof(address))||listen(server,8))return 69;
  printf("ORIGINAL_AWB_READY pid=%d front=%d owner_NVM=true hardware_access=false socket=%s\n",getpid(),front_mode,argv[1]);
- union {struct talkman_awb_request wb;struct talkman_aec_request ae;struct talkman_kelvin_request kelvin;struct talkman_gamma_query gamma;struct talkman_awb_compact_query compact;} *q=calloc(1,sizeof(*q));if(!q)return 71;
+ union {struct talkman_awb_request wb;struct talkman_aec_request ae;struct talkman_aec_touch_request touch;struct talkman_kelvin_request kelvin;struct talkman_gamma_query gamma;struct talkman_awb_compact_query compact;struct talkman_fnf_query fnf;} *q=calloc(1,sizeof(*q));if(!q)return 71;
  for(;;){
   struct pollfd pollers[9]={{server,POLLIN,0}};for(unsigned i=0;i<8;++i)pollers[i+1]=(struct pollfd){clients[i].fd,POLLIN,0};
   if(poll(pollers,9,-1)<0){if(errno==EINTR)continue;return 70;}
@@ -49,6 +49,12 @@ int main(int argc,char **argv){
    if(size==sizeof(q->compact)&&q->compact.magic==TALKMAN_AWB_COMPACT_MAGIC){
     struct talkman_awb_compact_reply r;
     talkman_completed_awb_get(c->protocol==1?&c->completed_wb:NULL,&q->compact,&r);
+    if(send(c->fd,&r,sizeof(r),MSG_NOSIGNAL)!=sizeof(r))close_math_client(c);
+   }else if(size==sizeof(q->fnf)&&q->fnf.magic==TALKMAN_FNF_QUERY_MAGIC){
+    struct talkman_fnf_reply r={.magic=q->fnf.magic,.version=TALKMAN_FNF_VERSION,.sequence=q->fnf.sequence,.frame=q->fnf.frame,.status=1};
+    if(c->protocol==2&&q->fnf.version==TALKMAN_FNF_VERSION&&c->ae.fnf_ok&&c->ae.fnf_frame==q->fnf.frame){
+     r.status=0;memcpy(r.v,c->ae.fnf_values,sizeof(r.v));
+    }
     if(send(c->fd,&r,sizeof(r),MSG_NOSIGNAL)!=sizeof(r))close_math_client(c);
    }else if(size==sizeof(q->gamma)&&q->gamma.magic==TALKMAN_GAMMA_MAGIC){
     const int live=c->protocol==2&&q->gamma.version==TALKMAN_GAMMA_AEC_VERSION&&talkman_gamma_live_ev_enabled();
@@ -156,7 +162,14 @@ int main(int argc,char **argv){
     }else if(send(c->fd,&r,sizeof(r),MSG_NOSIGNAL)!=sizeof(r))close_math_client(c);
     /* A flash adapter must never seed the next preview or Kelvin result. */
     if(flash&&c->fd>=0)close_math_client(c);
-   }else if(size==sizeof(q->ae)&&(q->ae.magic==TALKMAN_AEC_MAGIC||q->ae.magic==TALKMAN_AEC_FRAME_MAGIC)){
+   }else if((size==sizeof(q->ae)||(size==sizeof(q->touch)&&q->ae.version==TALKMAN_AEC_TOUCH_VERSION))&&
+            (q->ae.magic==TALKMAN_AEC_MAGIC||q->ae.magic==TALKMAN_AEC_FRAME_MAGIC)){
+    /* Protocol 3 only appends the touch edges; the rest is protocol 2 or 1. */
+    memset(c->ae.touch_edges,0,sizeof(c->ae.touch_edges));
+    if(size==sizeof(q->touch)){
+     memcpy(c->ae.touch_edges,q->touch.edges,sizeof(c->ae.touch_edges));
+     q->ae.version=q->ae.reserved[0]||q->ae.reserved[1]?TALKMAN_AEC_FACE_VERSION:TALKMAN_AEC_VERSION;
+    }
     const int framed=q->ae.magic==TALKMAN_AEC_FRAME_MAGIC;
     q->ae.magic=TALKMAN_AEC_MAGIC;
     struct talkman_micopt_packet packet={0};

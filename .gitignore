@@ -38,3 +38,6 @@ AGENTS.md
 __pycache__/
 *.pyc
 *.orig
+
+# Windows ASF filter written by extract/wintables.py
+camera/eis/talkman_asf_ds_data.h

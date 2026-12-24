@@ -1,7 +1,9 @@
 #ifndef TALKMAN_ORIGINAL_AEC_ENGINE_H
 #define TALKMAN_ORIGINAL_AEC_ENGINE_H
 #include "front_face.h"
+#include "touch_roi.h"
 #include "rear_still.h"
+#include "aec_antiband.h"
 #include <fcntl.h>
 #include <time.h>
 #include <sys/system_properties.h>
@@ -9,6 +11,7 @@
 #include "original_tone_shadow.h"
 #include "micopt_share.h"
 #include "micopt_frame.h"
+#include "fnf_stats.h"
 /* Run the unchanged ordinary BG/BHIST Windows frame dispatcher. Each client
  * owns its actual original objects; no camera/device entry point is called. */
 struct original_aec_engine {
@@ -18,12 +21,17 @@ struct original_aec_engine {
  uint32_t factory_iso,configured;
  int run3a,run_awb_controls,logged_awb_controls;
  unsigned face_active;
+ /* Touch region of this frame (protocol 3, touch_roi.h); zero = none. */
+ uint16_t touch_edges[4];
+ struct talkman_antiband antiband;uint32_t antiband_logged;
  struct tone_shadow *tone_shadow;
  /* Windows Nips3A bracketing (CNips3A::Run3A tail): frame info object, applied
   * TMultiframeMode (1 = OFF as after the original constructor). */
  uintptr_t frameinfo;uint32_t bracket_mode,bracket_frames;uint8_t *bracket_tuning;
  /* E5 LUKA 19: CNips3AMICOPTAdapter (CNips3A+0x34) and its publisher, only with re16.la40=1. */
  uintptr_t micopt;int micopt_failed;unsigned micopt_runs;struct talkman_micopt_writer micopt_writer;
+ /* B03: analyzer metrics of the last frame for the FnF query (fnf_stats.h). */
+ uint32_t fnf_frame;int fnf_ok;int32_t fnf_values[4];
 };
 static uint32_t ae_u32(uintptr_t p,unsigned o){uint32_t v;memcpy(&v,(void *)(p+o),4);return v;}
 static void ae_w32(uintptr_t p,unsigned o,uint32_t v){memcpy((void *)(p+o),&v,4);}
@@ -41,6 +49,7 @@ static void original_aec_release(struct original_aec_engine *e){
  if(e->micopt){FN(f3,0x49ab4c)(e->micopt,0,0);pool_free((void *)e->micopt);}e->micopt=0;e->micopt_failed=0;
  free((void *)e->commands);free((void *)e->caps);free((void *)e->hardware);if(e->frameinfo)pool_free((void *)e->frameinfo);e->frameinfo=0;free(e->bracket_tuning);e->bracket_tuning=NULL;
  e->aec=e->results=e->config=e->commands=e->caps=e->hardware=0;e->configured=0;e->face_active=0;
+ e->antiband=(struct talkman_antiband){0};e->antiband_logged=0;
 }
 static int original_run3a_enabled(void){
  char value[PROP_VALUE_MAX]={0};
@@ -125,7 +134,8 @@ static int original_bracketing_set_mode(struct original_aec_engine *e,uint32_t m
  if(mode==1){FN(f1,0x44b97c)(b+0x20);status=(int)FN(f1,0x44bf6c)(b+0xc);
   if(!status){ae_w32(p,4,0);ae_w32(b,0x28,0);ae_w32(p,8,1);ae_w32(p,0xc,1);ae_w32(p,0x10,0);ae_w32(p,0x14,0);ae_w32(b,0x24,0);}
   ae_w32(b,0x88,1);}
- else if(mode==0)status=(int)FN(f1,0x49a50c)(b);
+ /* 53e5b6: Auto (0) and "Rich Capture on" (10) both let 0x49a50c build the procedure for the decided scene. */
+ else if(mode==0||mode==10)status=(int)FN(f1,0x49a50c)(b);
  /* 53e5c2: explicit mode -> CBracketingProcedure_AEC config4bf360(proc, ctx, pool, mode, int, bracketing mode, int) */
  else if(mode>=2&&mode<=9)status=(int)FN(awb_f8,0x4bf360)(p,b+0xc,ae_u32(b,0x84),mode,0xffffffffu,1,0xffffffffu,0);
  else return 2;
@@ -157,10 +167,32 @@ static void original_bracketing_publish(struct original_aec_engine *e,uint32_t f
  const char *path=front_mode?"/data/vendor/camera/windows-bracketing-front.bin":"/data/vendor/camera/windows-bracketing-rear.bin";
  int fd=open(path,O_WRONLY|O_CREAT|O_CLOEXEC,0640);if(fd>=0){if(pwrite(fd,&l,sizeof l,0)!=(ssize_t)sizeof l){}close(fd);}
 }
-/* Requested TMultiframeMode written by talkman-icarosd for the camera app: "0" Auto, else OFF. */
+/* re16.richon: accept TMultiframeMode 10, what the Windows MFT requests for Rich Capture "On"
+ * (LumiaDeviceMFT 0x100262f8). 0x499d00 then takes HDR without the contrast test, and LowLight
+ * (scene 7) in the dark when LowLightFusion declines. */
+static int original_re16_richon_enabled(void){
+ char value[PROP_VALUE_MAX]={0};
+ __system_property_get("persist.vendor.camera.talkman.re16.richon",value);
+ return value[0]=='1'&&!value[1];
+}
+/* Requested TMultiframeMode written by talkman-icarosd for the camera app: "0" Auto, 2..9 explicit,
+ * 10 only with re16.richon, else OFF. */
 static uint32_t original_bracketing_requested(void){
  char v[8]={0};int fd=open("/data/vendor/camera/windows-bracketing-mode",O_RDONLY|O_CLOEXEC);if(fd<0)return 1;
- ssize_t n=read(fd,v,sizeof v-1);close(fd);if(n<=0)return 1;unsigned m=(unsigned)atoi(v);return m<=9?m:1;
+ ssize_t n=read(fd,v,sizeof v-1);close(fd);if(n<=0)return 1;unsigned m=(unsigned)atoi(v);
+ if(m==10&&original_re16_richon_enabled())return 10;
+ return m<=9?m:1;
+}
+/* re16.antiband, read on every AE pass so that it can change during a stream. */
+static void original_antiband_frame(struct original_aec_engine *e){
+ char value[PROP_VALUE_MAX]={0};
+ __system_property_get(TALKMAN_ANTIBAND_PROPERTY,value);
+ const uint32_t mode=talkman_antiband_mode(value);
+ talkman_antiband_apply(&e->antiband,(uint8_t *)e->wb.settings,mode);
+ if(mode!=e->antiband_logged){
+  e->antiband_logged=mode;
+  __android_log_print(ANDROID_LOG_INFO,"TalkmanWindowsAEC","RE16_ANTIBAND profile=%d mode=%u",front_mode,mode);
+ }
 }
 typedef uintptr_t (*micopt_f2)(uintptr_t,uintptr_t);
 static int original_re16_la40_enabled(void){
@@ -229,6 +261,11 @@ static int original_aec_frame(struct original_aec_engine *e,const struct talkman
     q->ev_sixths< -18||q->ev_sixths>18)return 1;
  if(!e->configured){int status=original_aec_construct(e,&q->limits);if(status)return 10+status;}
  if(memcmp(&e->limits,&q->limits,sizeof(e->limits)))return 2;
+ /* Region gone: 0x48db90 clears the AE list and the touch latch. It runs before the
+  * face call so that a face returns on the same frame. The latch is set only by
+  * the touch call below, so without protocol 3 nothing happens here. */
+ if(!talkman_touch_present(e->touch_edges)&&*(uint8_t *)(e->wb.settings+0x1e0))
+  FN(f1,0x48db90)(e->wb.settings);
  if(face_active||e->face_active){
   uintptr_t s=e->wb.settings;
   /* The face selector flag (r3=1) yields to the original touch-ROI lock.
@@ -244,6 +281,9 @@ static int original_aec_frame(struct original_aec_engine *e,const struct talkman
    FN(f3,0x499478)(e->wb.adapter,UINT32_MAX,0);
   e->face_active=face_active;
  }
+ struct talkman_windows_face_roi touch;
+ if(talkman_touch_present(e->touch_edges)&&talkman_touch_troi(&q->statistics.grid,e->touch_edges,&touch))
+  FN(f4,0x48deb4)(e->wb.settings,1,(uintptr_t)&touch,0);
  struct talkman_awb_reply wb={0};int status=original_awb_statistics(&e->wb,&q->statistics);if(status)return 100+status;
  uintptr_t d=e->config,r=e->results,s=e->wb.settings,st=e->wb.statistics;
  if(still_limit){
@@ -280,14 +320,20 @@ static int original_aec_frame(struct original_aec_engine *e,const struct talkman
  /* Run3A never clears d+0xb4 here: it is the previous AE pass's aec+0x16c, written after AE below. */
  if(!skip){ae_w32(d,0x74,ae_u32(d,0x74)+1);ae_w32(d,0x90,0);if(!e->run3a)ae_w8(d,0xb4,0);}
  FN(f3,0x4960f0)(d,r+8,0);
+ e->fnf_ok=0;
  if(original_re16_la40_enabled())original_micopt_frame(e,q,frame_lut);
  if(*(uint8_t *)(d+0xa4)&&ae_u32(d,0x4c)!=5&&!q->locked){
   FN(f3,0x48cc5c)(s,ae_u32(d,0x3c),0);
+  original_antiband_frame(e);
   ae_w8(st,0x163,0);ae_w8(st,0x164,0);ae_w8(st,0x2e6,1);ae_w8(st,0x2e5,1);
   FN(f3,0x4953ec)(st,r,ae_u32(d,0x3c));uintptr_t input=FN(f1,0x494104)(st),previous=FN(f1,0x48eca8)(r);
   ae_w32(d,0xc,ae_u32(d,0x3c));uint32_t stage=ae_u32(d,0x4c);ae_w8(d,0x15,stage==3||stage==4||stage==5);
   if(*(uint8_t *)(d+0xb5))ae_w8(d,0x14,1);
   FN(f6,0x4891b0)(e->aec,input,s+4,previous,d+8,e->commands+0xa4);
+  /* B03: read-only copy of this step's metrics for the FnF query (fnf_stats.h). */
+  e->fnf_frame=q->statistics.frame;
+  e->fnf_ok=talkman_fnf_collect((const uint8_t *)e->aec,(const uint8_t *)(uintptr_t)ae_u32(e->aec,8),
+                                ae_u32(r,0x18bc),e->fnf_values);
   /* Run3A 452100:222-241: ISP DG cap by 3A stage d+0x3c (viewfinder 0/1/3 uses s+0x3a0). */
   uint32_t cap=ae_u32(s,*(uint8_t *)(s+0x328)?0x394:0x38c);
   if(e->run3a){
@@ -312,7 +358,7 @@ static int original_aec_frame(struct original_aec_engine *e,const struct talkman
   uint32_t want=original_bracketing_requested();
   if(want!=e->bracket_mode){int st=original_bracketing_set_mode(e,want);fprintf(stderr,"ORIGINAL_BRACKETING_MODE %u status=%d\n",want,st);}
   original_bracketing_frame(e);
-  if(++e->bracket_frames%2==0||ae_u32(e->commands,0x88)==0)original_bracketing_publish(e,q->statistics.frame);
+  if(++e->bracket_frames%2==0||ae_u32(e->commands,0x88)==0||ae_u32(e->commands,0x88)==10)original_bracketing_publish(e,q->statistics.frame);
  }
  memcpy(reply->original_AE,(void *)(e->aec+0x120),sizeof(reply->original_AE));
  memcpy(reply->original_WB,wb.original_output,sizeof(reply->original_WB));reply->grid_fnv=wb.grid_fnv;reply->factory_base_iso=e->factory_iso;
