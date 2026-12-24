@@ -133,7 +133,7 @@ def parse_badging(text):
     if debug not in ([], ['application-debuggable']):
         raise VerificationError('Malformed or duplicate debuggable flag.')
     return Metadata(attrs['name'], version, attrs['versionName'],
-                    sdk_field('sdkVersion'), sdk_field('targetSdkVersion'),
+                    sdk_field('minSdkVersion'), sdk_field('targetSdkVersion'),
                     sdk_field('maxSdkVersion', optional=True), bool(debug))
 
 
@@ -212,7 +212,7 @@ def run_checked(args):
 
 def inspect_metadata(apk, apksigner, aapt2):
     cert = parse_signer(run_checked(
-        [str(apksigner), 'verify', '--verbose', '--print-certs', '-Werr', str(apk)]))
+        [str(apksigner), '-J-enable-native-access=ALL-UNNAMED', 'verify', '--verbose', '--print-certs', '-Werr', str(apk)]))
     meta = parse_badging(run_checked([str(aapt2), 'dump', 'badging', str(apk)]))
     return meta, cert
 
