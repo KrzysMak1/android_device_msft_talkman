@@ -241,8 +241,8 @@ int talkman_gamma_aec(void *module,void *context,void *event,gamma_three_fn orig
   if(!valid)s->aec_time=0;
   else if(!s->aec_time||(int32_t)(aec.frame-s->aec.frame)>0){
    s->aec=aec;s->aec_time=now;
+   if(need_la40){pub_profile=gamma_profile(s->fingerprint);pub_session=s->session;}
   }
-  if(valid&&need_la40){pub_profile=gamma_profile(s->fingerprint);pub_session=s->session;}
  }
  pthread_mutex_unlock(&gamma_guard);
  if(valid&&need_la40&&pub_profile>=0){

@@ -19,6 +19,7 @@ struct original_aec_engine {
  uintptr_t aec,config,results,commands,caps,hardware;
  struct talkman_aec_limits limits;
  uint32_t factory_iso,configured;
+ int construct_error; /* sticky raw constructor failure until client release */
  int run3a,run_awb_controls,logged_awb_controls;
  unsigned face_active;
  /* Touch region of this frame (protocol 3, touch_roi.h); zero = none. */
@@ -50,6 +51,7 @@ static void original_aec_release(struct original_aec_engine *e){
  free((void *)e->commands);free((void *)e->caps);free((void *)e->hardware);if(e->frameinfo)pool_free((void *)e->frameinfo);e->frameinfo=0;free(e->bracket_tuning);e->bracket_tuning=NULL;
  e->aec=e->results=e->config=e->commands=e->caps=e->hardware=0;e->configured=0;e->face_active=0;
  e->antiband=(struct talkman_antiband){0};e->antiband_logged=0;
+ e->construct_error=0;
 }
 static int original_run3a_enabled(void){
  char value[PROP_VALUE_MAX]={0};
@@ -263,7 +265,13 @@ static int original_aec_frame(struct original_aec_engine *e,const struct talkman
                    still_limit!=(front_mode?talkman_front_still_limit(still_property):
                                             talkman_rear_still_limit(still_property))))||
     q->ev_sixths< -18||q->ev_sixths>18)return 1;
- if(!e->configured){int status=original_aec_construct(e,&q->limits);if(status)return 10+status;}
+ /* configured marks the settings bind for release, not complete construction. */
+ if(e->construct_error)return 10+e->construct_error;
+ if(!e->configured){
+  if(!original_aec_limits_valid(&q->limits)||q->limits.profile!=(unsigned)front_mode)return 11;
+  int status=original_aec_construct(e,&q->limits);
+  if(status){e->construct_error=status;return 10+status;}
+ }
  if(memcmp(&e->limits,&q->limits,sizeof(e->limits)))return 2;
  /* Region gone: 0x48db90 clears the AE list and the touch latch. It runs before the
   * face call so that a face returns on the same frame. The latch is set only by

@@ -122,6 +122,7 @@ static void inspect_pdaf(const struct original_af_engine *engine,const struct af
    cell86_phase,rep.col,rep.row,rep.confidence,confident,confident_min,min_conf);
  if(report<=16)capture_pdaf(request,sample,report);
 }
+enum { AF_RESET_FAILURE_STATUS = 4 };
 static int reset_af(struct original_af_engine *e) {
  if(e->adapter)FN(f1,0x48b41c)(e->adapter);
  e->pd_report_count=0;
@@ -286,7 +287,7 @@ static int process_af_inner(struct original_af_engine *e,struct original_histogr
   if(q->analysis.valid>1)return 3;
   for(unsigned i=0;i<35;++i)if(!isfinite(q->analysis.statistics[i])||q->analysis.statistics[i]<-1||q->analysis.statistics[i]>1e9f)return 3;
  }
- if(q->command==1&&reset_af(e))return 4;
+ if(q->command==1&&reset_af(e))return AF_RESET_FAILURE_STATUS;
  if(q->command==1&&guard)guard_configure(e,guard,!!(q->flags&AF_DARK_NO_SWEEP));
  const int accel_supplied=!!(q->flags&TALKMAN_AF_ACCEL_VALID);
  if(posture_session){
@@ -402,7 +403,7 @@ static int process_af_inner(struct original_af_engine *e,struct original_histogr
    /* the engine adapter is half-initialised: never run it again */
    guard->cfg.enabled=0;
    __android_log_print(ANDROID_LOG_ERROR,"TalkmanWindowsAF","CAF_SWEEP engine reset failed, guard disabled");
-   return 4;
+   return AF_RESET_FAILURE_STATUS;
   }
   if((act&AFG_RESET_ENGINE)&&q->zoom>1.f&&af_pd_property(AF_ZOOM_PROP)){
    /* reset_af clears the BF valid bits and leaves a constructor-only
@@ -479,6 +480,7 @@ int main(int argc,char **argv) {
   struct afg_state guard;memset(&guard,0,sizeof(guard));
   const int live=!strcmp(argv[1],"/data/vendor/camera/windows-af.sock")&&peer.uid==1006;
   ssize_t n;
+  int retire_engine=0;
   while((n=recv(client,&packet,sizeof(packet),MSG_TRUNC))>0){
    size_t bytes_received=(size_t)n;
    size_t base_bytes=bytes_received;
@@ -493,13 +495,15 @@ int main(int argc,char **argv) {
    int rgb=base_bytes==sizeof(*q);
    struct af_rgb_reply r={.base={.magic=TALKMAN_AF_MAGIC,.sequence=q->base.sequence,.frame=q->base.frame}};
    r.base.status=(uint32_t)process_af(&e,&hist,&q->base,&r.base,rgb?&q->rgb:NULL,&r,phase,live?&posture:NULL,live?&guard:NULL);
+   if(r.base.status==AF_RESET_FAILURE_STATUS)retire_engine=1;
    if(!r.base.status&&phase&&!talkman_preview_quiet())
     inspect_pdaf(&e,&q->base,rgb?&q->rgb:NULL,phase,&pd_reports);
    size_t bytes=rgb?sizeof(r):sizeof(r.base);
    capture_af_rgb(&e,q,base_bytes,&r,bytes);
-   if(send(client,&r,bytes,MSG_NOSIGNAL)!=(ssize_t)bytes)break;
+   if(send(client,&r,bytes,MSG_NOSIGNAL)!=(ssize_t)bytes||retire_engine)break;
   }
   if(posture.requested_sensor)af_posture_stop();
   close(client);
+  if(retire_engine)_exit(66);
  }
 }

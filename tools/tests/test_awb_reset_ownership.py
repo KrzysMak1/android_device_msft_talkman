@@ -86,7 +86,12 @@ class AWBResetOwnership(unittest.TestCase):
         construct = AEC.split('static int original_aec_construct(', 1)[1]
         self.assertIn('if(e->wb.tuning){if(original_awb_reset(&e->wb))return 1;}\n'
                       ' else if(original_awb_construct(&e->wb))return 1;', construct)
-        self.assertIn('if(!e->configured){int status=original_aec_construct(e,&q->limits);if(status)return 10+status;}', AEC)
+        self.assertIn('if(e->construct_error)return 10+e->construct_error;\n'
+                      ' if(!e->configured){\n'
+                      '  if(!original_aec_limits_valid(&q->limits)||q->limits.profile!=(unsigned)front_mode)return 11;\n'
+                      '  int status=original_aec_construct(e,&q->limits);\n'
+                      '  if(status){e->construct_error=status;return 10+status;}\n'
+                      ' }', AEC)
 
     def test_abstract_reset_all_ownership_outcomes(self):
         work = ('create_adapter', 'clear_standalone_face', 'zero_settings',

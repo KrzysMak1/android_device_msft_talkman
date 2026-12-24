@@ -44,6 +44,13 @@ Both were tested on a computer only. The phone runs the tree without them.
 - Rich Capture "On", engine side (`persist.vendor.camera.talkman.re16.richon`, default 0): the engine accepts Windows mode 10 and the camera service reports bit 9 (0x200) so the app may ask for it. Windows then takes HDR without the contrast test, or its low-light scene in the dark: there Windows fuses nothing, and the app takes a single photo. The extra long exposure Windows keeps is not saved (NOT 1:1). Emulator test only: `camera/windows_aec/tests/richon_unicorn.py`.
 - Step counter (`persist.vendor.sensors.talkman.steps`, default off): counts in the motion sensor itself. NOT 1:1 with Windows, which counts in the audio DSP. Read `sensors/README.md` first: after a failed test the phone must be powered off completely.
 
+### Small camera fixes from the review (2026-12-24, NOT yet on a phone)
+
+- Autofocus: if the native port stops delivering statistics after a restore, the bridge gives up after 120 frame starts instead of waiting without end; it already did so when statistics came but did not match. An AF process whose engine reset failed exits and init starts a fresh one. A face rectangle is used only for the frame it was reported for.
+- Exposure: a failed engine construction is reported until the stream ends, not repeated on every frame. White balance: a reset after an incomplete construction is refused, and applied gains from an earlier stream or exposure mode are not matched any more.
+- Lens shading: a request with history is sent again only when it did not leave the process, so one frame cannot be counted twice.
+- `re16.la40`: a repeated or older frame does not refresh the published tone. RAW: no noise profile is derived from an ISO of 0. HAL: a closed daemon socket gives an error instead of SIGPIPE.
+
 ### Screen colours, memory card start-up (2026-12-23, on the phone)
 
 - Screen colours: `LumiaColourPipeline` / `LumiaColourMath` (patch `frameworks/base/0004`) and `colour/jni/` program the input LUT, the 11-term PCC polynomial and the output LUT as the Windows panel driver does, from the unit's own factory measurements (DPP) and the generic panel data in `lumia_colour_prior.bin`. Opt-in: `persist.sys.talkman.colour_win=1`. The maths was compared on a computer with the original driver run in an emulator.

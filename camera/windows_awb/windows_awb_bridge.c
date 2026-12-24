@@ -745,6 +745,7 @@ int talkman_awb_applied_v1(unsigned profile,uint32_t session,const float gains[3
    * temporal fields; this remains bounded latest-match correspondence,
    * not proof of exact physical applied-frame association. */
   for(unsigned n=0;n<s->history_count;++n){const struct applied_entry *entry=s->history+(s->history_cursor+31-n)%32;const struct talkman_awb_reply *r=&entry->value;
+   if(entry->epoch!=s->epoch||entry->ae_generation!=s->ae_generation)continue;
    if(!entry->time||now<entry->time||(now-entry->time>250000u&&!(selected_windows_mode(s)==6&&word(r->original_output,24)==s->kelvin))||!r->frame||word(r->original_output,24)!=cct)continue;
    int match=1;for(unsigned c=0;c<3;++c)if(gains[c]!=(float)word(r->original_output,44+c*4)/256.f)match=0;
    if(!match)continue;

@@ -44,13 +44,16 @@ static int exchange_size(unsigned sensor,const void *input,size_t input_bytes,ui
  for(unsigned attempt=0;attempt<2;++attempt) {
   if(descriptor<0){descriptor=connect_worker(sensor);if(descriptor<0)goto failed;}
   uint32_t request[128/4];memcpy(request,input,input_bytes);request[0]=magic;request[1]=++sequence;
-  if(send(descriptor,request,input_bytes,MSG_NOSIGNAL)!=(ssize_t)input_bytes||
+  const ssize_t sent=send(descriptor,request,input_bytes,MSG_NOSIGNAL);
+  if(sent!=(ssize_t)input_bytes||
      recv(descriptor,output,bytes,MSG_TRUNC)!=(ssize_t)bytes) {
    /* An init-managed worker can restart while this process retains its
     * socket. Retry that stale connection once immediately, without the
     * normal absent-worker backoff or a multi-second calibration gap.
+    * Temporal history may advance before a reply is lost: retry its
+    * unqueued (negative send) request only, not ambiguous delivery.
     */
-   if(cached&&!attempt){close(descriptor);descriptor=-1;continue;}
+   if(cached&&!attempt&&(!temporal||sent<0)){close(descriptor);descriptor=-1;continue;}
    goto failed;
   }
   uint32_t *header=output;

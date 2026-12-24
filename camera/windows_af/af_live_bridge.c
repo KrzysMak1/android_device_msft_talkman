@@ -24,6 +24,7 @@
 #include "af_pdaf_wire.h"
 #include "af_lens_command.h"
 #include "af_lens_frame.h"
+#include "af_restore_sof_progress.h"
 #include "af_bf_hpf.h"
 #include "af_caf_controls.h"
 #include "af_ae_dark.h"
@@ -65,6 +66,7 @@ struct af_live {
  int caf,caf_locked,caf_busy,caf_rgb;uint32_t runmode,caf_terminal;uint64_t caf_hold;
  /* RE16 B2/B3: frames spent waiting in phase 2 (restored donor config not yet
   * echoed by a BF frame), last logged begin() refusal, single-AF ROI fallback. */
+ struct af_restore_sof_progress restore_sof;
  uint32_t restore_wait;int restore_wait_off,restore_quiet;char refusal[28];char refusal_logged[28];int roi_fallback;
  /* roi_why: why the last ROI request was rejected (0 none, 1 kind/count, 2 outside the sensor).
   * cfg_stale/stale_cfg: donor config restored by a timed-out restore (not refreshed since);
@@ -400,15 +402,28 @@ static void af_preview_feedback(struct af_live *s,uint32_t frame,unsigned status
   talkman_af_preview_status(s->rgb_wire->rgb.identity,frame,
       s->caf&&!s->caf_locked&&s->runmode==1&&!s->roi_active?status:0);
 }
+static void reset_restore_sof(struct af_live *s){
+ af_restore_sof_reset(&s->restore_sof,get32(s->object,0x5984));
+}
 static void restore(struct af_live *s,void *out,const char *reason,uint32_t frame){
  af_preview_feedback(s,0,0);
  s->restore_quiet=af_resume_enabled(s);
- s->restore_wait=0;s->roi_fallback=0;s->pd_grid_misses=0;s->restore_wait_off=!af_default_on("persist.camera.talkman.afrestorewait");
+ s->restore_wait=0;reset_restore_sof(s);s->roi_fallback=0;s->pd_grid_misses=0;s->restore_wait_off=!af_default_on("persist.camera.talkman.afrestorewait");
  if(s->caf){s->caf_hold=now_us()+2000000u;s->caf=0;s->caf_locked=0;s->caf_terminal=0;}
  s->pending_terminal=0;
  disconnect_worker(s);s->physical_ack=0;s->phase=2;s->frames=s->invalid_frames=0;clear_output(s,out,frame);
  memcpy(s->object+0x3c18,s->backup,0xf8);uint32_t gen=frame?frame:1;put32(s->object,0x3c18,gen);
  publish_restore(s,out);LOG("RESTORE_NATIVE frame=%u reason=%s generation=%u",frame,reason,gen);
+}
+static void restore_wait_timeout(struct af_live *s){
+ /* 0x3c18 still holds the donor config that never matched: remember it so
+  * begin() does not restart on it; repeated timeouts switch Windows CAF off
+  * for the session (native AF continues). */
+ memcpy(s->stale_cfg,s->object+0x3c18,sizeof(s->stale_cfg));s->cfg_stale=1;
+ if(++s->wait_timeouts>=AF_RESTORE_MAX_TIMEOUTS&&!s->caf_off){
+  s->caf_off=1;LOG("CAF_DISABLED_AFTER_TIMEOUTS timeouts=%d windows-caf=off-until-new-session",s->wait_timeouts);
+ }
+ s->phase=0;s->restore_wait=0;reset_restore_sof(s);
 }
 static int move(struct af_live *s,const struct af_reply *r,uint32_t frame){
  uint32_t action=r->original_result[1],target=r->original_result[2],delay=r->original_result[3];
@@ -708,7 +723,7 @@ int talkman_af_set(void *parameter,void *out,void *obj,set_fn original){
     ((type==9&&get32(parameter,8)==3&&s->caf_hold)||
      (type==22&&s->runmode!=previous_runmode&&s->phase==2)||
      (type==11&&s->phase==2))){
-  s->caf_hold=0;s->restore_wait=0;
+  s->caf_hold=0;s->restore_wait=0;reset_restore_sof(s);
   LOG("RE16_CAF_RESUME type=%u runmode=%u phase=%d generation=%u",
       type,s->runmode,s->phase,get32(obj,0x3c18));
  }
@@ -748,6 +763,7 @@ int talkman_af_set(void *parameter,void *out,void *obj,set_fn original){
   float seconds,gain;memcpy(&seconds,(const uint8_t *)parameter+36,4);memcpy(&gain,(const uint8_t *)parameter+28,4);
   af_native_aec_update(&s->aec,get32(parameter,8),seconds,gain,now_us());
  }
+ if(s&&s->phase==2&&(type==2||type==3))reset_restore_sof(s);
  if(s&&s->owned){if(!s->rgb_wire)s->rgb_wire=calloc(1,sizeof(*s->rgb_wire));af_measure_install(s);}
  /* SOF controls still arrive if the port withholds missing/synchronizing
   * statistic buffers; a frame-count-only timeout cannot recover that case.
@@ -757,6 +773,17 @@ int talkman_af_set(void *parameter,void *out,void *obj,set_fn original){
   uint64_t now=now_us();
   if(s->search_deadline&&now>s->search_deadline)restore(s,out,"whole-search-watchdog",get32(obj,0x5984));
   else if(s->deadline&&now>s->deadline)restore(s,out,"SOF-no-progress-watchdog",get32(obj,0x5984));
+ }else if(s&&s->owned&&s->phase==2&&type==27&&!s->restore_wait_off){
+  /* The native port can withhold ALL process callbacks while SOF advances.
+   * Count only consecutive SOF deliveries without any process callback;
+   * the existing invalid-process budget remains separate. */
+  uint32_t sof=get32(obj,0x5984);
+  if(af_restore_sof_advance(&s->restore_sof,sof,AF_RESTORE_WAIT_FRAMES)){
+   LOG("RESTORE_WAIT_SOF_TIMEOUT frame=%u waited=%u generation=%u timeouts=%d",
+       sof,s->restore_sof.without_process,get32(obj,0x3c18),s->wait_timeouts+1);
+   /* The native set callback already ran. Leave its output alone. */
+   restore_wait_timeout(s);
+  }
  }
  pthread_mutex_unlock(&guard);return result;
 }
@@ -792,6 +819,7 @@ void talkman_af_process_live(void *stats,void *out,void *obj,process_fn original
       s->aec.exposure_us,s->aec.total_gain_q8,s->aec.converged,(unsigned long long)s->aec.time);
  }
  if(s->phase==2){
+  reset_restore_sof(s);
   if((get32(stats,0)&4)&&bf&&bf->config_id==get32(obj,0x3c18)){s->phase=0;s->restore_wait=0;s->wait_timeouts=0;s->cfg_stale=0;pthread_mutex_unlock(&guard);original(stats,out,obj);return;}
   /* RE16 B3: an unanswered restore (the BF frames never echo the restored
    * generation, e.g. stale backup after a readout change) used to keep the
@@ -801,14 +829,7 @@ void talkman_af_process_live(void *stats,void *out,void *obj,process_fn original
   if(!s->restore_wait_off&&++s->restore_wait>AF_RESTORE_WAIT_FRAMES){
    LOG("RESTORE_WAIT_TIMEOUT frame=%u waited=%u generation=%u bfGeneration=%u bfGrid=%ux%u timeouts=%d",frame,s->restore_wait,
        get32(obj,0x3c18),bf?bf->config_id:0,bf?bf->h:0,bf?bf->v:0,s->wait_timeouts+1);
-   /* 0x3c18 still holds the donor config that never matched: remember it so
-    * begin() does not restart on it; repeated timeouts switch Windows CAF off
-    * for the session (native AF continues). */
-   memcpy(s->stale_cfg,s->object+0x3c18,sizeof(s->stale_cfg));s->cfg_stale=1;
-   if(++s->wait_timeouts>=AF_RESTORE_MAX_TIMEOUTS&&!s->caf_off){
-    s->caf_off=1;LOG("CAF_DISABLED_AFTER_TIMEOUTS timeouts=%d windows-caf=off-until-new-session",s->wait_timeouts);
-   }
-   s->phase=0;s->restore_wait=0;pthread_mutex_unlock(&guard);original(stats,out,obj);return;
+   restore_wait_timeout(s);pthread_mutex_unlock(&guard);original(stats,out,obj);return;
   }
   clear_output(s,out,frame);publish_restore(s,out);pthread_mutex_unlock(&guard);return;
  }

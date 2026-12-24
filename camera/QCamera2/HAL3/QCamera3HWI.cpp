@@ -4063,7 +4063,7 @@ QCamera3HardwareInterface::translateFromHalMetadata(
         CDBG("%s: sensorSensitivity = %d", __func__, *sensorSensitivity);
         camMetadata.update(ANDROID_SENSOR_SENSITIVITY, sensorSensitivity, 1);
         resultIso = *sensorSensitivity;
-        hasSensitivity = true;
+        hasSensitivity = resultIso > 0;
     }
 
     // Register evidence does not depend on Camera2 sensitivity. Only the
