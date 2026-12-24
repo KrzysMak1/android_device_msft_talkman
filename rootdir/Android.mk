@@ -16,16 +16,13 @@
 LOCAL_PATH := $(call my-dir)
 
 # Device init scripts
+include $(LOCAL_PATH)/zram-fstab.mk
 
 include $(CLEAR_VARS)
 LOCAL_MODULE := fstab.talkman
 LOCAL_MODULE_TAGS := optional
 LOCAL_MODULE_CLASS := ETC
-ifeq ($(TARGET_BUILD_VARIANT),user)
-LOCAL_SRC_FILES := etc/fstab-verity.talkman
-else
-LOCAL_SRC_FILES := etc/fstab.talkman
-endif
+LOCAL_SRC_FILES := $(talkman_runtime_fstab)
 LOCAL_MODULE_PATH  := $(TARGET_OUT_VENDOR_ETC)
 include $(BUILD_PREBUILT)
 
