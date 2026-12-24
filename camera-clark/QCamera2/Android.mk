@@ -65,7 +65,7 @@ LOCAL_C_INCLUDES += \
     frameworks/native/include/media/hardware \
     $(LOCAL_PATH)/HAL
 
-LOCAL_HEADER_LIBRARIES := display_headers generated_kernel_headers media_plugin_headers
+LOCAL_HEADER_LIBRARIES := display_headers generated_kernel_headers media_plugin_headers gl_headers
 # Legacy QCamera2 uses String8::string() and String8::isEmpty().
 LOCAL_CFLAGS += -DENABLE_STRING8_OBSOLETE_METHODS
 
