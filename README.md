@@ -97,7 +97,7 @@ work), per-component READMEs (`camera/*/README.md`, `power/README.md`, `telephon
 * The prebuilt camera helpers under `camera/**/rom/` and the camera app APK
   (`apps/lumiacamera/AparatLumia.apk`) are binaries; sources are in this tree and in `talkman_camera_app`.
   This APK contains no Microsoft fonts, sounds or icons: it reads them from `/vendor/etc/lumiacamera/`,
-  where `extract-all.sh` puts them. This build (9668) is **not yet tested on a phone**; the phone runs a local build of 9670
+  where `extract-all.sh` puts them. This build (9668) is **not yet tested on a phone**; the phone runs a local build of 9671
   from the same sources plus the files above.
 * Some documents (`changes.md`, `docs/xphone-*`) still describe the 18.1 branch; the 18.1 install
   procedure is kept as `docs/INSTALL-18.1-historical.md`.

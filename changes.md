@@ -4,38 +4,43 @@ This file is a description of the tree. It is not a procedure.
 
 Purpose, Progress, and differences compared to the community repository stay in [`README.md`](README.md).
 
-### Cover picture of HDR and flash/no-flash shots (2026-12-23, NOT yet on a phone)
+### Known bugs found in video (2026-12-24, not fixed)
+
+- Rear 1080p video in a dim room has about 18 frames per second: groups of five frames, then a gap of 130 to 230 ms. The files from before and after the 24 December changes gave the same result (18.0 fps, 26 and 25 gaps), so those changes did not cause it. Cause unknown.
+- The Windows video stabiliser code rejects every frame (`WINEIS_WARP ... status=invalid_timing`, 132 of 132, also with the older files): the HAL passes a wall-clock frame time and `talkman_wineis_observer.cpp` expects a monotonic one.
+
+### Cover picture of HDR and flash/no-flash shots (2026-12-23, installed on a phone 2026-12-24, switch off, effect not tested)
 
 - `re16.cover`, default 0. After a successful FnF render the photo service also renders the first frame alone and saves a mix of the two, with the weights Windows uses for the visible picture (`1`: half and half; `2`: the first frame only, the Windows result when Rich Capture auto mode is supported). HDR with `2`: the first frame only (Windows does this when the sensor is flagged "high quality"). HDR with `1` is not mixed yet: Windows chooses by exposure statistics that are not measured here. Which value matches a Lumia 950 under Windows is not known. Not 1:1: the first frame is a separate single-frame render, not the reference output of the multi-frame pipeline. Costs one more render. Restart the service after turning it on.
 
-### Touch metering region for the original AEC (2026-12-23, NOT yet on a phone)
+### Touch metering region for the original AEC (2026-12-23, installed on a phone 2026-12-24, switch off, effect not tested)
 
 `persist.vendor.camera.talkman.re16.touchae` (default 0). Works only with `persist.debug.lumia.face3a=0` (the default is 1): with it the app writes the face into the same field. The stock app already sends `AE_REGIONS` on a tap, but the native AEC core ignores that parameter (type 58), so the original Windows engine never saw it. With the property on, the bridge maps the rectangle to the statistics grid and the engine passes it to `0x48deb4` as a touch region (type 0), as the Windows driver does: it has priority over a face for exposure, and `0x48db90` releases it when the region goes away. White balance does not follow a touch (Windows offers no white balance region). Request protocol 3 appends the four grid edges; without a region the request is unchanged. A host test covers the mapping. Coordinate space and the parameter layout are read from the native libraries, not observed on a phone.
 
-### ASF 9x9 filter of enlarged frames (2026-12-23, NOT yet on a phone)
+### ASF 9x9 filter of enlarged frames (2026-12-23, installed on a phone 2026-12-24, switch off, effect not tested)
 
 - `re16.asfds` (default 0): when the frame is enlarged more than 1.43x in total (VFE and CPP, so digital zoom), the fifth ASF 9x9 filter is replaced by the one the Windows CPP packer uses. It only replaces a Windows tuned filter, so it needs `cppdyn=1` (or `cpp=1`), and the header `talkman_asf_ds_data.h` from the extraction; without either nothing changes. The log says `RE16_ASFDS`.
 
-### CPP noise filter gain knots (2026-12-23, NOT yet on a phone)
+### CPP noise filter gain knots (2026-12-23, installed on a phone 2026-12-24, switch off, effect not tested)
 
 - `re16.cppknots` (default 0): with `cppdyn=1` / `tnrwin=1`, the WNR and TNR rows are taken at 1, 3, 4, 6, 8 and 16x instead of 1, 2, 4, 8, 16 and 32x. Over 1..16x the largest difference of a filter word from the Windows code falls from about 100 % (at 6x) to about 12 %. Still NOT 1:1: the CPP interpolates its own table linearly. ASF is unchanged. Needs one more generated header, `talkman_cpp_n1_knots_data.h` (run the extraction again).
 
-### Face region for photo colour, service side (2026-12-23, NOT yet on a phone)
+### Face region for photo colour, service side (2026-12-23, installed on a phone 2026-12-24, switch off, effect not tested)
 
 - `re16.arcface`, default 0: the camera app can hand the box of one face to the photo service together with the RAW. ARC gets it under the same keys Windows writes for every still frame, and uses it as the white balance and exposure face region. The app sends it from the version that has the face hint.
 - The persistent worker takes the box after its next build. An older worker refuses the job once and the photo is rendered without the face.
 - The other renderers are built outside this tree; the ones shipped now ignore the box (the log says `sent=1`, not applied).
 - NOT known: whether the colour of a real photo changes without the 3A windows path (`win_3a`). LLF night shots and DNG do not get the face.
 
-### Flash/no-flash merge gets its exposure statistics (2026-12-23, NOT yet on a phone)
+### Flash/no-flash merge gets its exposure statistics (2026-12-23, installed on a phone 2026-12-24, switch off, effect not tested)
 
 - `re16.fnfstats` (default 0): Icaros decides between the flash frame and the reference from `OPS.AEC.{NF,F}.{P97Index,P90Index,Average,LuxLevel}`; the port passed none, so it always merged. With `1` the rear camera's AEC worker reports the original analyzer's values, the daemon keeps the last sample without LED and the last sample in the pre-flash, and `talkman-icarosd` hands all eight to the FnF worker (`talkman_arc_fnf_input.inc`), only if both match the two raw frames. NOT 1:1: the pre-flash exposure is the native one; the LED settle/onset times are heuristics.
 - It has no effect until the prebuilt GPU workers in `camera/windows_arc/rom/` are rebuilt with the new `.inc`. Without the rebuild only the measurement is logged (`RE16_FNF_STATS`, `RE16_ARC_FNF_STATS`).
 - Host test: `sh camera/windows_aec/tests/run.sh`.
 
-### Faces in the camera, step counter (2026-12-23, NOT yet on a phone)
+### Faces in the camera, step counter (2026-12-23, camera part installed on a phone 2026-12-24)
 
-Both were tested on a computer only. The phone runs the tree without them.
+The camera part runs on one RM-1104 since 24 December 2026; the step counter does not. Checked there: photos and 1080p video with both cameras, no crash, and on the front camera the log line `RE16_ANTIBAND profile=1 mode=1` (50 Hz, no SIM). Not checked: whether stripes under a lamp are gone, and a photo with a detected face. In that dim room the exposure was 66 ms, above the range that is rounded. The rear camera was on the native AE in the log, so anti-banding was not seen there.
 
 - Face metering (`re16.facemap`, **default 1**): the port did not call the Windows step that builds the face weight maps (0x494d84), so a frame with a bright detected face came out too bright. Now it is called in the Windows order, for both cameras. In the synthetic test a bright face is 0.5-1.8 EV darker than before, byte for byte as the Windows code. `0` = the earlier behaviour. It only matters when an app switches face detection on; the rear camera also needs `persist.camera.talkman.winrearface=1`.
 - Face autofocus, rear camera (`re16.afface`, default 0): the detected face is the AF region while the user has not touched the screen. NOT 1:1: one face instead of a list, and the statistics window uses the port's rounding.
@@ -44,7 +49,7 @@ Both were tested on a computer only. The phone runs the tree without them.
 - Rich Capture "On", engine side (`persist.vendor.camera.talkman.re16.richon`, default 0): the engine accepts Windows mode 10 and the camera service reports bit 9 (0x200) so the app may ask for it. Windows then takes HDR without the contrast test, or its low-light scene in the dark: there Windows fuses nothing, and the app takes a single photo. The extra long exposure Windows keeps is not saved (NOT 1:1). Emulator test only: `camera/windows_aec/tests/richon_unicorn.py`.
 - Step counter (`persist.vendor.sensors.talkman.steps`, default off): counts in the motion sensor itself. NOT 1:1 with Windows, which counts in the audio DSP. Read `sensors/README.md` first: after a failed test the phone must be powered off completely.
 
-### Small camera fixes from the review (2026-12-24, NOT yet on a phone)
+### Small camera fixes from the review (2026-12-24, installed on a phone the same day)
 
 - Autofocus: if the native port stops delivering statistics after a restore, the bridge gives up after 120 frame starts instead of waiting without end; it already did so when statistics came but did not match. An AF process whose engine reset failed exits and init starts a fresh one. A face rectangle is used only for the frame it was reported for.
 - Exposure: a failed engine construction is reported until the stream ends, not repeated on every frame. White balance: a reset after an incomplete construction is refused, and applied gains from an earlier stream or exposure mode are not matched any more.
