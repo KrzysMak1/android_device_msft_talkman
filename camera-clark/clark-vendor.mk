@@ -14,6 +14,7 @@ talkman_clark_need := \
     $(TALKMAN_CLARK_VENDOR)/BoardConfigVendor.mk \
     $(TALKMAN_CLARK_VENDOR)/talkman_cpp_re16_data.h \
     $(TALKMAN_CLARK_VENDOR)/talkman_cpp_n1_data.h \
+    $(TALKMAN_CLARK_VENDOR)/talkman_cpp_n1_knots_data.h \
     $(TALKMAN_CLARK_VENDOR)/talkman_isp_demosaic_data.h \
     $(TALKMAN_CLARK_VENDOR)/proprietary/vendor/bin/mm-qcamera-daemon \
     $(TALKMAN_CLARK_VENDOR)/proprietary/vendor/lib/libmmcamera2_sensor_modules.so \
