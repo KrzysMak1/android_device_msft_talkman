@@ -232,13 +232,15 @@ static int original_aec_frame(struct original_aec_engine *e,const struct talkman
  if(face_active||e->face_active){
   uintptr_t s=e->wb.settings;
   /* The face selector flag (r3=1) yields to the original touch-ROI lock.
-   * Preserve front AWB face metering. The rear switch controls AE only. */
-  if(q->profile==1)
+   * cnips3a_apply_face_roi 0x452fcc sets the AE and AWB lists for both
+   * cameras. With re16.facemap=0 the rear stays AE only, as before. */
+  const int awb_face=q->profile==1||e->wb.facemap;
+  if(awb_face)
    FN(f4,0x48d970)(s,face_active,(uintptr_t)&face,1);
   FN(f4,0x48deb4)(s,face_active,(uintptr_t)&face,1);
   /* The AWB adapter treats count zero as no update. Use its explicit
    * signed-negative path to clear the persistent packed ROI count. */
-  if(q->profile==1&&!face_active)
+  if(awb_face&&!face_active)
    FN(f3,0x499478)(e->wb.adapter,UINT32_MAX,0);
   e->face_active=face_active;
  }
