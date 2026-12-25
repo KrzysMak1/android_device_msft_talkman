@@ -649,6 +649,7 @@ service msm_irqbalance /vendor/bin/msm_irqbalance -f /vendor/etc/msm_irqbalance.
 # is pulled, and critical would reboot into recovery.
 service charger /system/bin/charger
     class charger
+    disabled
     seclabel u:r:charger:s0
     user system
     group system graphics wakelock input
