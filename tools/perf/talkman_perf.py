@@ -508,14 +508,18 @@ def memory_load(adb, apps):
         adb.sh("am force-stop %s" % apps[name].split("/")[0])
     time.sleep(SETTLE)
     vm0, _ = memory_counters(adb)
-    alive, checked, second = [], 0, {}
+    alive, checked, first_checked, second = [], 0, 0, {}
     for turn in (1, 2):
         for name in names:
             comp = apps[name]
             had = bool(adb.sh("pidof %s" % comp.split("/")[0]).strip())
             r = am_start(adb, comp)
             time.sleep(SETTLE)
-            if turn == 2 and r["total"] is not None:
+            if r["total"] is None or r["state"] not in ("COLD", "WARM", "HOT"):
+                continue
+            if turn == 1:
+                first_checked += 1
+            else:
                 checked += 1
                 second[name] = {"process": had, "state": r["state"]}
                 if had and r["state"] != "COLD":
@@ -523,9 +527,10 @@ def memory_load(adb, apps):
     vm1, zram = memory_counters(adb)
     home(adb)
     result = {"apps": len(names), "checked": checked,
+              "first_pass_checked": first_checked,
               "alive": len(alive) if checked else None, "alive_apps": alive,
               "second_pass": second,
-              "vmstat": {k: vm1[k] - vm0[k] for k in vm1 if k in vm0},
+              "vmstat": {k: vm1[k] - vm0[k] for k in vm1 if k in vm0 and vm1[k] >= vm0[k]},
               "zram": zram}
     print("  memory: %s of %d apps still alive; %s" % (
         fmt(result["alive"]), checked,
@@ -860,7 +865,25 @@ def print_idle(label, r):
 
 # ----------------------------------------------------------------- compare
 
-def bench_metrics(entry):
+def memory_comparable(entries_a, entries_b):
+    """Require the same complete, ordered component workload in every round."""
+    if not entries_a or not entries_b:
+        return False
+    reference = None
+    for entry in list(entries_a) + list(entries_b):
+        workload = tuple(list(entry.get("apps", {}).items())[:8])
+        mem = entry.get("memory", {})
+        if not workload or any(mem.get(key) != len(workload) for key in
+                               ("apps", "first_pass_checked", "checked")):
+            return False
+        if reference is None:
+            reference = workload
+        elif workload != reference:
+            return False
+    return True
+
+
+def bench_metrics(entry, include_memory=True):
     """{metric: (value, direction)}; -1 lower is better, 1 higher, 0 neither."""
     m = {}
     for app, v in entry.get("launch", {}).items():
@@ -869,19 +892,29 @@ def bench_metrics(entry):
     for name, v in entry.get("ui", {}).items():
         for key in ("p50", "p90", "p95", "over16_pct"):
             m["ui %s %s" % (name, key)] = (v.get(key), -1)
-    mem = entry.get("memory", {})
-    m["apps alive on return"] = (mem.get("alive"), 1)
-    for key, v in mem.get("vmstat", {}).items():
-        m["vmstat " + key] = (v, -1)
-    for key in ("orig_bytes", "compr_bytes", "mem_used_bytes"):
-        m["zram " + key] = (mem.get("zram", {}).get(key), 0)
+    if include_memory:
+        mem = entry.get("memory", {})
+        m["apps alive on return"] = (mem.get("alive"), 1)
+        for key, v in mem.get("vmstat", {}).items():
+            m["vmstat " + key] = (v, -1)
+        for key in ("orig_bytes", "compr_bytes", "mem_used_bytes"):
+            m["zram " + key] = (mem.get("zram", {}).get(key), 0)
     for when in ("before", "after"):
         m["msm_therm %s C" % when] = (entry.get(when, {}).get("msm_therm"), 0)
     return m
 
 
 def idle_metrics(run):
-    return {"standby mA": (run.get("mA"), -1),
+    # Keep raw samples and warnings in the result file, but do not let an
+    # invalid coulomb-counter measurement count as an apparent improvement.
+    # The warning prefixes are also present in previously saved results.
+    current = run.get("mA")
+    invalid = ("charge went UP:", "battery was charging at the baseline",
+               "started near full:", "no snapshot at plug-in:")
+    if (not isinstance(current, (int, float)) or not 0 <= current < float("inf") or
+            any(w.startswith(invalid) for w in run.get("warnings", []))):
+        current = None
+    return {"standby mA": (current, -1),
             "standby awake %": (run.get("awake_pct"), -1),
             "standby wakeups/h": (
                 round(run["wakeup_count"] / run["hours"], 1)
@@ -925,7 +958,11 @@ def cmd_compare(args, adb):
     a = load_label(args, args.a, True)
     b = load_label(args, args.b, True)
     print("A = %s, B = %s (median of rounds)" % (args.a, args.b))
-    rows = (compare_rows(a["bench"], b["bench"], bench_metrics) +
+    compare_memory = memory_comparable(a["bench"], b["bench"])
+    if not compare_memory and (a["bench"] or b["bench"]):
+        print("WARNING: memory metrics omitted: workloads differ or launches are incomplete/unverified")
+    rows = (compare_rows(a["bench"], b["bench"],
+                         lambda entry: bench_metrics(entry, compare_memory)) +
             compare_rows(a["idle"], b["idle"], idle_metrics))
     if not rows:
         raise Fail("nothing to compare")
