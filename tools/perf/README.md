@@ -49,6 +49,12 @@ Each line shows the median of the rounds for A and B and the difference.
 - `no clear difference`: they overlap. Do not claim anything.
 - `too few rounds`: fewer than 3 on one side.
 
+UI rounds also record the selected launcher/settings targets, swipe iteration
+count and observed screen dimensions. UI comparisons keep the descriptive
+numbers but withhold the verdict if any contributing round lacks this metadata
+(including older result files) or the recorded workloads differ. Matching this
+metadata is a necessary check, not proof of identical real device activity.
+
 With many lines, one or two "better" or "worse" can be chance (with 3 rounds
 per side, about 1 in 10 per line). Believe a result that repeats on a second
 day or shows in related lines. Warnings about thermally limited rounds mean:
