@@ -338,15 +338,10 @@ PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/recovery.fstab:recovery/root/system/etc/recovery.fstab
 
 
-ifeq ($(TARGET_BUILD_VARIANT),user)
+include $(LOCAL_PATH)/rootdir/zram-fstab.mk
 PRODUCT_COPY_FILES += \
-    $(LOCAL_PATH)/rootdir/etc/fstab-verity.talkman:$(TARGET_COPY_OUT_ROOT)/fstab.talkman \
-    $(LOCAL_PATH)/rootdir/etc/fstab-verity.talkman:$(TARGET_COPY_OUT_RAMDISK)/fstab.talkman
-else
-PRODUCT_COPY_FILES += \
-    $(LOCAL_PATH)/rootdir/etc/fstab.talkman:$(TARGET_COPY_OUT_ROOT)/fstab.talkman \
-    $(LOCAL_PATH)/rootdir/etc/fstab.talkman:$(TARGET_COPY_OUT_RAMDISK)/fstab.talkman
-endif
+    $(LOCAL_PATH)/rootdir/$(talkman_runtime_fstab):$(TARGET_COPY_OUT_ROOT)/fstab.talkman \
+    $(LOCAL_PATH)/rootdir/$(talkman_runtime_fstab):$(TARGET_COPY_OUT_RAMDISK)/fstab.talkman
 # m39: first-stage ramdisk overlay. /odm is not a partition; second-stage
 # parses /odm/etc/init. Start logd/adbd before the USB gadget. Do not copy
 # /force_debuggable or ro.adb.secure=0 (m37 gadget-before-shell).
