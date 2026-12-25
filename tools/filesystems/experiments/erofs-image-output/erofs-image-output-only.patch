@@ -1,0 +1,15 @@
+--- a/tools/releasetools/add_img_to_target_files.py
++++ b/tools/releasetools/add_img_to_target_files.py
+@@ -416,6 +416,12 @@
+   # Override values loaded from info_dict.
+   if fs_config:
+     image_props["fs_config"] = fs_config
++  # EROFS's image builder does not produce per-file block maps.
++  # Do not publish a stale map from a previous filesystem type.
++  if block_list and image_props.get("fs_type", "").startswith("erofs"):
++    if os.path.lexists(block_list.name):
++      raise ValueError("Unexpected block map for EROFS: %s" % block_list.name)
++    block_list = None
+   if block_list:
+     image_props["block_list"] = block_list.name
+ 
