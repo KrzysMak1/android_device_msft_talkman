@@ -48,6 +48,7 @@ static int writer_ready;
 static uint64_t now_us(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return(uint64_t)t.tv_sec*1000000u+t.tv_nsec/1000u;}
 static pthread_mutex_t timing_guard=PTHREAD_MUTEX_INITIALIZER;
 static struct talkman_aec_timing timing[2];
+static void *timing_owner[2];
 static struct talkman_aec_timing modes[2];
 static void *mode_owner[2];
 __attribute__((visibility("hidden")))
@@ -69,7 +70,13 @@ void talkman_aec_mode_event_v1(void *ctx,unsigned operation){
 }
 __attribute__((visibility("hidden")))
 void talkman_aec_mode_close_v1(void *ctx){
- pthread_mutex_lock(&timing_guard);for(unsigned i=0;i<2;++i)if(mode_owner[i]==ctx){memset(modes+i,0,sizeof(modes[i]));mode_owner[i]=NULL;}pthread_mutex_unlock(&timing_guard);
+ pthread_mutex_lock(&timing_guard);
+ for(unsigned i=0;i<2;++i){
+  if(mode_owner[i]==ctx){memset(modes+i,0,sizeof(modes[i]));mode_owner[i]=NULL;}
+  /* A closed or reconfigured context cannot certify its old AUTO clocks. */
+  if(ctx&&timing_owner[i]==ctx){memset(timing+i,0,sizeof(timing[i]));timing_owner[i]=NULL;}
+ }
+ pthread_mutex_unlock(&timing_guard);
 }
 static void publish_timing(void *packet,void *ctx,uintptr_t caller){
  resolve_core();
@@ -82,7 +89,7 @@ static void publish_timing(void *packet,void *ctx,uintptr_t caller){
   .lines=get32(ctx,0x12e4),.line_length=get32(ctx,0x43b0),.vt_clock=get32(ctx,0x43ac),
   .frame_length=get32(ctx,0x4398),.monotonic_us=now_us()};
  if(!t.frame||!t.lines||!talkman_timing_mode_valid(profile,t.line_length,t.vt_clock,t.frame_length))return;
- pthread_mutex_lock(&timing_guard);timing[profile]=t;pthread_mutex_unlock(&timing_guard);
+ pthread_mutex_lock(&timing_guard);timing[profile]=t;timing_owner[profile]=ctx;pthread_mutex_unlock(&timing_guard);
 }
 __attribute__((visibility("default")))
 int talkman_aec_timing_v1(unsigned profile,uint64_t start,uint64_t now,unsigned lines,

@@ -31,6 +31,15 @@ struct talkman_aec_touch_request {
  uint16_t edges[4];
 };
 _Static_assert(sizeof(struct talkman_aec_touch_request)==128768,"AEC request v3");
+_Static_assert(__builtin_offsetof(struct talkman_aec_touch_request,edges)==128760,"AEC request v3 extension");
+
+/* Both actual property reads must return exactly the documented value. The
+ * application caches face3a when the camera controller is created; this gate
+ * cannot establish that identity. Set face3a=0 before a fresh controller. */
+static inline int talkman_touch_gate(int touch_len,char touch,int face_len,char face)
+{
+ return touch_len==1&&touch=='1'&&face_len==1&&face=='0';
+}
 
 struct talkman_touch_roi {
  uint32_t left, top, width, height; /* sensor pixels; width 0 = none */
@@ -41,6 +50,7 @@ static inline void talkman_touch_parse(const void *parameter, struct talkman_tou
  const uint8_t *p=parameter;
  int32_t v[4], weight;
  memset(roi,0,sizeof(*roi));
+ if(!parameter)return;
  memcpy(v,p+0xc,sizeof(v));
  memcpy(&weight,p+0x60,sizeof(weight));
  /* Weight 0 disables the region (Android); Windows ignores weight 0 as well. */
@@ -55,6 +65,7 @@ static inline int talkman_touch_edges(const struct talkman_touch_roi *roi,
  const struct talkman_awb_grid *grid, uint16_t edges[4])
 {
  uint32_t width, height;
+ memset(edges,0,sizeof(uint16_t[4]));
  if(!roi->width||!roi->height||!talkman_face_grid_size(grid,&width,&height))
   return 0;
  uint32_t left=roi->left>grid->offset_x?roi->left-grid->offset_x:0;

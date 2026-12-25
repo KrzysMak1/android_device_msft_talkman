@@ -29,6 +29,7 @@
 #include <math.h>
 #include "../sensors/imx230_long_exposure/clark_sensor_abi.h"
 #include "talkman_arc_protocol.h"
+#include "talkman_arc_fd.h"
 #include "talkman_arc_worker_protocol.h"
 #include "talkman_arc_win1to1.h"
 #include "talkman_arc_face.h"
@@ -166,6 +167,7 @@ static uint64_t now_us(void){struct timespec t;if(clock_gettime(CLOCK_MONOTONIC,
  * (written by the original-AWB bridge). 0 on success. */
 static int read_3a(uint32_t camera,struct talkman_3a_live *out){
  int fd=open(TALKMAN_3A_LIVE_PATH,O_RDONLY|O_CLOEXEC);if(fd<0)return 1;
+ struct stat st;if(fstat(fd,&st)||!S_ISREG(st.st_mode)||st.st_size!=1024){close(fd);return 2;}
  void *m=mmap(NULL,1024,PROT_READ,MAP_SHARED,fd,0);close(fd);if(m==MAP_FAILED)return 2;
  const struct talkman_3a_live *l=(const struct talkman_3a_live *)((const uint8_t *)m+512*camera);int rc=3;
  for(int i=0;i<20&&rc;i++){
@@ -862,6 +864,7 @@ int main(void){
    int dng_req=n==(ssize_t)sizeof(q)&&q.magic==TALKMAN_ARC_MAGIC&&q.version==5&&nfd==2&&q.camera<=1&&prop_on("persist.camera.talkman.arc_dng");
    /* v8 (E8): ARC render NV12 + output memfd + parameter block -> baseline JPEG from the hardware encoder. */
    const int hw_req=n==(ssize_t)sizeof(q)&&q.magic==TALKMAN_ARC_MAGIC&&q.version==TALKMAN_HWJPEG_VERSION&&nfd==3&&from_apps&&prop_on(ARC_HWJPEG_PROP);
+   int output_status=0;
    /* B01: the hint is consumed by the next render request, used or not. */
    const int render_req=n==(ssize_t)sizeof(q)&&q.magic==TALKMAN_ARC_MAGIC&&
        (q.version==TALKMAN_ARC_VERSION||q.version==2||q.version==4||q.version==7||q.version==10);
@@ -910,6 +913,9 @@ int main(void){
      if(read_memavailable_kb(&kb,&err) && kb>=ARC_WORKER_MIN_AVAIL_MEM_KB+196608u)
       r.height|=(kb>=ARC_WORKER_MIN_AVAIL_MEM_KB+294912u?2u:1u)<<4;
     }
+   }else if(dng_req&&(output_status=talkman_arc_output_fd_status(fds,nfd,1,NULL))){
+    r.status=output_status;
+    LOG("ARC_DNG seq=%u camera=%u status=%u reason=output-fd-identity peer=%u",q.sequence,camera,r.status,peer.uid);
    }else if(dng_req){
     uint32_t w=0,h=0;isp_n=0;memset(isp_q8,0,sizeof isp_q8);int check=check_packet(fds[0],camera,q.packet_bytes,&w,&h,0,0,0,0);
     if(check)r.status=10+check;
@@ -931,24 +937,40 @@ int main(void){
     else r.output_bytes=(uint32_t)got;
     static unsigned last=0x100;if(want!=last){LOG("BRACKETING_MODE camera=%u mode=%u status=%u peer=%u",camera,want,r.status,peer.uid);if(want!=0xff)last=want;}
    }else if(hw_req){
-    struct talkman_hwjpeg_params hp;struct stat sn,sp,so;uint64_t t0=now_ms();
+    struct talkman_hwjpeg_params hp;struct stat observed[4],so;uint64_t t0=now_ms();
     r.version=TALKMAN_HWJPEG_VERSION;
     memset(&hp,0,sizeof hp);
-    if(fstat(fds[0],&sn)||fstat(fds[2],&sp)||fstat(fds[1],&so)||sp.st_size!=(off_t)sizeof hp||
+    const int fd_status=talkman_arc_output_fd_status(fds,nfd,1,observed);
+    /* The original NV12/parameters must survive failure for the app's
+     * software fallback. Never truncate an aliased or unknown output. */
+    int safe_output=fd_status==0;
+    if(fd_status)r.status=fd_status==13?13:11;
+    else if(observed[2].st_size!=(off_t)sizeof hp||
        pread(fds[2],&hp,sizeof hp,0)!=(ssize_t)sizeof hp)r.status=11;
-    else if(hwj_check_params(&hp,(uint64_t)sn.st_size))r.status=12;
-    else if(fds[0]==fds[1]||(sn.st_dev==so.st_dev&&sn.st_ino==so.st_ino))r.status=13;
+    else if(hwj_check_params(&hp,(uint64_t)observed[0].st_size))r.status=12;
     else{
      uint64_t jpeg_start=prop_on(ARC_DIAG_PROP)?now_us():0;
      r.status=run_hwjpeg(fds[0],fds[1],fds[2],&r.elapsed_ms);
      if(jpeg_start)LOG("RE16_ARC_TIME seq=%u jpeg_us=%llu status=%u",q.sequence,
          (unsigned long long)(now_us()-jpeg_start),r.status);
-     if(!r.status&&(fstat(fds[1],&so)||so.st_size<4||so.st_size>(off_t)((uint64_t)hp.dst_w*hp.dst_h*3/2+65536)))r.status=14;
+     if(!r.status){
+      if(fstat(fds[1],&so)){r.status=14;safe_output=0;}
+      else if(so.st_size<4||so.st_size>(off_t)((uint64_t)hp.dst_w*hp.dst_h*3/2+65536))r.status=14;
+     }
      if(!r.status){r.output_bytes=(uint32_t)so.st_size;r.width=hp.dst_w;r.height=hp.dst_h;}
     }
-    if(r.status)ftruncate(fds[1],0);
+    if(r.status&&safe_output)ftruncate(fds[1],0);
     LOG("RE16_HWJPEG seq=%u status=%u win=%ux%u dst=%ux%u q=%u bytes=%u ms=%u service_ms=%u peer=%u",q.sequence,r.status,hp.win_w,hp.win_h,hp.dst_w,hp.dst_h,hp.quality,
         r.output_bytes,r.elapsed_ms,(unsigned)(now_ms()-t0),peer.uid);
+   }else if(valid&&llf&&access(LLF_EXE,X_OK)){
+    /* The optional owner-built LLF worker is unavailable. Keep the existing
+     * exec failure status, but do not modify packet gains or truncate output. */
+    r.status=100u+127u;
+    LOG("ARC_REQUEST seq=%u camera=%u pipe=LowLightFusion frames=%u status=%u reason=renderer-unavailable errno=%d peer=%u",
+        q.sequence,camera,count,r.status,errno,peer.uid);
+   }else if(valid&&(output_status=talkman_arc_output_fd_status(fds,nfd,count,NULL))){
+    r.status=output_status;
+    LOG("ARC_REQUEST seq=%u camera=%u frames=%u status=%u reason=output-fd-identity peer=%u",q.sequence,camera,count,r.status,peer.uid);
    }else if(valid){
     int trace=fast_mode()!=ARCFAST_OFF;
     uint64_t request_start=trace?now_us():0;

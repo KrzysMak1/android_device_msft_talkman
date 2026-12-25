@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from test_talkman_gamma_queued_metadata import prior_queue_bridge
 
 ROOT = Path(__file__).resolve().parents[2]
 GAMMA = ROOT / 'camera-clark/windows_gamma'
@@ -34,7 +35,7 @@ def callback(source):
 class LA40AcceptedFrame(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.source = SOURCE.read_text()
+        cls.source = prior_queue_bridge(SOURCE.read_text())
         cls.callback = callback(cls.source)
 
     def test_only_accepted_cache_branch_publishes(self):

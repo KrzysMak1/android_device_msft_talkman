@@ -415,6 +415,17 @@ class MemoryValidityTest(unittest.TestCase):
         self.assertIsNone(m["alive"])
         self.assertEqual(m["vmstat"], {"pswpin": 1})
 
+    def test_relaunch_is_a_complete_hot_launch(self):
+        # Android 12 WaitResult: COLD, WARM, HOT or RELAUNCH (activity recreated).
+        adb = mock.Mock()
+        adb.sh.return_value = "123"
+        with mock.patch.object(tp, "am_start", side_effect=[
+                {"total": 10, "state": "COLD"}, {"total": 10, "state": "RELAUNCH"}]), \
+             mock.patch.object(tp, "memory_counters", return_value=({}, {})), \
+             mock.patch.object(tp.time, "sleep"):
+            m = tp.memory_load(adb, {"settings": "a/.A"})
+        self.assertEqual((m["first_pass_checked"], m["checked"], m["alive"]), (1, 1, 1))
+
 
 class CompareTest(Base):
     def make(self, label, values):

@@ -46,6 +46,7 @@ static unsigned gain_cursor;
 static pthread_mutex_t gain_lock=PTHREAD_MUTEX_INITIALIZER;
 static uint32_t last_sensor_gain_q8;
 static uint64_t last_sensor_components __attribute__((aligned(8)));
+static uint32_t last_matched_analog_code,last_matched_digital_code;
 static struct talkman_gain_snapshot last_gain_snapshot;
 static struct talkman_exposure_program last_exposure_program;
 static struct talkman_exposure_program_v3 program_history[TALKMAN_PROGRAM_HISTORY_COUNT];
@@ -195,6 +196,8 @@ static int fill_long_exposure(uint32_t gain, uint32_t digital_gain,
         unsigned i=(gain_cursor+7-n)%8;
         if(gain_records[i].q8&&gain_records[i].analog==gain&&gain_records[i].digital==digital_gain) {
             if(!legacy_published) {
+                last_matched_analog_code=gain;
+                last_matched_digital_code=digital_gain;
                 __atomic_store_n(&last_sensor_gain_q8,gain_records[i].q8,__ATOMIC_RELEASE);
                 uint64_t components=((uint64_t)gain_records[i].analog_q8<<32)|gain_records[i].digital_q8;
                 __atomic_store_n(&last_sensor_components,components,__ATOMIC_RELEASE);
@@ -219,6 +222,13 @@ static int fill_long_exposure(uint32_t gain, uint32_t digital_gain,
                     .frame_length=frame_lines,.gain=last_gain_snapshot};
             break;
         }
+    }
+    /* Do not feed a previously matched gain to color/LSC/gamma when the
+     * newly accepted register pair differs and no calculator record matches.
+     * An unmatched repeat of the same known pair keeps the old legacy path. */
+    if(!legacy_published&&(gain!=last_matched_analog_code||digital_gain!=last_matched_digital_code)) {
+        __atomic_store_n(&last_sensor_gain_q8,0,__ATOMIC_RELEASE);
+        __atomic_store_n(&last_sensor_components,0,__ATOMIC_RELEASE);
     }
     if(last_exposure_program.version==2) {
         struct talkman_exposure_program_v3 *v=program_history+(program_cursor++%TALKMAN_PROGRAM_HISTORY_COUNT);

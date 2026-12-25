@@ -67,6 +67,6 @@ int drv_frame(const struct talkman_aec_limits *limits,unsigned seq,unsigned leve
  q->statistics.frame=seq;q->statistics.preview_control=1;q->statistics.gain_cap_q8=talkman_wb_cap(1);
  scene(&q->statistics,level,us,ag,dg);
  memset(&reply_out,0,sizeof(reply_out));
- return original_aec_frame(&engine,q,&reply_out,0,0);
+ return original_aec_frame(&engine,q,&reply_out,0,0,0);
 }
 uintptr_t drv_settings(void){return engine.wb.settings;}

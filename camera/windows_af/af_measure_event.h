@@ -262,7 +262,7 @@ static int af_measure_attach_hist(struct af_live *s,struct af_request *q){
   if(limit.tv_nsec>=1000000000){++limit.tv_sec;limit.tv_nsec-=1000000000;}
   do{
    int result=pthread_cond_timedwait(&measure_ready,&measure_guard,&limit);
-   if(m->epoch!=epoch){f=NULL;rgb=NULL;break;}
+   if(m->epoch!=epoch){pthread_mutex_unlock(&measure_guard);return -1;}
    f=af_measure_find(&m->measured,q->frame,now_us());rgb=af_rgb_find(&m->rgb,q->frame,now_us());if(result)break;
   }while((!f&&m->measured.wb_received)||(!rgb&&s->rgb_wire));
  }

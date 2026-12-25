@@ -164,17 +164,17 @@ int main(int argc,char **argv){
     if(flash&&c->fd>=0)close_math_client(c);
    }else if((size==sizeof(q->ae)||(size==sizeof(q->touch)&&q->ae.version==TALKMAN_AEC_TOUCH_VERSION))&&
             (q->ae.magic==TALKMAN_AEC_MAGIC||q->ae.magic==TALKMAN_AEC_FRAME_MAGIC)){
-    /* Protocol 3 only appends the touch edges; the rest is protocol 2 or 1. */
-    memset(c->ae.touch_edges,0,sizeof(c->ae.touch_edges));
+    const uint16_t *touch=NULL;
     if(size==sizeof(q->touch)){
-     memcpy(c->ae.touch_edges,q->touch.edges,sizeof(c->ae.touch_edges));
+     touch=q->touch.edges;
+     /* A nonzero face payload is validated as v2, not silently discarded. */
      q->ae.version=q->ae.reserved[0]||q->ae.reserved[1]?TALKMAN_AEC_FACE_VERSION:TALKMAN_AEC_VERSION;
     }
     const int framed=q->ae.magic==TALKMAN_AEC_FRAME_MAGIC;
     q->ae.magic=TALKMAN_AEC_MAGIC;
     struct talkman_micopt_packet packet={0};
     if(c->protocol&&c->protocol!=2){close_math_client(c);continue;}c->protocol=2;
-    struct talkman_aec_reply r={.magic=q->ae.magic,.sequence=q->ae.sequence,.frame=q->ae.statistics.frame,.profile=q->ae.profile,.generation=q->ae.generation,.epoch=q->ae.epoch};r.status=original_aec_frame(&c->ae,&q->ae,&r,&c->gamma_descriptor,framed?&packet.lut:NULL);
+    struct talkman_aec_reply r={.magic=q->ae.magic,.sequence=q->ae.sequence,.frame=q->ae.statistics.frame,.profile=q->ae.profile,.generation=q->ae.generation,.epoch=q->ae.epoch};r.status=original_aec_frame(&c->ae,&q->ae,&r,&c->gamma_descriptor,framed?&packet.lut:NULL,touch);
     c->gamma_frame=c->gamma_sequence=0;c->gamma_ready=0;
     if(!r.status&&!q->ae.locked&&!q->ae.tail_reserved&&c->gamma_descriptor==1&&talkman_gamma_live_ev_enabled()){
      float ev;

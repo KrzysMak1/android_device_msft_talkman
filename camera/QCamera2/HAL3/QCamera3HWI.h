@@ -165,6 +165,7 @@ public:
     int processCaptureRequest(camera3_capture_request_t *request);
     void dump(int fd);
     int flush();
+    int flushInternal(bool rescue, uint64_t observedActivity);
 
     int setFrameParameters(camera3_capture_request_t *request,
             cam_stream_ID_t streamID, int blob_request, uint32_t snapshotStreamId);

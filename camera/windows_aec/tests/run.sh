@@ -14,3 +14,6 @@ trap 'rm -rf "$out"' EXIT
 "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -g -fsanitize=address,undefined \
     -fno-sanitize-recover=all "$here/test_antiband.c" -o "$out/test_antiband"
 "$out/test_antiband"
+"${CC:-cc}" -std=c11 -Wall -Wextra -Werror -g -fsanitize=address,undefined \
+    -fno-sanitize-recover=all "$here/touch_roi_lifecycle_test.c" -o "$out/touch_roi_lifecycle_test"
+"$out/touch_roi_lifecycle_test"

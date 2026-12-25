@@ -3462,6 +3462,11 @@ void QCamera3HardwareInterface::dump(int fd)
  *==========================================================================*/
 int QCamera3HardwareInterface::flush()
 {
+    return flushInternal(false, 0);
+}
+
+int QCamera3HardwareInterface::flushInternal(bool rescue, uint64_t observedActivity)
+{
     ATRACE_CALL();
     unsigned int frameNum = 0;
     camera3_capture_result_t result;
@@ -3470,6 +3475,13 @@ int QCamera3HardwareInterface::flush()
 
     CDBG("%s: Unblocking Process Capture Request", __func__);
     pthread_mutex_lock(&mMutex);
+    // A normal callback can make progress between the rescue decision and this lock.
+    if (rescue && (mPendingBuffersMap.mPendingBufferList.empty() ||
+                   mRescueActivityUs != observedActivity)) {
+        ALOGI("RE16_RESCUE_CANCEL camera=%u reason=progress", mCameraId);
+        pthread_mutex_unlock(&mMutex);
+        return 0;
+    }
     mFlush = true;
     if (talkmanZslProp() > 0) talkmanArcDropAll();
     mWineis.stop();
@@ -3741,7 +3753,8 @@ void QCamera3HardwareInterface::rescueLostBuffers()
     // configureStreams() or a framework flush is running: they clean up themselves.
     if (pthread_mutex_trylock(&mRescueLock)) return;
     pthread_mutex_lock(&mMutex);
-    const uint64_t idle = talkmanMonotonicUs() - mRescueActivityUs;
+    const uint64_t observedActivity = mRescueActivityUs;
+    const uint64_t idle = talkmanMonotonicUs() - observedActivity;
     bool lost = mRescueArmed && !mFlush && !mPendingBuffersMap.mPendingBufferList.empty();
     int64_t longestNs = 0;
     uint32_t frame = 0;
@@ -3762,7 +3775,7 @@ void QCamera3HardwareInterface::rescueLostBuffers()
     if (lost) {
         ALOGW("RE16_RESCUE camera=%u buffers=%u lastFrame=%u idleUs=%llu",
                 mCameraId, count, frame, (unsigned long long)idle);
-        rc = flush();
+        rc = flushInternal(true, observedActivity);
         pthread_mutex_lock(&mMutex);
         mRescueActive = false;
         pthread_cond_broadcast(&mRescueDone);

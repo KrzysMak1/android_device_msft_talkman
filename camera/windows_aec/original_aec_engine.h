@@ -22,8 +22,7 @@ struct original_aec_engine {
  int construct_error; /* sticky raw constructor failure until client release */
  int run3a,run_awb_controls,logged_awb_controls;
  unsigned face_active;
- /* Touch region of this frame (protocol 3, touch_roi.h); zero = none. */
- uint16_t touch_edges[4];
+ unsigned touch_owned; /* only a latch established by our valid touch call */
  struct talkman_antiband antiband;uint32_t antiband_logged;
  struct tone_shadow *tone_shadow;
  /* Windows Nips3A bracketing (CNips3A::Run3A tail): frame info object, applied
@@ -51,6 +50,7 @@ static void original_aec_release(struct original_aec_engine *e){
  free((void *)e->commands);free((void *)e->caps);free((void *)e->hardware);if(e->frameinfo)pool_free((void *)e->frameinfo);e->frameinfo=0;free(e->bracket_tuning);e->bracket_tuning=NULL;
  e->aec=e->results=e->config=e->commands=e->caps=e->hardware=0;e->configured=0;e->face_active=0;
  e->antiband=(struct talkman_antiband){0};e->antiband_logged=0;
+ e->touch_owned=0;
  e->construct_error=0;
 }
 static int original_run3a_enabled(void){
@@ -248,8 +248,15 @@ static void original_micopt_frame(struct original_aec_engine *e,const struct tal
    q->statistics.frame,talkman_micopt_is_identity(bytes),rc,bytes[16],bytes[32],bytes[64],bytes[96],bytes[128],
    bytes[160],bytes[192],bytes[224],ae_u16(e->micopt,0x30));
 }
+static int original_touch_enabled(void){
+ char touch[PROP_VALUE_MAX]={0},face[PROP_VALUE_MAX]={0},mode[PROP_VALUE_MAX]={0};
+ const int touch_len=__system_property_get(TALKMAN_TOUCH_PROP,touch);
+ const int face_len=__system_property_get(TALKMAN_TOUCH_FACE3A_PROP,face);
+ const int mode_len=__system_property_get("persist.camera.talkman.windowsae",mode);
+ return mode_len==1&&(mode[0]=='1'||mode[0]=='2')&&talkman_touch_gate(touch_len,touch[0],face_len,face[0]);
+}
 static int original_aec_frame(struct original_aec_engine *e,const struct talkman_aec_request *q,struct talkman_aec_reply *reply,uint8_t *gamma_descriptor,
- struct talkman_micopt_lut *frame_lut){
+ struct talkman_micopt_lut *frame_lut,const uint16_t *touch_edges){
  if(gamma_descriptor)*gamma_descriptor=0;
  const unsigned face_active=q->version==TALKMAN_AEC_FACE_VERSION;
  const uint32_t still_limit=q->tail_reserved;
@@ -265,6 +272,12 @@ static int original_aec_frame(struct original_aec_engine *e,const struct talkman
                    still_limit!=(front_mode?talkman_front_still_limit(still_property):
                                             talkman_rear_still_limit(still_property))))||
     q->ev_sixths< -18||q->ev_sixths>18)return 1;
+ struct talkman_windows_face_roi touch={0};
+ /* The extension is never emitted for locked/zero/invalid touch. Reject
+  * malformed v3 before constructing or calling any original frame math. */
+ if(touch_edges&&(q->locked||!talkman_touch_present(touch_edges)||
+    !talkman_touch_troi(&q->statistics.grid,touch_edges,&touch)))return 1;
+ const int use_touch=touch_edges&&original_touch_enabled();
  /* configured marks the settings bind for release, not complete construction. */
  if(e->construct_error)return 10+e->construct_error;
  if(!e->configured){
@@ -273,11 +286,14 @@ static int original_aec_frame(struct original_aec_engine *e,const struct talkman
   if(status){e->construct_error=status;return 10+status;}
  }
  if(memcmp(&e->limits,&q->limits,sizeof(e->limits)))return 2;
- /* Region gone: 0x48db90 clears the AE list and the touch latch. It runs before the
-  * face call so that a face returns on the same frame. The latch is set only by
-  * the touch call below, so without protocol 3 nothing happens here. */
- if(!talkman_touch_present(e->touch_edges)&&*(uint8_t *)(e->wb.settings+0x1e0))
-  FN(f1,0x48db90)(e->wb.settings);
+ /* Never clear an unowned latch. On the first valid no-touch frame after
+  * our touch, release its AE list before reapplying a current face. */
+ if(!use_touch&&e->touch_owned){
+  if(*(uint8_t *)(e->wb.settings+0x1e0))
+   FN(f1,0x48db90)(e->wb.settings);
+  e->touch_owned=0;
+ }
+ if(use_touch&&e->touch_owned&&!*(uint8_t *)(e->wb.settings+0x1e0))e->touch_owned=0;
  if(face_active||e->face_active){
   uintptr_t s=e->wb.settings;
   /* The face selector flag (r3=1) yields to the original touch-ROI lock.
@@ -293,9 +309,12 @@ static int original_aec_frame(struct original_aec_engine *e,const struct talkman
    FN(f3,0x499478)(e->wb.adapter,UINT32_MAX,0);
   e->face_active=face_active;
  }
- struct talkman_windows_face_roi touch;
- if(talkman_touch_present(e->touch_edges)&&talkman_touch_troi(&q->statistics.grid,e->touch_edges,&touch))
+ /* Type 0 is an AE-only region; the existing face/AWB selector above stays
+  * unchanged. Do not seize a preexisting latch we do not own. */
+ if(use_touch&&(e->touch_owned||!*(uint8_t *)(e->wb.settings+0x1e0))){
   FN(f4,0x48deb4)(e->wb.settings,1,(uintptr_t)&touch,0);
+  e->touch_owned=*(uint8_t *)(e->wb.settings+0x1e0)!=0;
+ }
  struct talkman_awb_reply wb={0};int status=original_awb_statistics(&e->wb,&q->statistics);if(status)return 100+status;
  uintptr_t d=e->config,r=e->results,s=e->wb.settings,st=e->wb.statistics;
  if(still_limit){

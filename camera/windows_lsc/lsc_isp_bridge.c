@@ -58,11 +58,11 @@ static uint32_t measured_gain_q8(unsigned sensor,int *windows_used) {
  if(windows_used)*windows_used=0;
  void *handle=dlopen(sensor?"/vendor/lib/libmmcamera_ducati.so":"/vendor/lib/libmmcamera_mot_imx230_longexp.so",RTLD_NOW|RTLD_LOCAL|RTLD_NOLOAD);
  if(!handle)return 0;
- if(!sensor&&prop("persist.camera.talkman.winlscgain")) {
-  uint64_t (*components)(void)=dlsym(handle,"talkman_sensor_components_q8");
+ if(prop("persist.camera.talkman.winlscgain")) {
+  uint64_t (*components)(void)=dlsym(handle,sensor?"talkman_ducati_components_q8":"talkman_sensor_components_q8");
   uint64_t pair=components?components():0;
   uint32_t analog=pair>>32,digital=(uint32_t)pair;
-  if(analog>=256&&analog<=2048&&digital>=256&&digital<=UINT16_MAX) {
+  if(analog>=256&&analog<=2048&&digital>=256&&digital<=(sensor?511u:UINT16_MAX)) {
    /* Windows LSC adapter 0x49f978 multiplies the integer Q8 components. */
    uint32_t gain=(analog*digital)>>8;
    if(gain<=255*256) {
@@ -119,7 +119,7 @@ int talkman_lsc_awb(void *ctx,void *data,update_fn original) {
  if(result&&ctx&&data) {
   float gains[3];memcpy(gains,(uint8_t *)data+8,sizeof(gains));
   int valid=1;for(unsigned i=0;i<3;++i)if(!isfinite(gains[i])||gains[i]<.0625f||gains[i]>32.f)valid=0;
-  pthread_mutex_lock(&guard);struct state *s=find_context(ctx);uint32_t fp=s?s->fingerprint:0;pthread_mutex_unlock(&guard);
+  pthread_mutex_lock(&guard);struct state *s=find_context(ctx);uint32_t fp=s?s->fingerprint:0;uint64_t stream=s?s->temporal_stream:0;pthread_mutex_unlock(&guard);
   unsigned front=fp==0xcb872a85||fp==0xa0973fbe;uint32_t cct;memcpy(&cct,(uint8_t *)data+20,4);
   struct talkman_applied_wb applied={0};int direct=valid&&!talkman_awb_applied_lookup(front,0,gains,cct,&applied)&&applied.version==1&&cct>=1000&&cct<=20000;
   float applied_lux=-1.0f;uint64_t lux_source_us=0;uint32_t lux_gain_q8=0,lux_frame=0,awb_result_mode=0;
@@ -143,7 +143,7 @@ int talkman_lsc_awb(void *ctx,void *data,update_fn original) {
    * Preserve the last measured WB until a new valid measurement arrives.
    * Chromatix registration resets the cache for a new sensor session.
    */
-  if(s){if(valid){memcpy(s->awb_gains,gains,sizeof(gains));s->awb_valid=1;s->original_cct_valid=direct;s->original_cct=direct?cct:0;s->original_lux_source_us=lux_source_us;s->original_lux=applied_lux;s->original_lux_gain_q8=lux_gain_q8;s->original_lux_frame=lux_frame;s->awb_result_mode=awb_result_mode;}supported=s->fingerprint==0x352a339e||s->fingerprint==0x519d04c0||((s->fingerprint==0xcb872a85||s->fingerprint==0xa0973fbe)&&prop("persist.camera.talkman.winfrontlsc"));}
+  if(s&&stream&&s->temporal_stream==stream){if(valid){memcpy(s->awb_gains,gains,sizeof(gains));s->awb_valid=1;s->original_cct_valid=direct;s->original_cct=direct?cct:0;s->original_lux_source_us=lux_source_us;s->original_lux=applied_lux;s->original_lux_gain_q8=lux_gain_q8;s->original_lux_frame=lux_frame;s->awb_result_mode=awb_result_mode;}supported=s->fingerprint==0x352a339e||s->fingerprint==0x519d04c0||((s->fingerprint==0xcb872a85||s->fingerprint==0xa0973fbe)&&prop("persist.camera.talkman.winfrontlsc"));}
   pthread_mutex_unlock(&guard);
   if(supported&&valid&&prop("persist.camera.talkman.winlsc")) {
    pthread_mutex_lock((pthread_mutex_t *)((uint8_t *)ctx+0x10));
@@ -307,9 +307,10 @@ void talkman_lsc_pack(const float *native,void *command,pack_fn original) {
  for(unsigned i=0;i<4*221;++i)if(!isfinite(hardware[i])||hardware[i]<.5f||hardware[i]>8.1f){original(native,command);return;}
  original(hardware,command);
  pthread_mutex_lock(&guard);struct state *s=find_context(snapshot.context);
- if(s&&s->private_state==private_state&&s->temporal_stream==snapshot.temporal_stream){memcpy(s->metadata,metadata_reply.gains,sizeof(s->metadata));s->metadata_cct=metadata_reply.cct;s->metadata_gain=request.gain_q8;s->metadata_valid=1;s->programmed_lux=use_lux;}
+ const int accepted=s&&s->private_state==private_state&&s->temporal_stream==snapshot.temporal_stream;
+ if(accepted){memcpy(s->metadata,metadata_reply.gains,sizeof(s->metadata));s->metadata_cct=metadata_reply.cct;s->metadata_gain=request.gain_q8;s->metadata_valid=1;s->programmed_lux=use_lux;}
  pthread_mutex_unlock(&guard);
- if(prop(ARC_WIN1TO1_PROP)){
+ if(accepted&&prop(ARC_WIN1TO1_PROP)){
   static int live_fds[2]={-1,-1};
   static pthread_mutex_t live_lock=PTHREAD_MUTEX_INITIALIZER;
   struct talkman_win_lsc_live rec;
@@ -346,7 +347,7 @@ void talkman_lsc_pack(const float *native,void *command,pack_fn original) {
  if(use_lux&&(snapshot.reports<24||prop("persist.camera.talkman.lscdiag")))
   LOG("LSC_LUX_PAIR sensor=%u sourceFrame=%u gainQ8=%u lux=%.2f",front,snapshot.original_lux_frame,request.gain_q8,sent_lux);
  if(!use_lux&&windows_gain&&(snapshot.reports<24||prop("persist.camera.talkman.lscdiag")))
-  LOG("LSC_GAIN_INPUT sensor=0 source=windows-q8-product gainQ8=%u",request.gain_q8);
+  LOG("LSC_GAIN_INPUT sensor=%u source=windows-q8-product gainQ8=%u",front,request.gain_q8);
  if(snapshot.reports<24||prop("persist.camera.talkman.lscdiag"))
   LOG("CONSUMED_STOCK_LSC sensor=%u WindowsCCT=%u response=%u/%u sensorGainQ8=%u strength=%.6f geometry=%ux%u/%u/%u scale=%u; nativeScaler and realISP44 pack lux=%.2f useLux=%d",
       front,reply.cct,(unsigned)(rr+.5f),(unsigned)(bb+.5f),request.gain_q8,reply.strength,out_w,out_h,x,y,scale,sent_lux,use_lux);

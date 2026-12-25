@@ -31,8 +31,8 @@
 static struct ducati_sensor_lib sensor;
 static int initialized;
 static bool windows_gain;
-static uint32_t measured_gain;
-static uint32_t measured_digital = 256U; /* sensor digital gain (0x020E..0x0215) of the same program, Q8 */
+/* A single 32-bit publication: AG high16 (<=4096), DG low16 (<=511). */
+static uint32_t measured_components;
 static pthread_mutex_t snapshot_lock=PTHREAD_MUTEX_INITIALIZER;
 static struct talkman_gain_snapshot last_snapshot;
 static struct talkman_exposure_program last_program;
@@ -60,7 +60,7 @@ __attribute__((visibility("default"))) int talkman_ducati_gain_snapshot_v1(struc
 }
 __attribute__((visibility("default"))) uint32_t talkman_ducati_gain_q8(void)
 {
-    return __atomic_load_n(&measured_gain,__ATOMIC_ACQUIRE);
+    return __atomic_load_n(&measured_components,__ATOMIC_ACQUIRE)>>16;
 }
 __attribute__((visibility("default"))) uint64_t talkman_ducati_components_q8(void)
 {
@@ -68,9 +68,8 @@ __attribute__((visibility("default"))) uint64_t talkman_ducati_components_q8(voi
      * sensor caller. Since the Windows SMIA split (R08) the front residual is a
      * real pre-RAW sensor digital gain; reporting a fixed 256 made every consumer
      * comparing gains with the original Windows 3A (gamma, colour, LSC) decline. */
-    uint32_t analog=talkman_ducati_gain_q8();
-    uint32_t digital=__atomic_load_n(&measured_digital,__ATOMIC_ACQUIRE);
-    return analog?((uint64_t)analog<<32)|digital:0;
+    uint32_t pair=__atomic_load_n(&measured_components,__ATOMIC_ACQUIRE);
+    return ((uint64_t)(pair>>16)<<32)|(pair&0xffffU);
 }
 static struct ducati_reg start_regs[] = {{0x0100, 1, 0}};
 static struct ducati_reg stop_regs[] = {{0x0100, 0, 0}};
@@ -184,8 +183,7 @@ static int fill_exposure(uint32_t gain, uint32_t digital_gain, uint32_t lines,
     /* Gain in the exact register program returned to the real sensor caller.
      * SMIA coefficients and quantization are unchanged above.
      */
-    __atomic_store_n(&measured_digital,digital_gain,__ATOMIC_RELEASE);
-    __atomic_store_n(&measured_gain,65536U/(256U-gain),__ATOMIC_RELEASE);
+    __atomic_store_n(&measured_components,((65536U/(256U-gain))<<16)|digital_gain,__ATOMIC_RELEASE);
     struct timespec now;
     if(!clock_gettime(CLOCK_MONOTONIC,&now)) {
         pthread_mutex_lock(&snapshot_lock);

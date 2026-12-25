@@ -6,6 +6,7 @@ import re
 import subprocess
 import tempfile
 import unittest
+from test_talkman_color_original_decline import prior_blc_client
 
 ROOT = Path(__file__).resolve().parents[2]
 LSC = ROOT / 'camera-clark/windows_lsc'
@@ -36,7 +37,17 @@ def exchange_block(source):
 class TemporalRetry(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.source = SOURCE.read_text()
+        cls.source = prior_blc_client(SOURCE.read_text())
+        if blob(cls.source.encode()) == '274c65811427aa5c1b5453f575d21f9d40fc0c05':
+            # Invert only the separately reviewed local BLC eligibility guard.
+            # The independent BLC test validates the raw source before this projection.
+            guard = (' if(sensor>1||!input||!output||input->analog_q8<256||input->analog_q8>65535||\n'
+                     '    input->digital_q8<256||input->digital_q8>65535||input->reserved)return -1;\n')
+            if cls.source.count(guard) != 1:
+                raise AssertionError('missing exact BLC guard')
+            cls.source = cls.source.replace(guard, '', 1)
+            if blob(cls.source.encode()) != '3c87aa36c22130f7e83040bd24f961c679e6149a':
+                raise AssertionError('BLC inverse does not restore temporal client')
         cls.exchange = exchange_block(cls.source)
 
     def test_exact_intended_delta_and_all_previous_paths(self):

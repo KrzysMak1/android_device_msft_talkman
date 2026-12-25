@@ -99,6 +99,7 @@ static void publish_3a_live(int profile,const struct talkman_awb_reply *r,const 
  l->magic=TALKMAN_3A_LIVE_MAGIC;l->version=1;l->profile=(uint32_t)profile;l->frame=r->frame;l->sequence=r->sequence;
  l->cct=word(r->original_output,24);for(unsigned c=0;c<3;++c)l->gains_q8[c]=word(r->original_output,44+c*4);
  l->time_us=now;memcpy(l->compact,full->original_output,113);
+ gamma_ok=gamma_ok&&gamma&&gamma->frame==r->frame&&gamma->sequence==r->sequence;
  l->gamma_valid=gamma_ok?1u:0u;if(gamma_ok)memcpy(l->gamma,gamma->byte_curve,256);
  __atomic_thread_fence(__ATOMIC_RELEASE);__atomic_store_n(&l->seq,(seq|1u)+1u,__ATOMIC_RELAXED);
 }

@@ -517,7 +517,7 @@ def memory_load(adb, apps):
             had = bool(adb.sh("pidof %s" % comp.split("/")[0]).strip())
             r = am_start(adb, comp)
             time.sleep(SETTLE)
-            if r["total"] is None or r["state"] not in ("COLD", "WARM", "HOT"):
+            if r["total"] is None or r["state"] not in ("COLD", "WARM", "HOT", "RELAUNCH"):
                 continue
             if turn == 1:
                 first_checked += 1

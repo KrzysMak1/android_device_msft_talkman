@@ -57,7 +57,14 @@ static int exchange_size(unsigned sensor,const void *input,size_t input_bytes,ui
    goto failed;
   }
   uint32_t *header=output;
-  if(header[0]!=magic||header[1]!=sequence||header[2])goto failed;
+  if(header[0]!=magic||header[1]!=sequence)goto failed;
+  if(header[2]){
+   /* A complete original-color input rejection is not a broken socket.
+    * Keep the existing response fallback eligible; never accept this result. */
+   if((magic==COLOR_ORIGINAL_VIEW_MAGIC||magic==COLOR_ORIGINAL_STILL_MAGIC)&&
+      header[2]>=3&&header[2]<=7){retry_after=0;goto done;}
+   goto failed;
+  }
   status=0;retry_after=0;goto done;
  }
 failed:
@@ -102,6 +109,8 @@ int talkman_color_query(unsigned sensor,const struct color_request *input,struct
  return 0;
 }
 int talkman_linear_query(unsigned sensor,const struct linear_request *input,struct linear_reply *output){
+ if(sensor>1||!input||!output||input->analog_q8<256||input->analog_q8>65535||
+    input->digital_q8<256||input->digital_q8>65535||input->reserved)return -1;
  if(exchange(sensor,input,LINEAR_MAGIC,output,sizeof(*output)))return -1;
  for(unsigned c=0;c<4;++c){
   const struct linear_curve *p=output->curves+c;

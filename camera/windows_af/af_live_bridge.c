@@ -840,7 +840,7 @@ void talkman_af_process_live(void *stats,void *out,void *obj,process_fn original
    * third argument is zero. Repeated old completions can be paired with a
    * newly queued trigger ID before the AF worker processes that trigger.
    */
-  clear_output(s,out,frame);uint32_t status=s->last_status==4?1:2;
+  clear_output(s,out,frame);uint32_t status=(s->caf?s->caf_terminal:s->last_status)==4?1:2;
   put32(s->object,0xc,status);put32(s->object,0x10,status);pack(s->object,out);
   pthread_mutex_unlock(&guard);return;
  }

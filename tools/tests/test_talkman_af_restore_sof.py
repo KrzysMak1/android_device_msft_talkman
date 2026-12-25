@@ -79,6 +79,8 @@ CHANGES = (
     (' if(s->phase==2){\n  if((get32(stats,0)&4)',
      ' if(s->phase==2){\n  reset_restore_sof(s);\n  if((get32(stats,0)&4)'),
     (OLD_TIMEOUT, '   restore_wait_timeout(s);pthread_mutex_unlock(&guard);original(stats,out,obj);return;\n'),
+    ('  clear_output(s,out,frame);uint32_t status=s->last_status==4?1:2;',
+     '  clear_output(s,out,frame);uint32_t status=(s->caf?s->caf_terminal:s->last_status)==4?1:2;'),
 )
 
 

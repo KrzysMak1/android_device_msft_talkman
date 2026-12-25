@@ -358,7 +358,7 @@ static const char *make_candidate(const uint8_t *port, const void *state,
     }
     wineis_result result;
     const int frame_rc = wineis_frame(&model, counter_before + 1, exposure, &rs, &dr, &result);
-    if (!wineis_re16_accept_result(frame_rc, result.held, re16) ||
+    if (frame_rc != WINEIS_OK || !wineis_re16_accept_result(frame_rc, result.held, re16) ||
         !wineis_c2d_matrix(&geometry, result.matrix, pending.windows)) {
         return "matrix";
     }

@@ -10,6 +10,10 @@ import os
 import subprocess
 import tempfile
 import unittest
+from test_talkman_lsc_awb_register import prior_lsc_awb_register
+from test_talkman_front_lsc_total_gain import prior_front_lsc_gain
+from test_talkman_r02_gamma_source import prior_r02_bridge
+from test_talkman_color_original_decline import prior_blc_client
 
 ROOT=Path(__file__).resolve().parents[2]
 FAMILY=ROOT/'camera-clark'
@@ -192,7 +196,7 @@ class TalkmanAWBGeneration(unittest.TestCase):
     def test_exact_common_source_inverse_and_single_path(self):
         self.assertEqual(SOURCE.count(NEW),1)
         self.assertEqual(V1.count(NEW),1)
-        self.assertEqual(blob(SOURCE.replace(NEW,'',1).encode()),PIN)
+        self.assertEqual(blob(prior_r02_bridge(SOURCE).replace(NEW,'',1).encode()),PIN)
         ordered(V1,'pthread_mutex_lock(&guard);','for(unsigned n=0;n<s->history_count;++n)',
                 NEW.strip(),'if(!entry->time||now<entry->time','if(!match)continue;',
                 'memcpy(found.original_output,r->original_output,sizeof(found.original_output));++matches;break;',
@@ -226,6 +230,15 @@ class TalkmanAWBGeneration(unittest.TestCase):
           'windows_color/Android.mk':'fcb0fb261e9cb28a90a1a44ffbd0744a50d93aca'}
         for path,pin in expected.items():
             data=(FAMILY/path).read_bytes()
+            if path=='windows_lsc/lsc_client.c':
+                data=prior_blc_client(data)
+            if path=='windows_lsc/lsc_client.c' and blob(data)=='274c65811427aa5c1b5453f575d21f9d40fc0c05':
+                # Preserve the accepted temporal client before its own exact inverse.
+                guard=(b' if(sensor>1||!input||!output||input->analog_q8<256||input->analog_q8>65535||\n'
+                       b'    input->digital_q8<256||input->digital_q8>65535||input->reserved)return -1;\n')
+                self.assertEqual(data.count(guard),1,path)
+                data=data.replace(guard,b'',1)
+                self.assertEqual(blob(data),'3c87aa36c22130f7e83040bd24f961c679e6149a',path)
             if path=='windows_lsc/lsc_client.c' and blob(data)=='3c87aa36c22130f7e83040bd24f961c679e6149a':
                 # Separate approved temporal transport fix; retain the exact AWB-era
                 # consumer pin by inverse projection, not an arbitrary new source.
@@ -233,6 +246,16 @@ class TalkmanAWBGeneration(unittest.TestCase):
                     (b'  if(send(descriptor,request,input_bytes,MSG_NOSIGNAL)!=(ssize_t)input_bytes||\n', b'  const ssize_t sent=send(descriptor,request,input_bytes,MSG_NOSIGNAL);\n  if(sent!=(ssize_t)input_bytes||\n'),
                     (b'    * normal absent-worker backoff or a multi-second calibration gap.\n', b'    * normal absent-worker backoff or a multi-second calibration gap.\n    * Temporal history may advance before a reply is lost: retry its\n    * unqueued (negative send) request only, not ambiguous delivery.\n'),
                     (b'   if(cached&&!attempt){close(descriptor);descriptor=-1;continue;}\n', b'   if(cached&&!attempt&&(!temporal||sent<0)){close(descriptor);descriptor=-1;continue;}\n'),
+                ):
+                    self.assertEqual(data.count(after),1,path)
+                    data=data.replace(after,before,1)
+            if path=='windows_lsc/lsc_isp_bridge.c':
+                data=prior_front_lsc_gain(prior_lsc_awb_register(data.decode())).encode()
+            if path=='windows_lsc/lsc_isp_bridge.c' and blob(data)=='dcc30fea8f92bed9dec464c4f7167ccb76435ca7':
+                # Independent live ARC gate; retain the exact AWB consumer pin.
+                for before,after in (
+                    (b'if(s&&s->private_state==private_state&&s->temporal_stream==snapshot.temporal_stream)', b'const int accepted=s&&s->private_state==private_state&&s->temporal_stream==snapshot.temporal_stream;\n if(accepted)'),
+                    (b'if(prop(ARC_WIN1TO1_PROP))', b'if(accepted&&prop(ARC_WIN1TO1_PROP))'),
                 ):
                     self.assertEqual(data.count(after),1,path)
                     data=data.replace(after,before,1)

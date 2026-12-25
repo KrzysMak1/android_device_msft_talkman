@@ -55,7 +55,11 @@ struct ae_state {
  unsigned rear_start_reports;
  int active,manual,locked,ev,pending,have,applied;
  struct talkman_aec_request queued;
+ /* Current stream-owned touch input and frame-private edge snapshot. */
+ struct talkman_touch_roi touch;
+ struct talkman_face_geometry touch_geometry;
  uint16_t queued_touch[4];
+ unsigned touch_stream_enabled;
  struct talkman_aec_reply result,held;
  struct talkman_micopt_lut result_lut;
  struct talkman_micopt_ring micopt;
@@ -77,45 +81,11 @@ struct ae_state {
  struct talkman_fnf_led fnf_led,fnf_queued_led;
 };
 static struct ae_state state[2];static uint64_t next_epoch;
+/* Avoid entering the AEC guard from new native events on the default-off path. */
+static unsigned touch_observing;
 struct fps_input {void *owner;uint32_t min,max;};static struct fps_input fps_inputs[4];
 static pthread_mutex_t guard=PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t ready=PTHREAD_COND_INITIALIZER;static pthread_once_t once=PTHREAD_ONCE_INIT;
-/* Latest AE_REGIONS rectangle per native AEC context, under guard (re16.touchae). */
-static struct touch_input {void *owner;struct talkman_touch_roi roi;} touch_inputs[4];
-static int touch_enabled(void){
- char value[PROP_VALUE_MAX]={0};
- if(__system_property_get(TALKMAN_TOUCH_PROP,value)!=1||value[0]!='1')return 0;
- /* With face3a=1 the camera app writes the face into AE_REGIONS too, and drops the key without a
-  * weight 0 when the face leaves: it would be taken for a touch and stay. The face reaches the
-  * engine through face_geometry, not through this path. */
- char face[PROP_VALUE_MAX]={0};
- if(__system_property_get(TALKMAN_TOUCH_FACE3A_PROP,face)==1&&face[0]=='1'){
-  static unsigned logged;
-  if(!__atomic_exchange_n(&logged,1u,__ATOMIC_RELAXED))LOG("RE16_TOUCH_AE off: set " TALKMAN_TOUCH_FACE3A_PROP "=0");
-  return 0;
- }
- return 1;
-}
-static void touch_update(void *ctx,const void *parameter){
- struct talkman_touch_roi roi;talkman_touch_parse(parameter,&roi);
- pthread_mutex_lock(&guard);unsigned slot=4;
- for(unsigned i=0;i<4;++i)if(touch_inputs[i].owner==ctx){slot=i;break;}
- if(slot==4)for(unsigned i=0;i<4;++i)if(!touch_inputs[i].owner){slot=i;break;}
- if(slot<4){
-  if(memcmp(&touch_inputs[slot].roi,&roi,sizeof(roi)))
-   LOG("RE16_TOUCH_AE rect=%u/%u/%u/%u",roi.left,roi.top,roi.width,roi.height);
-  touch_inputs[slot]=(struct touch_input){ctx,roi};
- }
- pthread_mutex_unlock(&guard);
-}
-/* Caller holds guard. Without the property or a region the edges stay zero. */
-static void touch_queue(struct ae_state *s){
- memset(s->queued_touch,0,sizeof(s->queued_touch));
- if(!touch_enabled())return;
- for(unsigned i=0;i<4;++i)if(touch_inputs[i].owner&&touch_inputs[i].owner==s->owner){
-  talkman_touch_edges(&touch_inputs[i].roi,&s->queued.statistics.grid,s->queued_touch);break;
- }
-}
 static int thread_ready;
 EXPORT int talkman_windows_aec_mode_v1(void){char v[PROP_VALUE_MAX]={0};__system_property_get("persist.camera.talkman.windowsae",v);return !v[1]&&(v[0]=='1'||v[0]=='2')?v[0]-'0':0;}
 EXPORT int talkman_windows_aec_gamma_state_v1(unsigned profile,uint64_t start,uint32_t *generation){
@@ -185,7 +155,81 @@ static int skip_af_step(const struct ae_state *s,uint32_t frame,uint64_t now){
    s->active&&!s->manual&&!s->locked&&!s->ev&&!s->fallback&&s->applied&&
    s->have&&now>=s->received&&now-s->received<=120000u;
 }
-static void invalidate(struct ae_state *s){s->af_preview_sof=s->af_status_us=0;++s->generation;s->pending=s->have=s->applied=0;s->gain_stats=(struct talkman_gain_stats_history){0};s->gain_stats_last_dg=0;s->gain_stats_pending=0;tone_cache_clear(s);s->tone_reports=0;}
+static int touch_enabled(void){
+ char touch[PROP_VALUE_MAX]={0},face[PROP_VALUE_MAX]={0};
+ const int touch_len=__system_property_get(TALKMAN_TOUCH_PROP,touch);
+ const int face_len=__system_property_get(TALKMAN_TOUCH_FACE3A_PROP,face);
+ return talkman_windows_aec_mode_v1()!=0&&talkman_touch_gate(touch_len,touch[0],face_len,face[0]);
+}
+/* Caller holds guard. Lifecycle invalidation already retires old generations. */
+static void touch_forget(struct ae_state *s){
+ s->touch=(struct talkman_touch_roi){0};
+ s->touch_geometry=(struct talkman_face_geometry){0};
+ memset(s->queued_touch,0,sizeof(s->queued_touch));
+}
+/* An actual touch transition, like a changed EV, retires old queued/results.
+ * Identical repeated regions and the never-used default path do nothing. */
+static void touch_replace(struct ae_state *s,const struct talkman_touch_roi *roi,
+ const struct talkman_face_geometry *geometry){
+ if(!memcmp(&s->touch,roi,sizeof(*roi))&&(!roi->width||
+    !memcmp(&s->touch_geometry,geometry,sizeof(*geometry))))return;
+ s->touch=*roi;s->touch_geometry=*geometry;memset(s->queued_touch,0,sizeof(s->queued_touch));
+ ++s->generation;s->pending=s->have=0;tone_cache_clear(s);if(!s->locked)s->applied=0;
+}
+static void touch_clear(struct ae_state *s){
+ const struct talkman_touch_roi empty={0};const struct talkman_face_geometry geometry={0};
+ touch_replace(s,&empty,&geometry);
+}
+/* Only a stream started with the opt-in can use it. If off is observed,
+ * revoke that stream; a live controller may still have face3a cached on. */
+static void touch_update_observing(void){
+ __atomic_store_n(&touch_observing,state[0].touch_stream_enabled||state[1].touch_stream_enabled,__ATOMIC_RELEASE);
+}
+static int touch_stream_allowed(struct ae_state *s){
+ if(!s->touch_stream_enabled)return 0;
+ if(touch_enabled())return 1;
+ s->touch_stream_enabled=0;touch_update_observing();touch_clear(s);return 0;
+}
+/* Same selected native context geometry as the face path. Touch is already
+ * sensor-domain; do not apply the face output-to-VFE affine a second time. */
+static int touch_geometry(void *ctx,struct talkman_face_geometry *g){
+ *g=(struct talkman_face_geometry){.vfe={get32(ctx,0x44cc),get32(ctx,0x44d0),get32(ctx,0x44d4),get32(ctx,0x44d8)},
+  .output_w=get32(ctx,0x44ec),.output_h=get32(ctx,0x44f0)};
+ if(get32(ctx,0x44dc)||get32(ctx,0x44e0)||
+    (get32(ctx,0x44e4)&&get32(ctx,0x44e4)!=g->output_w)||
+    (get32(ctx,0x44e8)&&get32(ctx,0x44e8)!=g->output_h))return 0;
+ return g->vfe.w&&g->vfe.h&&g->output_w&&g->output_h&&
+    g->vfe.x<=TALKMAN_FACE_MAX_DIMENSION&&g->vfe.y<=TALKMAN_FACE_MAX_DIMENSION&&
+    g->vfe.w<=TALKMAN_FACE_MAX_DIMENSION&&g->vfe.h<=TALKMAN_FACE_MAX_DIMENSION&&
+    g->output_w<=TALKMAN_FACE_MAX_DIMENSION&&g->output_h<=TALKMAN_FACE_MAX_DIMENSION;
+}
+static void touch_native(void *ctx,unsigned type,const void *parameter){
+ pthread_mutex_lock(&guard);
+ for(unsigned profile=0;profile<2;++profile){
+  struct ae_state *s=state+profile;
+  if(s->owner!=ctx)continue;
+  if(!touch_stream_allowed(s))continue;
+  /* Existing known native reconfigure/reset and crop events. */
+  if(type==17||type==40){touch_clear(s);continue;}
+  if(type==47){
+   struct talkman_face_geometry g;
+   if(s->touch.width&&(!parameter||!touch_geometry(ctx,&g)||
+      memcmp(&s->touch_geometry,&g,sizeof(g))))touch_clear(s);
+   continue;
+  }
+  /* Drop pre-stream, wrong timing, manual or locked input rather than
+   * queueing it for a different future owner/stream. */
+  if(s->active&&!s->manual&&!s->locked&&s->start&&s->epoch&&s->limits.version==1&&
+     talkman_timing_mode_valid(profile,get32(ctx,0x43b0),get32(ctx,0x43ac),get32(ctx,0x4398))){
+   struct talkman_touch_roi roi;struct talkman_face_geometry geometry={0};
+   talkman_touch_parse(parameter,&roi);
+   if(roi.width&&touch_geometry(ctx,&geometry))touch_replace(s,&roi,&geometry);
+   else touch_clear(s);
+  }else touch_clear(s);
+ }
+ pthread_mutex_unlock(&guard);
+}
+static void invalidate(struct ae_state *s){touch_forget(s);s->af_preview_sof=s->af_status_us=0;++s->generation;s->pending=s->have=s->applied=0;s->gain_stats=(struct talkman_gain_stats_history){0};s->gain_stats_last_dg=0;s->gain_stats_pending=0;tone_cache_clear(s);s->tone_reports=0;}
 static int face_enabled(unsigned profile){
  char value[PROP_VALUE_MAX]={0};
  __system_property_get(profile?"persist.camera.talkman.winfrontface":
@@ -280,12 +324,13 @@ EXPORT void talkman_windows_aec_stream_v1(unsigned profile,uint64_t start,uint32
  const int enabled=action==0&&talkman_legacy_start(profile);
  pthread_mutex_lock(&guard);struct ae_state *s=state+profile;
  if(action==0||(action==2&&s->start==start)){s->face=(struct talkman_front_face){0};s->face_submitted=s->face_calculated=0;}
- if(action==0){s->fnf_led=(struct talkman_fnf_led){0};s->epoch=++next_epoch;s->start=start;s->session=session;s->active=s->manual=0;s->last_frame=0;s->reports=s->applications=s->native_reports=s->failures=s->fallback=0;invalidate(s);}
+ if(action==0){s->touch_stream_enabled=touch_enabled();s->fnf_led=(struct talkman_fnf_led){0};s->epoch=++next_epoch;s->start=start;s->session=session;s->active=s->manual=0;s->last_frame=0;s->reports=s->applications=s->native_reports=s->failures=s->fallback=0;invalidate(s);}
  if(action==0){
   s->front_start=profile==1&&enabled;s->front_first_sof=0;s->front_limit_reports=s->front_wait_reports=0;s->front_ae=(struct talkman_front_start_ae){0};
   s->rear_start=profile==0&&enabled;s->rear_ae=(struct talkman_rear_ae_start){0};s->rear_start_reports=0;
  }
- else if(s->start==start){s->active=action==1;if(action==2){s->epoch=++next_epoch;invalidate(s);}}
+ else if(s->start==start){s->active=action==1;if(action==2){s->touch_stream_enabled=0;s->epoch=++next_epoch;invalidate(s);}}
+ touch_update_observing();
  pthread_cond_signal(&ready);pthread_mutex_unlock(&guard);
 }
 EXPORT void talkman_windows_aec_manual_v1(unsigned profile,uint64_t start,int manual){
@@ -407,6 +452,7 @@ EXPORT void talkman_windows_aec_submit_v1(unsigned profile,uint64_t start,uint32
  if(!s->active||s->manual||s->start!=start||!s->owner||!s->limits.version||
     s->limits.line_length!=clock.line_length||s->limits.vt_clock!=clock.vt_clock||s->limits.nominal_fll!=clock.frame_length||
     (s->last_frame&&(int32_t)(frame-s->last_frame)<=0)){pthread_mutex_unlock(&guard);return;}
+ touch_stream_allowed(s);
  uint32_t digital_q8=program->gain.digital_q8;
  if(tkd_enabled())diag_submit(s->session,profile,start,now,frame,wb_mode,exposure,&program->gain,bg,hist);
  if(diag[0]=='1'&&!diag[1])gain_stats_trace(s->session,frame,now,exposure,&program->gain,bg,hist);
@@ -464,11 +510,21 @@ EXPORT void talkman_windows_aec_submit_v1(unsigned profile,uint64_t start,uint32
       profile?"FRONT":"REAR",profile,frame,face_active,edges[0],edges[1],edges[2],edges[3]);
  }
  s->fnf_queued_led=s->fnf_led;
- touch_queue(s);
+ memset(s->queued_touch,0,sizeof(s->queued_touch));
+ if(s->touch_stream_enabled&&!s->locked&&s->touch.width&&
+    !talkman_touch_edges(&s->touch,&q->statistics.grid,s->queued_touch)){
+  /* An owned region no longer maps to this BG grid. Retire its result
+   * and do not resurrect it on a later grid without fresh native input. */
+  touch_clear(s);
+  q->generation=s->generation;
+ }
  s->pending=1;s->last_frame=frame;pthread_cond_signal(&ready);pthread_mutex_unlock(&guard);
 }
+static void forget_ev_request(void *ctx);
 void talkman_windows_aec_close(void *ctx){
- pthread_mutex_lock(&guard);for(unsigned i=0;i<4;++i)if(fps_inputs[i].owner==ctx)memset(fps_inputs+i,0,sizeof(fps_inputs[i]));for(unsigned i=0;i<4;++i)if(touch_inputs[i].owner==ctx)memset(touch_inputs+i,0,sizeof(touch_inputs[i]));for(unsigned i=0;i<2;++i)if(state[i].owner==ctx){state[i].owner=NULL;state[i].face=(struct talkman_front_face){0};state[i].limits.version=0;invalidate(state+i);}
+ forget_ev_request(ctx);
+ pthread_mutex_lock(&guard);for(unsigned i=0;i<4;++i)if(fps_inputs[i].owner==ctx)memset(fps_inputs+i,0,sizeof(fps_inputs[i]));for(unsigned i=0;i<2;++i)if(state[i].owner==ctx){state[i].owner=NULL;state[i].face=(struct talkman_front_face){0};state[i].limits.version=0;state[i].touch_stream_enabled=0;invalidate(state+i);}
+ touch_update_observing();
  pthread_cond_signal(&ready);pthread_mutex_unlock(&guard);
 }
 static int reply_valid(const struct talkman_aec_request *q,const struct talkman_aec_reply *r){
@@ -505,12 +561,13 @@ static int calculate(struct connection *c,struct talkman_aec_request *q,struct t
  }
  /* q is the math thread's private copy. Restore it for validation, captures and still AE. */
  if(lut)q->magic=TALKMAN_AEC_FRAME_MAGIC;
- /* A touch region appends its edges and marks protocol 3; otherwise the bytes are unchanged. */
- const uint32_t version=q->version;size_t total=sizeof(*q);
- struct iovec part[2]={{q,sizeof(*q)},{(void *)touch,sizeof(uint16_t[4])}};
- struct msghdr message={.msg_iov=part,.msg_iovlen=1};
- if(touch&&talkman_touch_present(touch)){q->version=TALKMAN_AEC_TOUCH_VERSION;message.msg_iovlen=2;total+=part[1].iov_len;}
- ssize_t sent=sendmsg(c->fd,&message,MSG_NOSIGNAL);
+ const uint32_t version=q->version;size_t total=sizeof(*q);ssize_t sent;
+ if(touch&&talkman_touch_present(touch)){
+  q->version=TALKMAN_AEC_TOUCH_VERSION;
+  struct iovec part[2]={{q,sizeof(*q)},{(void *)touch,sizeof(uint16_t[4])}};
+  struct msghdr message={.msg_iov=part,.msg_iovlen=2};
+  total+=sizeof(uint16_t[4]);sent=sendmsg(c->fd,&message,MSG_NOSIGNAL);
+ }else sent=send(c->fd,q,sizeof(*q),MSG_NOSIGNAL);
  q->magic=TALKMAN_AEC_MAGIC;q->version=version;
  struct talkman_micopt_packet packet={0};
  size_t bytes=lut?sizeof(packet):sizeof(packet.ae);
@@ -580,7 +637,7 @@ static struct talkman_front_still calculate_still(struct connection *c,
  q->limits.max_exposure_us=limit;q->tail_reserved=limit;
  struct talkman_aec_reply r={0};
  const int valid=!calculate(c,q,&r,NULL,touch)&&reply_valid(q,&r);
- if(tkd_enabled())tkd_aec_exchange(&gAeDiag,q->profile,q->epoch,q->statistics.frame,q,sizeof(*q),&r,sizeof(r),!valid,1);
+ if(tkd_enabled()&&!talkman_touch_present(touch))tkd_aec_exchange(&gAeDiag,q->profile,q->epoch,q->statistics.frame,q,sizeof(*q),&r,sizeof(r),!valid,1);
  q->limits.max_exposure_us=vf_cap;q->tail_reserved=0;
  if(!valid||get32(r.original_AE,0)<=(q->profile?66000u:0u))return (struct talkman_front_still){0};
  uint32_t margin=((uint64_t)(q->profile?9u:20u)*q->limits.line_length*1000000u+q->limits.vt_clock-1u)/q->limits.vt_clock;
@@ -606,19 +663,20 @@ static void publish_still(unsigned front,const struct talkman_front_still *sampl
 static void *math_loop(void *unused){
  (void)unused;struct connection still_connection[2]={{.fd=-1},{.fd=-1}};int still_published[2]={0};struct connection c[2]={{.fd=-1},{.fd=-1}};struct talkman_aec_request *q=malloc(sizeof(*q));if(!q)return NULL;unsigned cursor=0;
  for(;;){pthread_mutex_lock(&guard);unsigned chosen=2;
-  while(chosen==2){for(unsigned n=0;n<2;++n){unsigned i=(cursor+n)%2;if(state[i].pending){chosen=i;break;}}if(chosen==2)pthread_cond_wait(&ready,&guard);}
+  while(chosen==2){for(unsigned n=0;n<2;++n){unsigned i=(cursor+n)%2;if(state[i].pending){touch_stream_allowed(state+i);if(state[i].pending){chosen=i;break;}}}if(chosen==2)pthread_cond_wait(&ready,&guard);}
   struct ae_state *s=state+chosen;*q=s->queued;const struct talkman_fnf_led fnf_led=s->fnf_queued_led;
   uint16_t touch[4];memcpy(touch,s->queued_touch,sizeof(touch));s->pending=0;cursor=1-chosen;pthread_mutex_unlock(&guard);
   struct talkman_aec_reply r={0};struct talkman_micopt_lut lut={0};
   int error=calculate(c+chosen,q,&r,frame_lut_enabled()?&lut:NULL,touch);
-  if(tkd_enabled())tkd_aec_exchange(&gAeDiag,chosen,q->epoch,q->statistics.frame,q,sizeof(*q),&r,sizeof(r),error,0);
+  if(tkd_enabled()&&!talkman_touch_present(touch))tkd_aec_exchange(&gAeDiag,chosen,q->epoch,q->statistics.frame,q,sizeof(*q),&r,sizeof(r),error,0);
   const int valid=!error&&reply_valid(q,&r);
   const uint64_t completed=now_us();
   struct talkman_gamma_reply gamma={0};
   const int gamma_valid=valid&&!q->locked&&talkman_windows_aec_mode_v1()==2&&
      talkman_gamma_live_ev_enabled()&&!calculate_live_gamma(c+chosen,q,&gamma);
-  if(!error)capture(q,&r);
-  pthread_mutex_lock(&guard);s=state+chosen;
+  /* The legacy capture format has no v3 edges; do not save a misleading replay. */
+  if(!error&&!talkman_touch_present(touch))capture(q,&r);
+  pthread_mutex_lock(&guard);s=state+chosen;touch_stream_allowed(s);
   if(s->epoch==q->epoch&&s->generation==q->generation&&s->active&&!s->manual&&completed>=q->queued_us&&completed-q->queued_us<=250000u){
    if(valid){s->result=r;s->result_lut=lut;s->received=q->queued_us;s->have=1;
     s->gamma=gamma_valid?gamma:(struct talkman_gamma_reply){0};
@@ -648,7 +706,7 @@ static void *math_loop(void *unused){
    struct connection *solver=still_connection+chosen;
    if(still_eligible){
     still=calculate_still(solver,q,still_limit,touch);
-    pthread_mutex_lock(&guard);
+    pthread_mutex_lock(&guard);touch_stream_allowed(s);
     const int current=s->active&&!s->manual&&!s->locked&&s->epoch==q->epoch&&
        s->generation==q->generation&&s->have&&s->result.sequence==q->sequence;
     pthread_mutex_unlock(&guard);
@@ -672,6 +730,12 @@ static void *math_loop(void *unused){
  * sixths at ctx+0x12c4; remember the requested value of this context. */
 static struct {void *ctx;int ev;int valid;} ev_requests[4];
 static pthread_mutex_t ev_guard=PTHREAD_MUTEX_INITIALIZER;
+/* EV requests are scoped to a native callback context, not its reused address. */
+static void forget_ev_request(void *ctx){
+ pthread_mutex_lock(&ev_guard);
+ for(unsigned i=0;i<4;++i)if(ev_requests[i].ctx==ctx)memset(ev_requests+i,0,sizeof(ev_requests[i]));
+ pthread_mutex_unlock(&ev_guard);
+}
 static int requested_ev(void *ctx,int native){
  int ev=native;pthread_mutex_lock(&ev_guard);
  for(unsigned i=0;i<4;++i)if(ev_requests[i].ctx==ctx&&ev_requests[i].valid){
@@ -694,7 +758,6 @@ void talkman_windows_aec_native(void *ctx,unsigned type,const void *parameter,vo
   uint32_t now[8]={get32(out,0x60),get32(out,0x64),get32(out,0x68),get32(out,0x90),get32(ctx,0x8d2c),get32(ctx,0x8d40),get32(ctx,0x8d68),get32(ctx,0x8d3c)};
   if(memcmp(now,last,sizeof now)&&traces++<200){memcpy(last,now,sizeof now);LOG("AIS_LED_TRACE frame=%u out60=%u out64=%u out68=%u out90=%u preflash=%u focus=%u strobe=%u ledEstAF=%u",get32(out,0x8c),now[0],now[1],now[2],now[3],now[4],now[5],now[6],now[7]);}
  }
- if(ctx&&parameter&&type==TALKMAN_NATIVE_AEC_ROI_RECT&&touch_enabled())touch_update(ctx,parameter);
  if(ctx&&type==2&&parameter){
   int req=(int32_t)get32(parameter,8);static unsigned reports;
   pthread_mutex_lock(&ev_guard);unsigned slot=4;
@@ -705,6 +768,9 @@ void talkman_windows_aec_native(void *ctx,unsigned type,const void *parameter,vo
   pthread_mutex_unlock(&ev_guard);
   if(reports++<16)LOG("WINDOWS_EV_REQUEST requested=%d nativeStatus=%d nativeEV=%d",req,status,(int32_t)get32(ctx,0x12c4));
  }
+ if(ctx&&(type==TALKMAN_NATIVE_AEC_ROI_RECT||type==17||type==40||type==47)&&
+    __atomic_load_n(&touch_observing,__ATOMIC_ACQUIRE))
+  touch_native(ctx,type,parameter);
  if(ctx&&(type==17||type==21||type==40||type==47)&&(talkman_windows_aec_mode_v1()||awb_face_enabled()))
   face_update(ctx,type,parameter);
  if(!ctx||(!status&&type!=35&&type!=2)||(type!=2&&type!=16&&type!=35&&type!=40&&type!=42&&type!=57))return;
@@ -735,6 +801,8 @@ void talkman_windows_aec_native(void *ctx,unsigned type,const void *parameter,vo
  if(s->ev!=ev){s->ev=ev;s->reports=s->applications=0;++s->generation;s->pending=s->have=0;tone_cache_clear(s);if(!locked)s->applied=0;}
  if(s->locked!=locked)s->applications=0;
  if(s->locked&&!locked)invalidate(s);s->locked=locked;
+ if(s->locked)touch_clear(s);
+ touch_stream_allowed(s);
  if((type==2||type==35)&&talkman_windows_aec_mode_v1())LOG("ORIGINAL_AEC_CONTROL profile=%u nativeType=%u nativeReturn=%d locked=%d EVsixths=%d",profile,type,status,locked,ev);
  int selected=talkman_windows_aec_mode_v1();
  if(type!=57||!out||get32(out,0xca0)!=1||!selected){pthread_mutex_unlock(&guard);return;}
@@ -745,7 +813,7 @@ void talkman_windows_aec_native(void *ctx,unsigned type,const void *parameter,vo
  talkman_fnf_led_update(&s->fnf_led,(get32(ctx,0x8d2c)?TALKMAN_FNF_LED_PREFLASH:0)|
      (get32(ctx,0x8d40)?TALKMAN_FNF_LED_FOCUS:0)|(get32(ctx,0x8d68)?TALKMAN_FNF_LED_STROBE:0),now,get32(out,0x8c));
  const struct talkman_aec_reply *r=s->have&&now>=s->received&&now-s->received<=max_age?&s->result:NULL;
- if(locked&&s->applied)r=&s->held;
+ if(locked)r=s->applied?&s->held:NULL;
  /* Clark AIS ctx+0x1254 selects OFF (0), AUTO (1) or ON (2).
   * out+0x90 is the current flash decision, so AUTO can change it on every frame.
   * With the switch enabled, keep native metering from flash-mode setup through still.

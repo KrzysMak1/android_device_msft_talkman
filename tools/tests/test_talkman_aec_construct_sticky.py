@@ -146,7 +146,7 @@ class TalkmanAECConstructSticky(unittest.TestCase):
         ordered(WORKER, 'struct original_aec_engine ae;',
                 'static void close_math_client(', 'c->fd=-1;c->protocol=0;original_aec_release(&c->ae);',
                 'struct math_client clients[8]={0};', 'if(size<=0){close_math_client(c);continue;}',
-                'r.status=original_aec_frame(&c->ae,&q->ae,&r,&c->gamma_descriptor,framed?&packet.lut:NULL);',
+                'r.status=original_aec_frame(&c->ae,&q->ae,&r,&c->gamma_descriptor,framed?&packet.lut:NULL,touch);',
                 'c->gamma_frame=c->gamma_sequence=0;c->gamma_ready=0;', 'if(!r.status',
                 'packet.ae=r;', 'if(send(c->fd,&packet,bytes,MSG_NOSIGNAL)!=(ssize_t)bytes)close_math_client(c);',
                 'else{clients[slot].fd=client;clients[slot].protocol=0;}')

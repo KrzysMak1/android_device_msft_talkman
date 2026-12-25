@@ -280,6 +280,8 @@ void talkman_dng_pix_v1(uint32_t frame,uint64_t epoch_us)
  static int files[2]={-1,-1};
  static int sof_files[2]={-1,-1};
  static uint32_t last_sof_gen[2], last_sof_seq[2], stable_sof_frames[2];
+ static uint32_t last_sof_frame[2];
+ static uint64_t last_sof_epoch_us[2];
  static pthread_mutex_t writer=PTHREAD_MUTEX_INITIALIZER;
  struct dng_frame sample;
  struct arc_sof_ack_entry sof_entries[2];
@@ -316,11 +318,17 @@ void talkman_dng_pix_v1(uint32_t frame,uint64_t epoch_us)
    if(win1to1_on&&a->register_count==(camera?16u:17u)&&a->integration_shift<=7u&&
       a->monotonic_us&&a->monotonic_us<=epoch_us){
     const int changed=(a->generation!=last_sof_gen[camera]||a->sequence!=last_sof_seq[camera]);
+    const uint32_t delta=frame-last_sof_frame[camera];
+    const int advanced=!changed&&delta&&delta<=INT32_MAX&&epoch_us>last_sof_epoch_us[camera];
+    if(changed||advanced){
+     last_sof_frame[camera]=frame;
+     last_sof_epoch_us[camera]=epoch_us;
+    }
     if(changed){
      last_sof_gen[camera]=a->generation;
      last_sof_seq[camera]=a->sequence;
      stable_sof_frames[camera]=0;
-    }else if(stable_sof_frames[camera]<ARC_SOF_PIPELINE_DELAY){
+    }else if(advanced&&stable_sof_frames[camera]<ARC_SOF_PIPELINE_DELAY){
      ++stable_sof_frames[camera];
     }
     struct arc_sof_ack_entry base={
@@ -336,7 +344,7 @@ void talkman_dng_pix_v1(uint32_t frame,uint64_t epoch_us)
     future.checksum=arc_sof_ack_checksum(&future);
     sof_entries[sof_count++]=future;
     /* Once stable for >=2 SOFs, current frame also reflects this exact write. */
-    if(!changed&&stable_sof_frames[camera]>=ARC_SOF_PIPELINE_DELAY){
+    if(advanced&&stable_sof_frames[camera]>=ARC_SOF_PIPELINE_DELAY){
      struct arc_sof_ack_entry cur=base;
      cur.latched_frame=frame;
      cur.checksum=arc_sof_ack_checksum(&cur);

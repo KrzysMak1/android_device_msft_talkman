@@ -324,7 +324,7 @@ int talkman_gamma_queue(void *context,void *private,gamma_two_fn original){
  unsigned report=0;pthread_mutex_lock(&gamma_guard);struct gamma_state *s=gamma_find(context);
  if(s&&s->private_state==private){
   if(result){s->queued=1;s->overridden=replace;s->needs_restore=0;if(replace){s->last_frame=q.frame;s->last_index=index;report=s->reports++;}}
-  else if(replace)s->needs_restore=1;
+  else {s->queued=0;if(replace)s->needs_restore=1;}
  }
  pthread_mutex_unlock(&gamma_guard);
  if(result&&replace&&source&&(report<12||gamma_property("persist.camera.talkman.gammadiag")))
