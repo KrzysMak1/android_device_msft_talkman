@@ -12,8 +12,21 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(compare(BASE, BASE, {}), [])
 
     def test_selected_types_and_preserved_flags(self):
-        candidate = BASE.replace('/system ext4 ro,barrier=1', '/system erofs ro').replace('/data ext4 noatime,nosuid,nodev,data=ordered', '/data f2fs noatime,nosuid,nodev')
+        candidate = BASE.replace('/system ext4 ro,barrier=1 wait,check', '/system erofs ro wait').replace('/data ext4 noatime,nosuid,nodev,data=ordered', '/data f2fs noatime,nosuid,nodev')
         self.assertEqual(compare(BASE, candidate, {'/system': 'erofs', '/data': 'f2fs'}), [])
+
+    def test_verified_system_standalone_flag(self):
+        path = '/dev/block/platform/soc.0/f9824900.sdhci/by-name/'
+        baseline = (path + 'system /system ext4 ro,barrier=1,inode_readahead_blks=8 '
+                    'wait,verify=' + path + 'metadata,first_stage_mount\n')
+        candidate = (path + 'system /system erofs ro wait,verify,first_stage_mount\n')
+        self.assertEqual(compare(baseline, candidate, {'/system':'erofs'},
+                                 verified_system_erofs=True), [])
+
+    def test_data_errors_panic_removed(self):
+        baseline = '/dev/block/userdata /data ext4 noatime,nosuid,nodev,errors=panic wait,check\n'
+        candidate = '/dev/block/userdata /data f2fs noatime,nosuid,nodev wait,check\n'
+        self.assertEqual(compare(baseline, candidate, {'/data':'f2fs'}), [])
 
     def test_reject_untargeted_changes(self):
         self.assertTrue(compare(BASE, BASE.replace('/cache ext4', '/cache f2fs'), {}))
