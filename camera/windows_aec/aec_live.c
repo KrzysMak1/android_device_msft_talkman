@@ -813,7 +813,7 @@ void talkman_windows_aec_native(void *ctx,unsigned type,const void *parameter,vo
  talkman_fnf_led_update(&s->fnf_led,(get32(ctx,0x8d2c)?TALKMAN_FNF_LED_PREFLASH:0)|
      (get32(ctx,0x8d40)?TALKMAN_FNF_LED_FOCUS:0)|(get32(ctx,0x8d68)?TALKMAN_FNF_LED_STROBE:0),now,get32(out,0x8c));
  const struct talkman_aec_reply *r=s->have&&now>=s->received&&now-s->received<=max_age?&s->result:NULL;
- if(locked)r=s->applied?&s->held:NULL;
+ if(locked&&s->applied)r=&s->held;
  /* Clark AIS ctx+0x1254 selects OFF (0), AUTO (1) or ON (2).
   * out+0x90 is the current flash decision, so AUTO can change it on every frame.
   * With the switch enabled, keep native metering from flash-mode setup through still.

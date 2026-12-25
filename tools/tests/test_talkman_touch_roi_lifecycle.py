@@ -116,7 +116,7 @@ class ClarkTouchROI(unittest.TestCase):
         self.assertIn('uint16_t touch[4];memcpy(touch,s->queued_touch,sizeof(touch));', LIVE)
         self.assertIn('s->epoch==q->epoch&&s->generation==q->generation&&s->active&&!s->manual', LIVE)
         self.assertIn('s->generation==q->generation&&s->have&&s->result.sequence==q->sequence', LIVE)
-        self.assertIn('if(locked)r=s->applied?&s->held:NULL;', LIVE)
+        self.assertIn('if(locked&&s->applied)r=&s->held;', LIVE)
         self.assertIn('native_metering?6:flash?4:!r?5:0;', LIVE)
 
     def test_unmappable_owned_roi_retires_old_generation_before_queue(self):

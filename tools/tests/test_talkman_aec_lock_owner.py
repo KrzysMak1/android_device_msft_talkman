@@ -46,7 +46,7 @@ static unsigned choose(const struct ae_state *s,int locked,int selected,int nati
     *route=(int)fallback;return r?(unsigned)r->id:0u;
 }
 static unsigned expected_token(int have,int applied,int locked,uint64_t received,uint64_t now,uint64_t age){
-    if(locked)return applied?2u:0u;
+    if(locked&&applied)return 2u;
     return have&&received<=now&&now-received<=age?1u:0u;
 }
 static int expected_route(unsigned token,int selected,int active,int manual,int native_metering,int flash){
@@ -60,9 +60,13 @@ static int expected_route(unsigned token,int selected,int active,int manual,int 
 int main(int argc,char **argv){
     assert(argc==2);int route;
     struct ae_state s={.have=1,.applied=0,.active=1,.received=100,.result={1},.held={2}};
-    if(!strcmp(argv[1],"missing")){
+    if(!strcmp(argv[1],"first-latch")){
+        /* Nothing held yet: a fresh result must reach the sensor once, so that it can be held.
+         * Refusing it would leave the native exposure in control for the whole lock. */
         unsigned token=choose(&s,1,2,0,0,101,20,&route);
-        if(token||route!=5){fprintf(stderr,"missing-held lock returned %u, fallback %d (expected 0,5)\n",token,route);return 1;}
+        if(token!=1||route){fprintf(stderr,"first locked result returned %u, fallback %d (expected 1,0)\n",token,route);return 1;}
+        token=choose(&s,1,2,0,0,121,20,&route);
+        if(token||route!=5){fprintf(stderr,"stale locked result returned %u, fallback %d (expected 0,5)\n",token,route);return 1;}
         return 0;
     }
     if(!strcmp(argv[1],"unlocked")){
@@ -106,7 +110,7 @@ class AECLockOwner(unittest.TestCase):
         p=subprocess.run([str(self.exe),name],capture_output=True,text=True,cwd=self.tmp.name)
         if p.stdout:print(p.stdout.strip())
         self.assertEqual(p.returncode,0,p.stderr)
-    def test_locked_before_first_applied_original_falls_back_native(self):self.trial('missing')
+    def test_locked_before_first_applied_latches_fresh_result(self):self.trial('first-latch')
     def test_unlocked_result_freshness_unchanged(self):self.trial('unlocked')
     def test_existing_held_result_unchanged(self):self.trial('prior-held')
     def test_fallback_priorities_and_selector_matrix(self):self.trial('matrix')
