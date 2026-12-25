@@ -618,3 +618,19 @@ run; what was not compared or measured is said below.
 - Step counter and detector are not declared any more, because no HAL provided them.
 - zram: LZ4 can be chosen at build time (`TALKMAN_ZRAM_COMP=lz4`) with the current kernel; LZO stays the
   default because LZ4 was not clearly faster on the phone.
+
+## 2026-12-25: camera state ownership, measurement tools
+
+Built from source and tested on the host only; NOT yet installed or tried on a phone.
+
+- Camera: exposure compensation, timing and touch regions belong to one camera session and are dropped when
+  it closes. A finished continuous focus keeps reporting its real result; it was repeated as failed.
+  A frame seen twice no longer counts as a stable exposure. The front analog and digital gains are published
+  together. A rear gain pair that no calculation matches is reported as unknown instead of the previous gain.
+- Camera: if a lost buffer arrives between the rescue decision and the flush, the rescue is cancelled.
+- Camera: output and input buffers of the ARC service must be different files.
+- Exposure lock: a fresh first result under the lock is still applied and then held, as before.
+- GNSS: the missing line end is restored only for one complete NMEA sentence with a valid checksum.
+- zram: debug builds can select 896, 1152 or 1536 MB (`tools/perf/ZRAM-AB.md`); the default is unchanged.
+- Tools: stricter comparison of performance runs, camera latency, eMMC windows and audio loop checks; the
+  camera APK check needs the reviewed manifest.
