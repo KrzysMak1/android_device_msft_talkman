@@ -25,6 +25,34 @@ They are not extra chips.
 The gyroscope runs at +-2000 dps (FS_SEL=3, 16.4 LSB per dps), the range the
 HAL advertises. It was set to +-250 dps before, which clipped fast rotation.
 
+## Magnetometer calibration
+
+What Windows 10 Mobile did on this phone, in the same order:
+
+1. factory sensitivity of the chip (fuse ROM `ASAX..Z`),
+2. the static soft-iron matrix of the Lumia 950,
+3. the hard-iron estimator (`talkman_mag_cal.c`): a sphere fit over the last
+   192 samples, repeated every 64 steps. It needs the phone to be turned in
+   several directions once, for example in a figure of eight.
+
+The chip axes are the Android axes. The reported status follows the Windows
+level: unreliable, medium, high. The result is stored in
+`/data/misc/sensors/talkman-mag-cal-v1.txt` when the sensor stops and loaded
+when the HAL opens; delete the file and restart to calibrate from nothing.
+
+Differences from Windows: samples are not held back until an axis changes by
+1 uT (Android wants a continuous sensor), and the chip runs at 10, 20, 50 or
+100 Hz according to the requested period. Turning the phone only flat on a
+table gives a good in-plane result but a wrong offset of the third axis, and
+still reports "high"; Windows does the same.
+
+The calibration matches the original on 97 synthetic streams bit for bit.
+On the phone (25 December 2026): the raw field of a phone at rest was 200 uT.
+After 5.5 s of figure of eight movement the calibrated field was 52 uT with
+status high. Lying flat away from metal it read 47 uT, inclination 65 degrees
+and heading 45 degrees magnetic where the owner's reference was about 50.
+Turning clockwise raises the heading.
+
 ## Compatibility boot integration and device calibration (2026-11-01)
 
 The selected compatibility DTB previously omitted both AP sensor controllers,

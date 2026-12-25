@@ -39,6 +39,8 @@
 
 #include "talkman_als.h"
 
+#include "talkman_mag_cal.h"
+
 #define I2C4_PATH "/dev/i2c-4"
 #define I2C7_PATH "/dev/i2c-7"
 
@@ -124,7 +126,22 @@ _Static_assert(ICM_GYRO_CONFIG_2000DPS == TS_GYRO_CONFIG_1,
 #define AK_WIA1_VAL 0x48
 #define AK_WIA2_VAL 0x04
 #define AK_CNTL2_POWER_DOWN 0x00
+#define AK_CNTL2_CONT_10HZ 0x02
 #define AK_CNTL2_CONT_20HZ 0x04
+#define AK_CNTL2_CONT_50HZ 0x06
+#define AK_CNTL2_CONT_100HZ 0x08
+#define AK_CNTL2_FUSE_ROM 0x1f
+#define AK_ASAX 0x60
+#define AK_MIN_PERIOD_NS 10000000LL
+/* A sample that is not ready yet is asked for again soon, a few times. */
+#define AK_RETRY_NS 3000000LL
+#define AK_RETRY_MAX 5
+/* No sample for this long: the mode was lost, set it again. */
+#define AK_STALL_NS 1500000000LL
+#define AK_MODE_UNKNOWN 0xff
+#ifndef MAG_CAL_PATH
+#define MAG_CAL_PATH "/data/misc/sensors/talkman-mag-cal-v1.txt"
+#endif
 #define AK_SCALE_UT 0.15f
 
 #define ZPA_WHOAMI 0x0f
@@ -521,9 +538,116 @@ static void fill_common(sensors_event_t *ev, int handle, int type)
     ev->timestamp = now_ns();
 }
 
+/* Magnetometer: factory sensitivity, soft-iron matrix and the hard-iron
+ * calibration Windows runs on this phone (talkman_mag_cal.c). The state lives
+ * as long as the HAL is open and is stored when the sensor stops.
+ */
+static talkman_mag_state g_mag_cal;
+static float g_ak_scale[3] = { AK_SCALE_UT, AK_SCALE_UT, AK_SCALE_UT };
+static int g_ak_ready;
+static uint8_t g_ak_mode = AK_CNTL2_POWER_DOWN;
+static int g_ak_retries;
+static int64_t g_ak_alive_ns;
+
+static int ak_init(void);
+
+static int mag_cal_load(talkman_mag_saved *c)
+{
+    int version = 0;
+    char extra;
+    int fields;
+    FILE *fp = fopen(MAG_CAL_PATH, "re");
+    if (!fp)
+        return 0;
+    fields = fscanf(fp, "%d %d %d %d %d %d %d %u %u %c", &version,
+                    &c->offset_x, &c->offset_y, &c->offset_z, &c->radius,
+                    &c->residual, &c->score, &c->coverage, &c->error_margin,
+                    &extra);
+    fclose(fp);
+    if (fields != 9 || version != 1 || c->radius <= 0 || c->residual < 0 ||
+        c->coverage > 14 || c->error_margin > 180) {
+        ALOGE("Invalid magnetometer calibration file; starting without it");
+        return 0;
+    }
+    return 1;
+}
+
+/* Called when the sensor stops, as Windows does. */
+static void mag_cal_store_locked(void)
+{
+    talkman_mag_saved c;
+    int ok = 0;
+    FILE *fp;
+
+    if (!g_ak_ready || !talkman_mag_save(&g_mag_cal, &c))
+        return;
+    /* Written aside and renamed: a torn file is never read back. */
+    fp = fopen(MAG_CAL_PATH ".tmp", "we");
+    if (fp) {
+        ok = fprintf(fp, "1 %d %d %d %d %d %d %u %u\n", c.offset_x,
+                     c.offset_y, c.offset_z, c.radius, c.residual, c.score,
+                     c.coverage, c.error_margin) > 0;
+        if (fclose(fp) != 0)
+            ok = 0;
+    }
+    if (!ok || rename(MAG_CAL_PATH ".tmp", MAG_CAL_PATH) != 0) {
+        ALOGE("cannot store %s: %s", MAG_CAL_PATH, strerror(errno));
+        unlink(MAG_CAL_PATH ".tmp");
+        g_mag_cal.stored_offset[0] = NAN; /* try again at the next stop */
+    }
+}
+
+static void ak_set_mode(uint8_t mode)
+{
+    if (mode == g_ak_mode)
+        return;
+    g_ak_alive_ns = now_ns();
+    /* Modes are changed through power-down, with 100 us in between. */
+    g_ak_mode = AK_MODE_UNKNOWN;
+    if (i2c_write_reg(g_i2c4, AK_ADDR, AK_CNTL2, AK_CNTL2_POWER_DOWN) != 0)
+        return;
+    if (mode != AK_CNTL2_POWER_DOWN) {
+        usleep(200);
+        if (i2c_write_reg(g_i2c4, AK_ADDR, AK_CNTL2, mode) != 0)
+            return;
+    }
+    g_ak_mode = mode;
+}
+
+/* Slowest chip rate that still has a new sample for every period. */
+static uint8_t ak_mode_for(int64_t period_ns)
+{
+    if (period_ns < 20000000LL)
+        return AK_CNTL2_CONT_100HZ;
+    if (period_ns < 50000000LL)
+        return AK_CNTL2_CONT_50HZ;
+    if (period_ns < 100000000LL)
+        return AK_CNTL2_CONT_20HZ;
+    return AK_CNTL2_CONT_10HZ;
+}
+
+static void ak_apply_period_locked(void)
+{
+    int64_t period = g_period_ns[HANDLE_MAG];
+    if (period < AK_MIN_PERIOD_NS)
+        period = AK_MIN_PERIOD_NS;
+    g_period_ns[HANDLE_MAG] = period;
+    if (!g_ak_ready && ak_init() != 0)
+        return;
+    talkman_mag_set_interval_ms(&g_mag_cal, (uint32_t)(period / 1000000));
+    ak_set_mode(ak_mode_for(period));
+}
+
 static int ak_init(void)
 {
     uint8_t id[2] = { 0, 0 };
+    uint8_t asa[3] = { 0, 0, 0 };
+    talkman_mag_saved saved;
+    int have_saved;
+    int i;
+
+    g_ak_ready = 0;
+    g_ak_mode = AK_CNTL2_POWER_DOWN;
     if (i2c_read_regs(g_i2c4, AK_ADDR, AK_WIA1, id, 2) != 0)
         return -1;
     if (id[0] != AK_WIA1_VAL || id[1] != AK_WIA2_VAL) {
@@ -532,32 +656,74 @@ static int ak_init(void)
     }
     i2c_write_reg(g_i2c4, AK_ADDR, AK_CNTL3, 0x01);
     usleep(1000);
+    /* Factory sensitivity of each axis: H * ((ASA - 128) / 256 + 1). */
+    i2c_write_reg(g_i2c4, AK_ADDR, AK_CNTL2, AK_CNTL2_FUSE_ROM);
+    usleep(1000);
+    if (i2c_read_regs(g_i2c4, AK_ADDR, AK_ASAX, asa, 3) != 0)
+        memset(asa, 0, sizeof(asa));
     i2c_write_reg(g_i2c4, AK_ADDR, AK_CNTL2, AK_CNTL2_POWER_DOWN);
-    ALOGI("AK09912 WIA ok");
+    usleep(200);
+    for (i = 0; i < 3; i++) {
+        if (asa[i] == 0x00 || asa[i] == 0xff) {
+            ALOGE("AK09912 axis %d: no factory sensitivity (%02x)", i, asa[i]);
+            asa[i] = 128;
+        }
+        g_ak_scale[i] = AK_SCALE_UT * ((asa[i] - 128) / 256.0f + 1.0f);
+    }
+    have_saved = mag_cal_load(&saved);
+    talkman_mag_init(&g_mag_cal, have_saved ? &saved : NULL);
+    talkman_mag_set_matrix(&g_mag_cal, talkman_mag_matrix_lumia950);
+    g_ak_ready = 1;
+    ALOGI("AK09912 ok, ASA %02x %02x %02x, stored calibration: %s",
+          asa[0], asa[1], asa[2], have_saved ? "yes" : "no");
     return 0;
 }
 
+/* A failed bus write or a chip reset must not silence the sensor for good. */
+static void ak_check_stall_locked(void)
+{
+    if (now_ns() - g_ak_alive_ns < AK_STALL_NS)
+        return;
+    g_ak_alive_ns = now_ns();
+    ALOGE("AK09912 gives no samples; setting it up again");
+    g_ak_mode = AK_MODE_UNKNOWN;
+    ak_apply_period_locked();
+}
+
+/* 1: event, 0: nothing new yet, -1: failed or magnetic overflow. */
 static int ak_read(sensors_event_t *ev)
 {
+    /* Windows levels: 1 unreliable, 2 approximate, 3 high. */
+    static const int8_t status[4] = {
+        SENSOR_STATUS_UNRELIABLE, SENSOR_STATUS_UNRELIABLE,
+        SENSOR_STATUS_ACCURACY_MEDIUM, SENSOR_STATUS_ACCURACY_HIGH,
+    };
     uint8_t st1 = 0;
     uint8_t raw[8];
-    int16_t x, y, z;
+    float ut[3];
+    talkman_mag_output out;
+    int i;
+
+    if (!g_ak_ready)
+        return -1;
     if (i2c_read_regs(g_i2c4, AK_ADDR, AK_ST1, &st1, 1) != 0)
         return -1;
     if ((st1 & 0x01) == 0)
         return 0;
     if (i2c_read_regs(g_i2c4, AK_ADDR, AK_HXL, raw, 8) != 0)
         return -1;
+    g_ak_alive_ns = now_ns();
     if (raw[7] & 0x08)
-        return 0;
-    x = (int16_t)(raw[0] | (raw[1] << 8));
-    y = (int16_t)(raw[2] | (raw[3] << 8));
-    z = (int16_t)(raw[4] | (raw[5] << 8));
+        return -1;
+    /* The chip axes are the Android axes: HX right, HY up, HZ out of screen. */
+    for (i = 0; i < 3; i++)
+        ut[i] = (int16_t)(raw[2 * i] | (raw[2 * i + 1] << 8)) * g_ak_scale[i];
     fill_common(ev, HANDLE_MAG, SENSOR_TYPE_MAGNETIC_FIELD);
-    ev->magnetic.x = x * AK_SCALE_UT;
-    ev->magnetic.y = y * AK_SCALE_UT;
-    ev->magnetic.z = z * AK_SCALE_UT;
-    ev->magnetic.status = SENSOR_STATUS_ACCURACY_MEDIUM;
+    talkman_mag_process(&g_mag_cal, ut, ev->timestamp, &out);
+    ev->magnetic.x = out.field[0];
+    ev->magnetic.y = out.field[1];
+    ev->magnetic.z = out.field[2];
+    ev->magnetic.status = status[out.accuracy & 3];
     return 1;
 }
 
@@ -1520,7 +1686,15 @@ static void sample_locked(void)
         int n = ak_read(&ev);
         if (n > 0)
             enqueue_locked(&ev);
-        g_next_ns[HANDLE_MAG] = t + g_period_ns[HANDLE_MAG];
+        else
+            ak_check_stall_locked();
+        if (n == 0 && g_ak_retries < AK_RETRY_MAX) {
+            g_ak_retries++;
+            g_next_ns[HANDLE_MAG] = t + AK_RETRY_NS;
+        } else {
+            g_ak_retries = 0;
+            g_next_ns[HANDLE_MAG] = t + g_period_ns[HANDLE_MAG];
+        }
     }
     if ((g_enabled & ((1 << HANDLE_PROX) | (1 << HANDLE_LIGHT))) &&
         t >= g_next_ns[HANDLE_PROX]) {
@@ -1579,7 +1753,7 @@ static int activate(struct sensors_poll_device_t *dev, int handle, int enabled)
             g_period_ns[handle] = 50000000;
         g_next_ns[handle] = now_ns();
         if (handle == HANDLE_MAG)
-            i2c_write_reg(g_i2c4, AK_ADDR, AK_CNTL2, AK_CNTL2_CONT_20HZ);
+            ak_apply_period_locked();
         if (handle == HANDLE_PROX || handle == HANDLE_LIGHT) {
             apds_write(APDS_ENABLE,
                        APDS_ENABLE_PON | APDS_ENABLE_AEN | APDS_ENABLE_PEN);
@@ -1612,8 +1786,10 @@ static int activate(struct sensors_poll_device_t *dev, int handle, int enabled)
             imu_enable();
     } else {
         g_enabled &= ~(1 << handle);
-        if (handle == HANDLE_MAG)
-            i2c_write_reg(g_i2c4, AK_ADDR, AK_CNTL2, AK_CNTL2_POWER_DOWN);
+        if (handle == HANDLE_MAG) {
+            ak_set_mode(AK_CNTL2_POWER_DOWN);
+            mag_cal_store_locked();
+        }
         if ((g_enabled & ((1 << HANDLE_PROX) | (1 << HANDLE_LIGHT))) == 0)
             apds_write(APDS_ENABLE, 0x00);
         if (handle == HANDLE_HALL_FRONT)
@@ -1648,6 +1824,8 @@ static int set_delay(struct sensors_poll_device_t *dev, int handle,
         period_ns = STEPS_PERIOD_NS;
     pthread_mutex_lock(&g_lock);
     g_period_ns[handle] = period_ns;
+    if (handle == HANDLE_MAG && (g_enabled & (1 << HANDLE_MAG)))
+        ak_apply_period_locked();
     pthread_mutex_unlock(&g_lock);
     return 0;
 }
@@ -1733,6 +1911,10 @@ static int close_sensors(struct hw_device_t *dev)
 {
     (void)dev;
     pthread_mutex_lock(&g_lock);
+    if (g_enabled & (1 << HANDLE_MAG)) {
+        ak_set_mode(AK_CNTL2_POWER_DOWN);
+        mag_cal_store_locked();
+    }
     g_enabled = 0;
     /* Stop a running counter while the bus is open; its total is kept. */
     if (g_have_steps && g_ts.running)

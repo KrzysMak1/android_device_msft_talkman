@@ -115,6 +115,7 @@ struct sensors_module_t {
 #define SENSOR_FLAG_ON_CHANGE_MODE 2
 #define SENSOR_STATUS_UNRELIABLE 0
 #define SENSOR_STATUS_ACCURACY_MEDIUM 2
+#define SENSOR_STATUS_ACCURACY_HIGH 3
 #define META_DATA_FLUSH_COMPLETE 1
 H
 
@@ -130,26 +131,29 @@ else
         "$tmp/baseline_hal.c"
 fi
 
-flags="-std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter -I$tmp/inc -I$src"
+flags="-std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter -ffp-contract=off -I$tmp/inc -I$src"
 $cc $flags -DBASELINE -DHAL_SRC="\"$tmp/baseline_hal.c\"" \
     "$dir/test_sensors_hal.c" -o "$tmp/base" -lm -lpthread
+$cc $flags -fPIC -c "$src/talkman_mag_cal.c" -o "$tmp/mag.o"
 $cc $flags -DHAL_SRC="\"$src/sensors_hal.c\"" \
-    "$dir/test_sensors_hal.c" -o "$tmp/new" -lm -lpthread
+    "$dir/test_sensors_hal.c" "$tmp/mag.o" -o "$tmp/new" -lm -lpthread
+cd "$tmp" # the magnetometer tests write their calibration file here
 
-"$tmp/base" trace > "$tmp/base.txt"
+# The magnetometer has its own tests; its traffic is not part of the baseline.
+"$tmp/base" trace | grep -v '^[RW] 0c: ' > "$tmp/base.txt"
 for args in "" "0" "false" "1 noimage"; do
     # shellcheck disable=SC2086
     "$tmp/new" trace $args > "$tmp/new.txt"
     # The only addition: one read of USER_CTRL, to find a leftover DMP.
     [ "$(grep -c '^R 68: 03 1$' "$tmp/new.txt")" = 1 ]
-    grep -v '^R 68: 03 1$' "$tmp/new.txt" > "$tmp/new_rest.txt"
+    grep -v -e '^R 68: 03 1$' -e '^[RW] 0c: ' "$tmp/new.txt" > "$tmp/new_rest.txt"
     diff -u "$tmp/base.txt" "$tmp/new_rest.txt"
     echo "ok same list and bus trace as baseline: property '${args:-unset}'"
 done
 
 for t in list no_image no_imu modes events start_failure read_failure reopen \
          adopt left_running poll backoff accel_first settle gyro_scale total_writes \
-         no_rewake failure_limit; do
+         no_rewake failure_limit mag_scale mag_rate mag_calibration mag_bad_file mag_recovery mag_store_failure; do
     "$tmp/new" "$t"
 done
 
@@ -158,12 +162,12 @@ if [ -f "$src/talkman_steps.c" ]; then
     $cc $flags -c "$src/talkman_steps_probe.c" -o "$tmp/probe.o"
     printf 'int __system_property_get(const char *n, char *v) { *v = 0; return 0; }\nint __system_property_set(const char *n, const char *v) { return 0; }\n' > "$tmp/prop.c"
     $cc "$tmp/probe.o" "$tmp/ts.o" "$tmp/prop.c" -o "$tmp/probe"
-    $cc -shared -fPIC $flags "$src/sensors_hal.c" "$src/talkman_steps.c" "$tmp/prop.c" \
+    $cc -shared -fPIC $flags "$src/sensors_hal.c" "$src/talkman_steps.c" "$tmp/mag.o" "$tmp/prop.c" \
         -Wl,--no-undefined -o "$tmp/hal.so" -lm -lpthread
     echo "ok real talkman_steps.c builds and links with the HAL and the probe"
     $cc $flags -Dfopen=test_fopen -c "$src/talkman_steps.c" -o "$tmp/ts_test.o"
     $cc $flags -DREAL_TS -DHAL_SRC="\"$src/sensors_hal.c\"" \
-        "$dir/test_sensors_hal.c" "$tmp/ts_test.o" -o "$tmp/real" -lm -lpthread
+        "$dir/test_sensors_hal.c" "$tmp/ts_test.o" "$tmp/mag.o" -o "$tmp/real" -lm -lpthread
     for t in accel_first_real warm_reboot warm_reboot_accel restart_on restart_on_accel restart_off restart_low total_64bit total_text total_sign total_huge \
         preload no_reset_in_use verify_fails restart_settle stray_dmp; do
         "$tmp/real" "$t"

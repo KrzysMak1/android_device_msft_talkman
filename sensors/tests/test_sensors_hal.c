@@ -16,6 +16,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/stat.h>
 #include <sys/system_properties.h>
 #include <time.h>
 #include <unistd.h>
@@ -46,6 +47,29 @@ static uint8_t g_mem[65536]; /* DMP memory, for the real talkman_steps.c */
 static int g_bad_mem = -1;   /* a DMP address that reads wrong */
 static const char *g_prop = "";
 
+/* AK09912: identity, fuse ROM (only readable in its mode), data registers. */
+static uint8_t g_ak_cntl2;
+static uint8_t g_ak_asa[3] = { 128, 128, 128 };
+static int16_t g_ak_h[3];
+static int g_ak_drdy, g_ak_hofl, g_ak_reads;
+static int g_ak_fail; /* the next transfers that fail */
+
+static uint8_t ak_reg(uint8_t reg)
+{
+    if (reg < 2)
+        return reg ? 0x04 : 0x48;
+    if (reg == 0x10)
+        return g_ak_drdy ? 1 : 0;
+    if (reg >= 0x11 && reg <= 0x16)
+        return (uint8_t)((uint16_t)g_ak_h[(reg - 0x11) / 2] >>
+                         ((reg - 0x11) % 2 * 8));
+    if (reg == 0x18)
+        return g_ak_hofl ? 0x08 : 0;
+    if (reg >= 0x60 && reg <= 0x62 && g_ak_cntl2 == 0x1f)
+        return g_ak_asa[reg - 0x60];
+    return 0;
+}
+
 static int fake_ioctl(int fd, unsigned long req, void *arg)
 {
     struct i2c_rdwr_ioctl_data *x = arg;
@@ -54,11 +78,22 @@ static int fake_ioctl(int fd, unsigned long req, void *arg)
 
     if (req != I2C_RDWR)
         return -1;
+    if (m->addr == 0x0c && g_ak_fail > 0) {
+        g_ak_fail--;
+        errno = EIO;
+        return -1;
+    }
     if (x->nmsgs == 1) {
         trace("W %02x:", m->addr);
         for (i = 0; i < m->len; i++)
             trace(" %02x", m->buf[i]);
         trace("\n");
+        if (m->addr == 0x0c && m->buf[0] == 0x31) {
+            /* A running mode must be left through power-down. */
+            if (g_ak_cntl2 != 0 && m->buf[1] != 0)
+                abort();
+            g_ak_cntl2 = m->buf[1];
+        }
         if (m->addr == 0x68) {
             if (g_bank == 0 && m->buf[0] == 0x7d) {
                 for (i = 1; i < m->len; i++)
@@ -72,6 +107,8 @@ static int fake_ioctl(int fd, unsigned long req, void *arg)
     }
     trace("R %02x: %02x %u\n", m->addr, m[0].buf[0], (unsigned)m[1].len);
     memset(m[1].buf, 0, m[1].len);
+    if (m[0].addr == 0x0c && m[0].buf[0] == 0x10)
+        g_ak_reads++;
     for (i = 0; i < m[1].len; i++) {
         uint8_t reg = (uint8_t)(m[0].buf[0] + i);
         if (m[0].addr == 0x68 && g_bank == 0 && m[0].buf[0] == 0x7d) {
@@ -81,7 +118,7 @@ static int fake_ioctl(int fd, unsigned long req, void *arg)
         else if (m[0].addr == 0x68)
             m[1].buf[i] = (g_bank == 0 && reg == 0) ? g_who : g_regs[g_bank][reg];
         else if (m[0].addr == 0x0c)
-            m[1].buf[i] = i == 0 ? 0x48 : 0x04;
+            m[1].buf[i] = ak_reg(reg);
         else if (m[0].addr == 0x5c)
             m[1].buf[i] = (reg & 0x7f) == 0x0f ? 0xb9 : 0;
         else
@@ -182,6 +219,8 @@ int __system_property_get(const char *name, char *value)
 #define opendir(p) ((DIR *)NULL)
 #define clock_gettime(id, ts) fake_clock_gettime(id, ts)
 #define pthread_cond_timedwait(c, m, t) fake_timedwait(c, m, t)
+
+#define MAG_CAL_PATH "mag-cal.txt" /* in the scratch directory of the run */
 
 #include HAL_SRC
 
@@ -414,6 +453,267 @@ static void scenario_no_image(void)
     act(7, 1);
     act(7, 0);
     CHECK(has(WOKE) && !has("ts_"));
+}
+
+/* ---- magnetometer ---- */
+static void mag_file(const char *text)
+{
+    FILE *f;
+    unlink(MAG_CAL_PATH);
+    if (!text)
+        return;
+    f = fopen(MAG_CAL_PATH, "w");
+    CHECK(f && fputs(text, f) >= 0 && fclose(f) == 0);
+}
+
+static void close_dev(void)
+{
+    (g_dev->v0.common.close)(&g_dev->v0.common);
+}
+
+static int near(float a, float b, float eps)
+{
+    return fabsf(a - b) <= eps;
+}
+
+static void scenario_mag_scale(void)
+{
+    const sensors_event_t *e;
+    mag_file(NULL);
+    g_ak_asa[0] = 192; /* +25 % */
+    g_ak_asa[1] = 64;  /* -25 % */
+    load_list();
+    open_dev();
+    CHECK(has("W 0c: 31 1f") && has("R 0c: 60 3") && g_ak_cntl2 == 0);
+    g_ak_drdy = 1;
+    g_ak_h[0] = 100; g_ak_h[1] = -200; g_ak_h[2] = 300;
+    act(1, 1);
+    tick(0);
+    e = event_of(SENSOR_TYPE_MAGNETIC_FIELD);
+    /* 18.75, -22.5, 45 uT through the soft-iron matrix */
+    CHECK(e && near(e->magnetic.x, 20.6438f, 0.001f));
+    CHECK(near(e->magnetic.y, -21.9221f, 0.001f));
+    CHECK(near(e->magnetic.z, 46.2195f, 0.001f));
+    CHECK(e->magnetic.status == SENSOR_STATUS_UNRELIABLE);
+    g_ak_hofl = 1;
+    tick(1000000000LL);
+    CHECK(!event_of(SENSOR_TYPE_MAGNETIC_FIELD));
+    act(1, 0);
+    close_dev();
+    /* No fuse data: neutral sensitivity, not half of it. */
+    g_ak_hofl = 0;
+    g_ak_asa[0] = 0; g_ak_asa[1] = 0xff;
+    open_dev();
+    CHECK(near(g_ak_scale[0], 0.15f, 1e-6f) && near(g_ak_scale[1], 0.15f, 1e-6f));
+}
+
+static void scenario_mag_rate(void)
+{
+    static const struct { int64_t period; uint8_t mode; } k[] = {
+        { 5000000, 8 }, { 10000000, 8 }, { 20000000, 6 }, { 66000000, 4 },
+        { 200000000, 2 }, { 1000000000, 2 },
+    };
+    unsigned i;
+    int reads;
+    mag_file(NULL);
+    load_list();
+    open_dev();
+    for (i = 0; i < sizeof(k) / sizeof(k[0]); i++) {
+        g_dev->v0.setDelay(&g_dev->v0, 1, k[i].period);
+        CHECK(g_ak_cntl2 == (i ? k[i].mode : 0)); /* at once when running */
+        act(1, 1);
+        CHECK(g_ak_cntl2 == k[i].mode);
+    }
+    CHECK(g_period_ns[1] == 1000000000LL);
+    act(1, 0);
+    CHECK(g_ak_cntl2 == 0);
+    g_dev->v0.setDelay(&g_dev->v0, 1, 1000);
+    CHECK(g_ak_cntl2 == 0); /* a stopped chip stays stopped */
+    act(1, 1);
+    CHECK(g_period_ns[1] == 10000000LL && g_ak_cntl2 == 8);
+    /* Not ready: asked again soon, but never in a busy loop. */
+    g_dev->v0.setDelay(&g_dev->v0, 1, 200000000);
+    g_ak_reads = 0;
+    tick(200000000LL);
+    for (i = 0; i < 100; i++)
+        tick(1000000LL);
+    reads = g_ak_reads;
+    CHECK(reads == 1 + AK_RETRY_MAX);
+    g_ak_drdy = 1;
+    tick(200000000LL);
+    CHECK(event_of(SENSOR_TYPE_MAGNETIC_FIELD));
+}
+
+static void rotate_with_hard_iron(int n, const float iron[3])
+{
+    int i;
+    for (i = 0; i < n; i++) {
+        float a = i * 0.11f, b = i * 0.037f;
+        float f[3] = { 50 * cosf(a) * cosf(b), 50 * sinf(a) * cosf(b), 50 * sinf(b) };
+        int k;
+        /* H such that the matrix gives f + iron (inverse of a near identity) */
+        float v[3] = { f[0] + iron[0], f[1] + iron[1], f[2] + iron[2] }, h[3];
+        memcpy(h, v, sizeof(h));
+        for (k = 0; k < 20; k++) {
+            const int32_t *m = talkman_mag_matrix_lumia950;
+            float w[3];
+            int r;
+            for (r = 0; r < 3; r++)
+                w[r] = (m[3 * r] * h[0] + m[3 * r + 1] * h[1] + m[3 * r + 2] * h[2]) / 1e4f;
+            for (r = 0; r < 3; r++)
+                h[r] += v[r] - w[r];
+        }
+        for (k = 0; k < 3; k++)
+            g_ak_h[k] = (int16_t)lrintf(h[k] / 0.15f);
+        tick(20000000LL);
+        CHECK(event_of(SENSOR_TYPE_MAGNETIC_FIELD));
+    }
+}
+
+static float field_norm(void)
+{
+    const sensors_event_t *e = event_of(SENSOR_TYPE_MAGNETIC_FIELD);
+    return sqrtf(e->magnetic.x * e->magnetic.x + e->magnetic.y * e->magnetic.y +
+                 e->magnetic.z * e->magnetic.z);
+}
+
+static void scenario_mag_calibration(void)
+{
+    static const float iron[3] = { 120, -85, 210 };
+    int32_t x, y, z;
+    FILE *f;
+    mag_file(NULL);
+    load_list();
+    open_dev();
+    g_ak_drdy = 1;
+    g_dev->v0.setDelay(&g_dev->v0, 1, 20000000);
+    act(1, 1);
+    rotate_with_hard_iron(1, iron);
+    CHECK(field_norm() > 150);
+    CHECK(event_of(SENSOR_TYPE_MAGNETIC_FIELD)->magnetic.status == SENSOR_STATUS_UNRELIABLE);
+    rotate_with_hard_iron(800, iron);
+    CHECK(event_of(SENSOR_TYPE_MAGNETIC_FIELD)->magnetic.status == SENSOR_STATUS_ACCURACY_HIGH);
+    CHECK(near(field_norm(), 50, 1));
+    CHECK(access(MAG_CAL_PATH, F_OK) != 0); /* stored when stopped */
+    act(1, 0);
+    f = fopen(MAG_CAL_PATH, "r");
+    CHECK(f && fscanf(f, "1 %d %d %d", &x, &y, &z) == 3);
+    fclose(f);
+    CHECK(near(x / 1e4f, 120, 1) && near(y / 1e4f, -85, 1) && near(z / 1e4f, 210, 1));
+    CHECK(access(MAG_CAL_PATH ".tmp", F_OK) != 0);
+    /* The next start has it without any movement. */
+    close_dev();
+    open_dev();
+    act(1, 1);
+    rotate_with_hard_iron(2, iron);
+    CHECK(near(field_norm(), 50, 1));
+    /* Closing with the sensor on stores as well. */
+    unlink(MAG_CAL_PATH);
+    rotate_with_hard_iron(800, (const float[3]){ 10, 20, 30 });
+    close_dev();
+    CHECK(access(MAG_CAL_PATH, F_OK) == 0 && g_ak_cntl2 == 0);
+}
+
+static void scenario_mag_bad_file(void)
+{
+    static const char *const bad[] = {
+        "", "2 1200000 1 1 500000 1 1 5 5\n", "1 1200000 1 1 500000 1 1 5\n",
+        "1 1200000 1 1 0 1 1 5 5\n", "1 1200000 1 1 500000 1 1 99 5\n",
+        "1 1200000 1 1 500000 1 1 5 999\n", "1 1200000 1 1 500000 1 1 5 5 x\n",
+        "abc",
+    };
+    unsigned i;
+    load_list();
+    g_ak_drdy = 1;
+    for (i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        mag_file(bad[i]);
+        open_dev();
+        act(1, 1);
+        tick(1000000000LL);
+        CHECK(event_of(SENSOR_TYPE_MAGNETIC_FIELD) && near(field_norm(), 0, 0.001f));
+        act(1, 0);
+        close_dev();
+    }
+}
+
+/* Data only while a mode runs, unlike g_ak_drdy alone. */
+static int mag_events(int ms)
+{
+    int n = 0;
+    for (; ms > 0; ms -= 20) {
+        g_ak_drdy = g_ak_cntl2 != 0;
+        tick(20000000LL);
+        n += event_of(SENSOR_TYPE_MAGNETIC_FIELD) != NULL;
+    }
+    return n;
+}
+
+static void scenario_mag_recovery(void)
+{
+    int i;
+    mag_file(NULL);
+    load_list();
+    /* No answer when opening: set up when it is needed. */
+    g_ak_fail = 1;
+    open_dev();
+    CHECK(!g_ak_ready);
+    g_dev->v0.setDelay(&g_dev->v0, 1, 20000000);
+    act(1, 1);
+    CHECK(g_ak_ready && mag_events(200) == 10);
+    act(1, 0);
+    /* No answer at start either: still comes back by itself. */
+    g_ak_ready = 0;
+    g_ak_fail = 1;
+    act(1, 1);
+    CHECK(!g_ak_ready && mag_events(4000) > 100);
+    /* Lost mode writes, each of the two. */
+    for (i = 1; i <= 2; i++) {
+        act(1, 0);
+        g_ak_fail = 0;
+        CHECK(g_ak_cntl2 == 0);
+        if (i == 1) {
+            g_ak_fail = 1;
+            act(1, 1);
+        } else {
+            act(1, 1);
+            g_ak_cntl2 = 0; /* the chip was reset behind our back */
+        }
+        CHECK(g_ak_cntl2 == 0 && mag_events(1000) == 0);
+        CHECK(mag_events(3000) > 100 && g_ak_cntl2 == 6);
+    }
+    /* A failed power-down is repeated at the next stop. */
+    g_ak_fail = 1;
+    act(1, 0);
+    CHECK(g_ak_cntl2 == 6);
+    act(1, 0);
+    CHECK(g_ak_cntl2 == 0);
+    /* A working slow sensor is never set up again. */
+    g_dev->v0.setDelay(&g_dev->v0, 1, 1000000000);
+    act(1, 1);
+    clear();
+    g_ak_drdy = 1;
+    for (i = 0; i < 5; i++)
+        tick(1000000000LL);
+    CHECK(!has("W 0c:"));
+}
+
+static void scenario_mag_store_failure(void)
+{
+    static const float iron[3] = { 60, 20, -40 };
+    mag_file(NULL);
+    CHECK(mkdir(MAG_CAL_PATH ".tmp", 0700) == 0); /* cannot be written */
+    load_list();
+    open_dev();
+    g_ak_drdy = 1;
+    g_dev->v0.setDelay(&g_dev->v0, 1, 20000000);
+    act(1, 1);
+    rotate_with_hard_iron(800, iron);
+    act(1, 0);
+    CHECK(access(MAG_CAL_PATH, F_OK) != 0);
+    rmdir(MAG_CAL_PATH ".tmp");
+    act(1, 1);
+    act(1, 0);
+    CHECK(access(MAG_CAL_PATH, F_OK) == 0);
 }
 
 static void scenario_no_imu(void)
@@ -1028,6 +1328,11 @@ int main(int argc, char **argv)
 #else
         { "backoff", scenario_backoff }, { "accel_first", scenario_accel_first },
         { "list", scenario_list }, { "no_image", scenario_no_image },
+        { "mag_scale", scenario_mag_scale }, { "mag_rate", scenario_mag_rate },
+        { "mag_calibration", scenario_mag_calibration },
+        { "mag_bad_file", scenario_mag_bad_file },
+        { "mag_recovery", scenario_mag_recovery },
+        { "mag_store_failure", scenario_mag_store_failure },
         { "no_imu", scenario_no_imu }, { "modes", scenario_modes },
         { "events", scenario_events }, { "start_failure", scenario_start_failure },
         { "read_failure", scenario_read_failure }, { "reopen", scenario_reopen },
