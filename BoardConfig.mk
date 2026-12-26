@@ -96,6 +96,14 @@ TARGET_KERNEL_ADDITIONAL_FLAGS += TALKMAN_COMPAT_DTBS=1
 ifeq ($(TALKMAN_HILL_FLASH),true)
 TARGET_KERNEL_ADDITIONAL_FLAGS += TALKMAN_HILL_FLASH=1
 endif
+# Optional USB-C DTB variant only; driver mode remains off by default.
+ifeq ($(TALKMAN_USBC),true)
+TARGET_KERNEL_ADDITIONAL_FLAGS += TALKMAN_USBC=1
+endif
+# Optional FM tuner DTB variant only; radio driver remains disabled by default.
+ifeq ($(TALKMAN_FM),true)
+TARGET_KERNEL_ADDITIONAL_FLAGS += TALKMAN_FM=1
+endif
 TARGET_COMPILE_WITH_MSM_KERNEL := true
 TARGET_KERNEL_ARCH := arm64
 TARGET_KERNEL_HEADER_ARCH := arm64
