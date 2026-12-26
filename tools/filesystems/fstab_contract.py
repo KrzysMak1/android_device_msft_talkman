@@ -28,9 +28,14 @@ def parse(text):
     return rows
 
 
-def compare(base, candidate, alternatives, *, verified_system_erofs=False):
+def compare(base, candidate, alternatives, *, verified_system_erofs=False,
+            verified_system_vendor_erofs=False):
     if any(ALTERNATIVE.get(k) != v for k, v in alternatives.items()):
         return ['unsupported target filesystem profile']
+    if verified_system_erofs and verified_system_vendor_erofs:
+        return ['choose exactly one verified declaration profile']
+    if verified_system_vendor_erofs and alternatives != {'/system': 'erofs', '/vendor': 'erofs'}:
+        return ['verified user dual EROFS requires both system and vendor only']
     if verified_system_erofs and alternatives != {'/system': 'erofs'}:
         return ['verified user EROFS is a separate system-only profile']
     try:
@@ -62,11 +67,11 @@ def compare(base, candidate, alternatives, *, verified_system_erofs=False):
                 errors.append(f'{dest}: expected read-only mount')
             allowed_mgr = mgr_before - {'check'}
             historical = {flag for flag in mgr_before if flag.startswith('verify=')}
-            if verified_system_erofs:
-                # Explicit, source-qualified Android 12L system-only opt-in.
+            if verified_system_erofs or verified_system_vendor_erofs:
+                # Explicit Android 12L declaration-only syntax review.
                 # Current fs_mgr recognizes the standalone verify flag, not
                 # historical argument-bearing syntax; no other flag changes.
-                if (key[0] != TALKMAN_PARTITION_PATH + 'system' or
+                if (key[0] != TALKMAN_PARTITION_PATH + dest[1:] or
                         historical != {HISTORICAL_SYSTEM_VERIFY} or
                         'verify' in mgr_before or
                         not {'wait', 'first_stage_mount'} <= mgr_before):
@@ -90,13 +95,16 @@ def main():
     parser.add_argument('--vendor-erofs', action='store_true')
     parser.add_argument('--verified-system-erofs', action='store_true',
                         help='explicit verified user system-only syntax review; no activation')
+    parser.add_argument('--verified-system-vendor-erofs', action='store_true',
+                        help='explicit verified user dual syntax review; no activation')
     args = parser.parse_args()
     targets = {k: v for k, v in ALTERNATIVE.items() if
-               {'/data': args.data_f2fs, '/system': args.system_erofs or args.verified_system_erofs,
-                '/vendor': args.vendor_erofs}[k]}
+               {'/data': args.data_f2fs, '/system': args.system_erofs or args.verified_system_erofs or args.verified_system_vendor_erofs,
+                '/vendor': args.vendor_erofs or args.verified_system_vendor_erofs}[k]}
     try:
         errors = compare(args.baseline.read_text(), args.candidate.read_text(), targets,
-                         verified_system_erofs=args.verified_system_erofs)
+                         verified_system_erofs=args.verified_system_erofs,
+                         verified_system_vendor_erofs=args.verified_system_vendor_erofs)
     except (OSError, UnicodeError):
         parser.error('could not read supplied fstab text')
     if errors:

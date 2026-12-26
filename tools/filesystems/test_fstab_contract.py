@@ -23,6 +23,18 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(compare(baseline, candidate, {'/system':'erofs'},
                                  verified_system_erofs=True), [])
 
+    def test_verified_dual_standalone_flags(self):
+        path = '/dev/block/platform/soc.0/f9824900.sdhci/by-name/'
+        baseline = ''.join(path + name + ' /' + name +
+                    ' ext4 ro,barrier=1,inode_readahead_blks=8 '
+                    'wait,verify=' + path + 'metadata,first_stage_mount\n'
+                    for name in ('system', 'vendor'))
+        baseline += path + 'userdata /data ext4 noatime wait,check\n'
+        candidate = baseline.replace('ext4 ro,barrier=1,inode_readahead_blks=8', 'erofs ro')
+        candidate = candidate.replace('verify=' + path + 'metadata', 'verify')
+        self.assertEqual(compare(baseline, candidate, {'/system':'erofs', '/vendor':'erofs'},
+                                 verified_system_vendor_erofs=True), [])
+
     def test_data_errors_panic_removed(self):
         baseline = '/dev/block/userdata /data ext4 noatime,nosuid,nodev,errors=panic wait,check\n'
         candidate = '/dev/block/userdata /data f2fs noatime,nosuid,nodev wait,check\n'
