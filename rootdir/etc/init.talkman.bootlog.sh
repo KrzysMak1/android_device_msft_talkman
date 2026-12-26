@@ -22,6 +22,16 @@
 umask 077
 B=/cache/talkman-bootlog
 mkdir -p "$B" || exit 1
+# Query only /cache. Toybox df walks and stats unrelated mounts even with a path.
+cache_free() {
+    cache_stats=$(stat -f -c '%a %S' "$B" 2>/dev/null) || return 1
+    set -- $cache_stats
+    [ "$#" -eq 2 ] || return 1
+    echo $(( $1 * $2 / 1024 ))
+}
+# Preserve earlier diagnostics and recovery/OTA space before any rotation.
+free_kib=$(cache_free) || exit 0
+[ "$free_kib" -ge 16384 ] || exit 0
 rm -rf "$B/boot.2" || exit 1
 if [ -d "$B/boot.1" ]; then
     mv "$B/boot.1" "$B/boot.2" || exit 1
@@ -44,13 +54,6 @@ flush() {
     for f in "$@"; do
         [ -f "$f" ] && dd if=/dev/null of="$f" conv=notrunc,fsync 2>/dev/null
     done
-}
-# Query only /cache. Toybox df walks and stats unrelated mounts even with a path.
-cache_free() {
-    cache_stats=$(stat -f -c '%a %S' "$B" 2>/dev/null) || return 1
-    set -- $cache_stats
-    [ "$#" -eq 2 ] || return 1
-    echo $(( $1 * $2 / 1024 ))
 }
 flush $D/cmdline.txt $D/dmesg-first.txt $D/prev-*
 
@@ -92,9 +95,15 @@ while :; do
     sleep 5
 done
 
-dmesg > $D/dmesg.txt 2>&1
 [ -n "$LC" ] && kill $LC 2>/dev/null
 [ -n "$LC" ] && wait $LC 2>/dev/null
+# A stop for cache pressure must not trigger another bulk log write.
+case "$reason" in
+    cache-full|cache-stat-failed) exit 0 ;;
+esac
+free_kib=$(cache_free) || exit 0
+[ "$free_kib" -ge 16384 ] || exit 0
+dmesg > $D/dmesg.txt 2>&1
 echo "uptime $(cat /proc/uptime) boot_completed=$(getprop sys.boot_completed) stop=${reason:-normal} logcat_restarts=$restarts" > $D/complete
 flush $D/dmesg.txt $D/complete $D/logcat.txt
 exit 0
