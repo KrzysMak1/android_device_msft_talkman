@@ -16,6 +16,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "talkman_zsl.h"
+#include "../util/talkman_photo.h"
 namespace qcamera {
 float talkmanRearArcZoom(int32_t x, int32_t y, int32_t w, int32_t h);
 bool talkmanArcEnabled();
@@ -53,7 +54,11 @@ struct TalkmanZslCaptureInfo {
     int64_t triggerNs;
     int triggerSource;
     struct talkman_zsl_request_flags flags;
+    struct hill_window photo;
 };
+// NOT 1:1 with Windows. One asynchronous rear photo window.
+void talkmanHillStart(uint32_t frame);
+void talkmanHillCancel(int64_t frame);
 void talkmanZslRegisterCapture(const TalkmanZslCaptureInfo &info);
 struct TalkmanArcTarget {
     uint8_t *base;              /* snapshot buffer start */

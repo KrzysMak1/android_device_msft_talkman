@@ -2,6 +2,7 @@
  * lifecycle & ZSL history ring for HAL3 JPEG. */
 #define LOG_TAG "TalkmanWindowsARC"
 #include "talkman_arc_hal.h"
+#include <system/camera_metadata.h>
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -73,19 +74,127 @@ uint32_t gZslMetaNext;
 ZslCaptureEntry gZslCaptures[kCaptureQueueSlots];
 uint64_t gZslCaptureSeq;
 
+// NOT 1:1 with Windows. One rear shot. Keep metadata by value so even
+// metadata-before-RAW and a complete metadata ring wrap are harmless.
+struct HillHistory {
+    ZslCaptureEntry *owner;
+    long long deadline;
+    int triggerTag;
+    uint64_t raw[3];
+    talkman_zsl_meta_entry meta[4];
+    hill_sample samples[4];
+    int64_t beforeNs;
+    const char *failure;
+};
+HillHistory gHill;
+bool gHillWorker;
+
+static bool hillGreen(const ZslRawSlot &r, hill_sample &s)
+{
+    if (!r.packed || r.width < 256 || r.width % 4 || r.height < HILL_BANDS * 8 ||
+            r.strideBytes < (uint64_t)r.width / 4 * 5 ||
+            (uint64_t)r.strideBytes * r.height > r.packedBytes || r.packedBytes > r.capacity)
+        return false;
+    for (unsigned b = 0; b < HILL_BANDS; ++b) {
+        unsigned sum = 0;
+        for (unsigned j = 0; j < 8; ++j) {
+            unsigned y = (uint64_t)(b * 8 + j) * (r.height - 1) / (8 * HILL_BANDS - 1);
+            const uint8_t *row = r.packed + (size_t)y * r.strideBytes;
+            for (unsigned x = 0; x < 64; ++x) {
+                uint16_t px[4];
+                talkman_mipi10_group(row + ((uint64_t)x * r.width / 256) * 5, px);
+                // Rear RGGB (arc_raw_stats.h), nominal 10-bit black 64.
+                sum += px[1 - (y & 1)] + px[3 - (y & 1)];
+            }
+        }
+        double mean = sum / 1024.0;
+        s.band[b] = mean > 64 ? mean - 64 : 0;
+    }
+    return true;
+}
+
+static void hillFinishLocked(const char *failure, ZslCaptureEntry *out = nullptr)
+{
+    auto &entry = *gHill.owner;
+    char line[2048];
+    hill_window summary = entry.info.photo;
+    if (gHill.triggerTag) summary.tag = gHill.triggerTag;
+    int pick = hill_decide(&summary, gHill.samples, 0,
+            failure ? failure : gHill.failure, line, sizeof(line));
+    ALOGI("TALKMAN_HILL_PHOTO ARC %s", line);
+    if (out && pick >= 0) {
+        out->rawSeq = gHill.raw[pick];
+        out->meta = gHill.meta[pick];
+        for (unsigned i = 0; i < TALKMAN_ZSL_MAX_HISTORY_FRAMES; ++i) {
+            if (gZslRaw[i].seq != out->rawSeq) continue;
+            out->slot = i;
+            out->reason = TALKMAN_ZSL_OK;
+            break;
+        }
+    }
+    entry.valid = false;
+    gHill = {};
+    pthread_cond_broadcast(&gCond);
+}
+
+static void hillExpireLocked()
+{
+    if (gHill.owner && hill_clock_ns() >= gHill.deadline)
+        hillFinishLocked("timeout");
+}
+
+static void hillRawLocked(const ZslRawSlot &r)
+{
+    if (!gHill.owner || !r.valid || r.camera) return;
+    const auto &w = gHill.owner->info.photo;
+    if (!w.tag || !hill_current(&w, r.frameIdx, r.timestampNs)) return;
+    int k = hill_index(&w, r.frameIdx);
+    if (k < 0) return;
+    if (gHill.samples[k].valid) {
+        gHill.failure = "duplicate";
+        return;
+    }
+    if (k == 3) gHill.beforeNs = r.timestampNs;
+    else gHill.raw[k] = r.seq;
+    gHill.samples[k].valid = hillGreen(r, gHill.samples[k]);
+    if (!gHill.samples[k].valid) gHill.failure = "buffer";
+}
+
+static void hillMetaLocked(const talkman_zsl_meta_entry &m)
+{
+    if (!gHill.owner || !m.valid || m.camera || !gHill.owner->info.photo.tag) return;
+    int k = hill_index(&gHill.owner->info.photo, m.driver_frame);
+    if (k < 0) return;
+    if (gHill.meta[k].valid) gHill.failure = "duplicate";
+    gHill.meta[k] = m;
+    auto &s = gHill.samples[k];
+    s.exposure = m.exposure_ns;
+    s.iso = m.iso;
+    s.skew = m.skew_ns;
+    s.fired = m.has_flash_exif && m.flash_state == ANDROID_FLASH_STATE_FIRED;
+    s.partial = m.has_flash_exif && m.flash_state == ANDROID_FLASH_STATE_PARTIAL;
+}
+
 // Reservations are references, not extra 24 MiB allocations. Never evict
 // a reserved slot or one being filled outside gLock.
 bool zslPinnedLocked(uint64_t seq) {
+    if (seq && gHill.owner)
+        for (auto pinned : gHill.raw)
+            if (pinned == seq) return true;
     for (const auto &entry : gZslCaptures)
         if (entry.valid && entry.rawSeq && entry.rawSeq == seq) return true;
     return false;
 }
 
 int zslWritableSlotLocked() {
+    hillExpireLocked();
     int oldest = -1;
     for (uint32_t i = 0; i < TALKMAN_ZSL_MAX_HISTORY_FRAMES; ++i) {
         const auto &slot = gZslRaw[i];
         if (slot.writing || zslPinnedLocked(slot.seq)) continue;
+        // NOT 1:1 with Windows. A failed fifth allocation must not starve
+        // a four-slot photo ring. Reuse backed slots throughout the shot.
+        if (gHill.owner && !slot.packed) continue;
         if (!slot.valid) return (int)i;
         if (oldest < 0 || slot.seq < gZslRaw[oldest].seq) oldest = (int)i;
     }
@@ -246,6 +355,7 @@ bool zoomArcRect(float zoom, uint32_t &x, uint32_t &y, uint32_t &w, uint32_t &h)
 }
 
 void dropZslLocked() {
+    if (gHill.owner) hillFinishLocked("drop");
     gZslEpoch++;
     for (uint32_t i = 0; i < TALKMAN_ZSL_MAX_HISTORY_FRAMES; i++) {
         free(gZslRaw[i].packed);
@@ -517,6 +627,28 @@ void talkmanArcStoreRaw(uint32_t /*camera*/, uint32_t frameIdx, int64_t timestam
             frameIdx, (long long)timestampNs, camera, isDpcm ? "DPCM10_8" : "MIPI10", width, height, (unsigned)(nowMs() - start));
 }
 
+// NOT 1:1 with Windows. A delayed sysfs writer can still be asleep while
+// completed RAWs arrive. The kernel publishes a spinlocked progress snapshot.
+// Only reserve these IDs. Selection always requires the final validated reply.
+static int hillProgress(int tag, uint32_t frame, int64_t timestamp)
+{
+    char buf[192];
+    int fd = open("/sys/module/msm_flash/parameters/hill_photo_result", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return -1;
+    ssize_t n = read(fd, buf, sizeof(buf) - 1);
+    close(fd);
+    if (n <= 0) return -1;
+    buf[n] = 0;
+    hill_window w = {};
+    if (sscanf(buf, "%d %d %d %d %u %lld %u %lld %u %lld",
+            &w.tag, &w.rc, &w.status, &w.count, &w.frame[0], &w.ns[0],
+            &w.frame[1], &w.ns[1], &w.frame[2], &w.ns[2]) != 10 ||
+            w.tag != tag || w.count < 1 || w.count > 3 ||
+            !hill_buffer_current(&w, frame, timestamp)) return -1;
+    int k = hill_index(&w, frame);
+    return k < w.count ? k : -1;
+}
+
 void talkmanZslStoreRaw(uint32_t /*camera*/, uint32_t frameIdx, int64_t timestampNs,
         const uint8_t *buffer, size_t capacity, uint32_t width, uint32_t height,
         uint32_t strideBytes) {
@@ -567,6 +699,8 @@ void talkmanZslStoreRaw(uint32_t /*camera*/, uint32_t frameIdx, int64_t timestam
     gZslRaw[idx].packed = nullptr;
     gZslRaw[idx].capacity = 0;
     gZslRaw[idx].valid = false;
+    const int pendingTag = gHill.owner && !gHill.owner->info.photo.tag && !camera ?
+            gHill.triggerTag : 0;
     pthread_mutex_unlock(&gLock);
 
     if (!buf || bufCap < copyBytes || bufCap > copyBytes * 2u) {
@@ -581,6 +715,7 @@ void talkmanZslStoreRaw(uint32_t /*camera*/, uint32_t frameIdx, int64_t timestam
         }
     }
     memcpy(buf, buffer, copyBytes);
+    int progress = pendingTag ? hillProgress(pendingTag, frameIdx, timestampNs) : -1;
 
     pthread_mutex_lock(&gLock);
     if (epoch != gZslEpoch) {
@@ -592,6 +727,10 @@ void talkmanZslStoreRaw(uint32_t /*camera*/, uint32_t frameIdx, int64_t timestam
         free(gZslRaw[idx].packed);
     gZslRaw[idx] = ZslRawSlot{buf, bufCap, copyBytes, (uint32_t)camera, frameIdx,
                               width, height, strideBytes, timestampNs, ++gZslRawSeq, true, false};
+    if (progress >= 0 && gHill.owner && !gHill.owner->info.photo.tag &&
+            gHill.triggerTag == pendingTag && !gHill.raw[progress])
+        gHill.raw[progress] = gZslRaw[idx].seq;
+    hillRawLocked(gZslRaw[idx]);
     pthread_cond_broadcast(&gCond);
     pthread_mutex_unlock(&gLock);
 }
@@ -615,6 +754,10 @@ void talkmanZslRecordMeta(uint32_t camera, uint32_t driverFrame, int64_t timesta
     m.flash_state = flashState;
     m.has_flash_exif = hasFlashExif ? 1 : 0;
     m.valid = 1;
+    if (gHill.owner) {
+        hillMetaLocked(m);
+        pthread_cond_broadcast(&gCond);
+    }
     // The RAW callback can precede its metadata. Save the exact partner
     // before the 16-entry metadata ring wraps during a long JPEG queue.
     for (auto &entry : gZslCaptures) {
@@ -629,6 +772,7 @@ void talkmanZslRecordMeta(uint32_t camera, uint32_t driverFrame, int64_t timesta
 }
 
 static int reserveZslLocked(ZslCaptureEntry &entry) {
+    if (gHill.owner) return TALKMAN_ZSL_SKIP_FLASH;
     const auto &cap = entry.info;
     const uint32_t camera = cap.flags.camera;
     int reason = talkman_zsl_check_eligibility(&cap.flags);
@@ -681,8 +825,10 @@ void talkmanZslRegisterCapture(const TalkmanZslCaptureInfo &info) {
     const uint32_t lag = talkman_zsl_clamp_lag_ms(
             property_get_int32(TALKMAN_ZSL_LAG_PROP, TALKMAN_ZSL_DEFAULT_LAG_MS));
     pthread_mutex_lock(&gLock);
+    hillExpireLocked();
     ZslCaptureEntry *dest = nullptr;
     for (auto &entry : gZslCaptures) {
+        if (&entry == gHill.owner) continue;
         if (entry.valid && entry.info.flags.camera == info.flags.camera &&
                 entry.info.halFrameNumber == info.halFrameNumber) {
             dest = &entry;
@@ -698,6 +844,104 @@ void talkmanZslRegisterCapture(const TalkmanZslCaptureInfo &info) {
     dest->lagMs = lag;
     dest->reason = reserveZslLocked(*dest);
     dest->valid = true;
+    pthread_mutex_unlock(&gLock);
+}
+
+/* NOT 1:1 with Windows. The write waits for future preview requests.
+ * Neither the HAL request thread nor any callback may wait for that write.
+ * No HWI, stream or request pointers escape to this worker. */
+static void hillWaitLocked()
+{
+    struct timespec until;
+    clock_gettime(CLOCK_MONOTONIC, &until);
+    until.tv_nsec += 10000000;
+    if (until.tv_nsec >= 1000000000) {
+        ++until.tv_sec;
+        until.tv_nsec -= 1000000000;
+    }
+#ifdef __ANDROID__
+    pthread_cond_timedwait_monotonic_np(&gCond, &gLock, &until);
+#else
+    pthread_cond_clockwait(&gCond, &gLock, CLOCK_MONOTONIC, &until);
+#endif
+}
+
+static int hillCommit(int tag)
+{
+    // Check once more after sysfs preflight, immediately before the single write.
+    pthread_mutex_lock(&gLock);
+    hillExpireLocked();
+    bool active = gHill.owner != nullptr;
+    if (active) gHill.triggerTag = tag;
+    pthread_mutex_unlock(&gLock);
+    return active;
+}
+
+static void *hillWorker(void *)
+{
+    pthread_mutex_lock(&gLock);
+    if (gHill.owner) {
+        pthread_mutex_unlock(&gLock);
+        hill_window w = {};
+        bool ok = hill_photo_shoot_if(&w, hillCommit);
+        pthread_mutex_lock(&gLock);
+        // Flush may have removed the owner. gHillWorker prevents reuse.
+        if (gHill.owner) {
+            gHill.owner->info.photo = w;
+            if (!ok) {
+                hillFinishLocked("window");
+            } else {
+                memset(gHill.raw, 0, sizeof(gHill.raw));
+                for (const auto &raw : gZslRaw) hillRawLocked(raw);
+                for (const auto &m : gZslMeta) hillMetaLocked(m);
+                pthread_cond_broadcast(&gCond);
+            }
+        }
+        while (gHill.owner) {
+            hillExpireLocked();
+            if (gHill.owner) hillWaitLocked();
+        }
+    }
+    gHillWorker = false;
+    pthread_mutex_unlock(&gLock);
+    return nullptr;
+}
+
+void talkmanHillStart(uint32_t frame)
+{
+    pthread_mutex_lock(&gLock);
+    hillExpireLocked();
+    unsigned slots = 0;
+    for (const auto &r : gZslRaw)
+        if (!r.camera && r.valid && r.packed && r.capacity && !r.writing &&
+                !zslPinnedLocked(r.seq)) ++slots;
+    // Reserve room for all three plus at least one continuously writable
+    // slot. Count actual populated allocations, not the array bound.
+    if (!gHillWorker && slots >= 4) {
+        for (auto &entry : gZslCaptures) {
+            if (!entry.valid || entry.info.flags.camera || entry.info.halFrameNumber != frame ||
+                    entry.rawSeq || !entry.info.flags.flash_active) continue;
+            entry.reason = TALKMAN_ZSL_SKIP_FLASH;
+            gHill.owner = &entry;
+            gHill.deadline = hill_clock_ns() + 1500000000LL;
+            pthread_t thread;
+            gHillWorker = pthread_create(&thread, nullptr, hillWorker, nullptr) == 0;
+            if (gHillWorker) pthread_detach(thread);
+            else hillFinishLocked("worker");
+            pthread_mutex_unlock(&gLock);
+            return;
+        }
+    }
+    ALOGI("TALKMAN_HILL_PHOTO ARC request=%u decision=%s writable=%u need=4",
+            frame, gHillWorker ? "busy" : slots < 4 ? "slots" : "no-request", slots);
+    pthread_mutex_unlock(&gLock);
+}
+
+void talkmanHillCancel(int64_t frame)
+{
+    pthread_mutex_lock(&gLock);
+    if (gHill.owner && (frame < 0 || gHill.owner->info.halFrameNumber == frame))
+        hillFinishLocked("cancel");
     pthread_mutex_unlock(&gLock);
 }
 
@@ -818,22 +1062,65 @@ int callService(uint32_t camera, int packet, uint32_t bytes, int output,
     return r.status ? 5 : 0;
 }
 
-/* Consume the reservation exactly once. gLock protects the slot and the
- * key table. Missing keys (including flushed requests) never synthesize a trigger. */
+// NOT 1:1 with Windows. Join only at JPEG consumption, releasing gLock
+// while the worker, RAW callback and metadata callback fill the window.
+static int hillArcSelect(ZslCaptureEntry &entry, ZslCaptureEntry *out, bool fullFov)
+{
+    const uint64_t seq = entry.seq;
+    const long long until = hill_clock_ns() + 650000000LL;
+    while (&entry == gHill.owner && seq == entry.seq) {
+        const auto &w = entry.info.photo;
+        if (hill_clock_ns() >= gHill.deadline || hill_clock_ns() >= until) {
+            hillFinishLocked("timeout");
+            break;
+        }
+        bool ready = w.tag != 0;
+        for (int k = 0; ready && k < 4; ++k) {
+            if (k == 3 && !gHill.beforeNs) continue;
+            const auto &m = gHill.meta[k];
+            const ZslRawSlot *raw = nullptr;
+            if (k < 3)
+                for (const auto &r : gZslRaw)
+                    if (r.valid && r.seq == gHill.raw[k]) raw = &r;
+            if (!m.valid || (k < 3 && !raw)) {
+                ready = false;
+                break;
+            }
+            if (talkman_zsl_match_meta(&m, 1, 0, k == 3 ? w.frame[0] - 1 : w.frame[k],
+                    raw ? raw->timestampNs : gHill.beforeNs, nullptr) < 0)
+                gHill.failure = "metadata";
+            if (!m.full_fov) gHill.failure = "zoom";
+        }
+        if (ready || gHill.failure || !fullFov) {
+            *out = entry;
+            hillFinishLocked(fullFov ? nullptr : "zoom", out);
+            return out->reason;
+        }
+        hillWaitLocked();
+    }
+    return TALKMAN_ZSL_SKIP_FLASH;
+}
+
 int takeZslLocked(uint32_t camera, const TalkmanArcTarget &target, bool fullFieldOfView,
         ZslCaptureEntry *out, ZslRawSlot *raw, uint64_t *epoch) {
     for (auto &entry : gZslCaptures) {
         if (!entry.valid || entry.info.flags.camera != camera ||
                 entry.info.halFrameNumber != target.requestFrame) continue;
-        *out = entry;
-        entry.valid = false;
+        if (&entry == gHill.owner) {
+            int rc = hillArcSelect(entry, out, fullFieldOfView);
+            if (rc != TALKMAN_ZSL_OK) return rc;
+        } else {
+            *out = entry;
+            entry.valid = false;
+        }
         if (out->reason != TALKMAN_ZSL_OK) return out->reason;
         auto &slot = gZslRaw[out->slot];
         if (!slot.valid || !slot.packed || slot.camera != camera || slot.seq != out->rawSeq)
             return TALKMAN_ZSL_SKIP_NO_HISTORY;
         if (talkman_zsl_match_meta(&out->meta, 1, camera, slot.frameIdx,
                 slot.timestampNs, nullptr) < 0) return TALKMAN_ZSL_SKIP_NO_META;
-        if (target.flashFired || out->meta.flash_fired) return TALKMAN_ZSL_SKIP_FLASH;
+        if (!out->info.photo.tag && (target.flashFired || out->meta.flash_fired))
+            return TALKMAN_ZSL_SKIP_FLASH;
         if (!fullFieldOfView || !out->meta.full_fov) return TALKMAN_ZSL_SKIP_ZOOM;
         *raw = slot;
         slot = {};
@@ -847,7 +1134,7 @@ int takeZslLocked(uint32_t camera, const TalkmanArcTarget &target, bool fullFiel
  * The snapshot stream's independent index is not a substitution for it. */
 bool detachMatchingZslRawLocked(uint32_t camera, uint32_t metadataFrame,
         ZslRawSlot *outRaw, uint64_t *outEpoch) {
-    if (!metadataFrame) return false;
+    if (!metadataFrame || gHill.owner) return false;
     for (uint32_t i = 0; i < TALKMAN_ZSL_MAX_HISTORY_FRAMES; i++) {
         const auto &slot = gZslRaw[i];
         if (slot.valid && slot.packed && slot.camera == camera &&
@@ -876,6 +1163,7 @@ int talkmanArcApply(uint32_t reqCamera, uint32_t frameIdx, int64_t exposureNs, i
     int32_t useZslFlashState = 0;
     bool useZslHasFlashExif = false;
     bool usedZsl = false;
+    bool usedPhoto = false;
 
     /* N5 (pkt 25 / A1): When re16.zsl is enabled, attempt ZSL history selection first. */
     const bool zslEnabled = talkmanZslEnabled(reqCamera);
@@ -893,10 +1181,15 @@ int talkmanArcApply(uint32_t reqCamera, uint32_t frameIdx, int64_t exposureNs, i
             ZslCaptureEntry picked = {};
             uint64_t pickedEpoch = 0;
             pthread_mutex_lock(&gLock);
+            const bool photoRequest = gHill.owner && !reqCamera &&
+                    gHill.owner->info.halFrameNumber == t.requestFrame;
             const int zrc = takeZslLocked(reqCamera, t, fullFieldOfView, &picked,
                     &pickedRaw, &pickedEpoch);
             pthread_mutex_unlock(&gLock);
 
+            // NOT 1:1 with Windows. Keep native YUV on an optical veto or
+            // flush. Never wait again for a RAW that might itself be partial.
+            if (photoRequest && zrc != TALKMAN_ZSL_OK) return -ENOENT;
             if (zrc == TALKMAN_ZSL_OK) {
                 uint32_t totalBytes = 0;
                 bool isDpcm = false;
@@ -916,6 +1209,7 @@ int talkmanArcApply(uint32_t reqCamera, uint32_t frameIdx, int64_t exposureNs, i
                     useZslFlashState = picked.meta.flash_state;
                     useZslHasFlashExif = picked.meta.has_flash_exif != 0;
                     usedZsl = true;
+                    usedPhoto = picked.info.photo.tag != 0;
                     ALOGI("RE16_ZSL_SELECTED camera=%u trigger_src=%s trigger_ns=%lld lag_ms=%u "
                           "target_100ns=%llu picked_idx=%u picked_frame=%u picked_ts=%lld "
                           "diff_us=%llu hist_count=%u exp_ns=%lld iso=%d meta_match=%s format=%s request=%lld",
@@ -1037,7 +1331,7 @@ int talkmanArcApply(uint32_t reqCamera, uint32_t frameIdx, int64_t exposureNs, i
             }
         }
         talkmanArcPublishFrameV2(slot.camera, useTimestampNs, vfeFrame,
-                useExposureNs, useIso, usedZsl ? false : t.flashFired,
+                useExposureNs, useIso, usedZsl ? usedPhoto : t.flashFired,
                 pubExifFlash, t.evSixths, t.awbMode, t.hasEvAwb);
     }
     memcpy(&hd[2], &useTimestampNs, 8);

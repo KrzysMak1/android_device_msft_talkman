@@ -398,12 +398,16 @@ static void configure_cpp(void)
         /* LUKA 23: qccamfrontsensor:0x47aa8 is byte-identical to the rear block, so the
          * Windows ASF rows (incl. triggers) also apply to ov5693. frontasf is separate
          * from frontcpp (WNR) so each can be rolled back on its own. */
-        bool front_wnr = data[WNR_CONTROL] == 1 &&
-            property_mode("persist.vendor.camera.talkman.re16.frontcpp") == 1;
-        bool front_asf = data[ASF_CONTROL] == 1 &&
-            property_mode("persist.vendor.camera.talkman.re16.frontasf") == 1;
+        /* frontcpp=2 adds full ASF rows to WNR. Command 0x72 at 0x402138
+         * supplies both tail floats read by WinCore 0x508774. Keep the
+         * legacy frontasf-only copy length. Android CPP processing beyond
+         * the static rows is NOT 1:1 with Windows. */
+        int front = property_mode("persist.vendor.camera.talkman.re16.frontcpp");
+        bool front_wnr = data[WNR_CONTROL] == 1 && front != 0;
+        bool front_asf = data[ASF_CONTROL] == 1 && (front == 2 ||
+            property_mode("persist.vendor.camera.talkman.re16.frontasf") == 1);
         if (front_asf)
-            configure_re16_asf(data, false, false);
+            configure_re16_asf(data, false, front == 2);
         if (front_wnr)
             configure_re16_wnr(data, false);
         if (front_asf || front_wnr)

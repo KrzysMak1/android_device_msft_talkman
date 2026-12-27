@@ -19,7 +19,21 @@ def blob(data):
     data=data.encode()
     return sha1(b'blob '+str(len(data)).encode()+b'\0'+data).hexdigest()
 
+# Matched tone index (re16.toneidx=2): the only other edits since the pinned file.
+TONE=(('#include "../windows_aec/tone_diag_gate.h"\n','',1),
+      ('uint64_t talkman_tone_components(unsigned profile){','static uint64_t gamma_components(unsigned profile){',1),
+      ('talkman_tone_components(','gamma_components(',3),
+      (''' /* NOT 1:1 with Windows. In matched mode leave the native queue alone
+  * instead of selecting a Windows curve with Clark's exposure index. */
+ return tone_re16_mode()==2?-1:owner->aec.index;
+''',' return owner->aec.index;\n',1))
+
 def prior_queue_bridge(source):
+    if TONE[0][0] in source:
+        for new,old,count in TONE:
+            if source.count(new)!=count:
+                raise AssertionError('tone delta outside exact sites')
+            source=source.replace(new,old)
     if NEW not in source:
         return source
     queue=extract('int talkman_gamma_queue(',source)

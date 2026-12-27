@@ -23,9 +23,22 @@ put 0 $M/hill_stage
 put 0 $M/hill_win_mode
 A=/sys/class/leds/flash-torch/hill_sensor_arm
 sensor=$(get flashesensor 0)
+photo=$(get flashphoto 0)
+[ "$photo" = 1 ] || photo=0
+# NOT 1:1 with Windows. One owner, synchronous evidence, tested setting only.
+if [ "$photo" = 1 ]; then
+    [ "$(cat "$M/hill_stage")" = 0 ] && [ "$sensor" = 1 ] &&
+        [ "$(get flashcap 150)" = 50 ] && [ "$(get flashreqnvm 1)" = 1 ] &&
+        [ "$(get flashms 8)" = 8 ] && [ "$(get flashsof 0)" = 0 ] &&
+        [ -r "$M/hill_photo_result" ] && [ -w "$M/hill_flashphoto" ] || {
+            L "flashphoto needs L2, 50 mA, 8 ms, flashsof=0 and photo kernel"
+            exit 1
+        }
+fi
 if [ -e "$M/hill_win_sensor" ]; then
     echo 0 > "$M/hill_win_sensor" || exit 1
     [ ! -e "$A" ] || echo 0 > "$A" || exit 1
+    [ ! -e "$M/hill_flashphoto" ] || echo "$photo" > "$M/hill_flashphoto" || exit 1
 elif [ "$sensor" = 1 ]; then
     L "missing sensor driver, keeping stage 0"
     exit 1
@@ -76,6 +89,16 @@ if [ "$sensor" = 1 ]; then
 fi
 
 # 5. stage LAST: 1 = torch (tile) only; 2 = flash too (procedure step)
+if [ "$photo" = 1 ]; then
+    [ "$(cat "$M/flash_cap_ma_total")" = 50 ] &&
+        [ "$(cat "$M/hill_win_ms")" = 8 ] &&
+        [ "$(cat "$M/flash_sof_sync")" = 0 ] &&
+        [ "$(cat "$M/hill_win_require_nvm")" = 1 ] &&
+        [ "$(cat "$M/hill_flashphoto")" = 1 ] || {
+            L "flashphoto readback failed, keeping stage 0"
+            exit 1
+        }
+fi
 put "$(get hillstage 1)" $M/hill_stage
 L "applied: stage=$(cat $M/hill_stage) mode=$(cat $M/hill_win_mode) $(cat $M/hill_win_status 2>/dev/null)"
 exit 0

@@ -1,5 +1,4 @@
 #include <android/log.h>
-#include <dlfcn.h>
 #include <pthread.h>
 #include <sys/system_properties.h>
 #include <time.h>
@@ -9,6 +8,7 @@
 #endif
 
 #include "windows_tone_index.h"
+#include "../windows_aec/tone_diag_gate.h"
 #include "windows_ltm_algo.h"
 #include "windows_ltm_luts.h"
 
@@ -21,7 +21,7 @@ typedef int (*writer_fn)(void *, void *);
 struct ltm_frame {
     void *context;
     const void *chromatix;
-    uint32_t session, ag, dg, frames;
+    uint32_t session, profile, ag, dg, frames;
     struct tone_aec aec;
     struct windows_tone_sample tone;
     float strength, tone_strength;
@@ -69,9 +69,9 @@ static void *ptr_at(const void *p, unsigned offset)
     return (void *)(uintptr_t)tone_word(p, offset);
 }
 
-/* Only the optional rear snapshot/default_video providers have both these
- * fingerprints and the expected R01 pair. Skip all special effect curves. */
-static const void *rear_profile(const void *ctx, const void *state)
+/* NOT 1:1 with Windows. Accept front video only in matched mode. Its
+ * existing donor enables the same pair. Never enable front snapshot LTM. */
+static const void *ltm_profile(const void *ctx, const void *state, int matched, unsigned *profile)
 {
     const uint8_t *chroma = ptr_at(ctx, 0x1c);
     if (!chroma || !state || tone_word(state, 0x32f8) ||
@@ -81,19 +81,13 @@ static const void *rear_profile(const void *ctx, const void *state)
     uint32_t hash = 2166136261u;
     for (unsigned i = 0x4080; i < 0x4184; ++i)
         hash = (hash ^ chroma[i]) * 16777619u;
-    return hash == 0x352a339e || hash == 0x519d04c0 ? chroma : NULL;
-}
-
-static uint64_t rear_gain(void)
-{
-    void *lib = dlopen("/vendor/lib/libmmcamera_mot_imx230_longexp.so",
-                       RTLD_NOW | RTLD_LOCAL | RTLD_NOLOAD);
-    if (!lib)
-        return 0;
-    uint64_t (*get)(void) = dlsym(lib, "talkman_sensor_components_q8");
-    uint64_t gains = get ? get() : 0;
-    dlclose(lib);
-    return gains;
+    if (hash == 0x352a339e || hash == 0x519d04c0)
+        *profile = 0;
+    else if (matched && hash == 0xa0973fbe && tone_word(chroma, 0xe7ac) == 1)
+        *profile = 1;
+    else
+        return NULL;
+    return chroma;
 }
 
 static struct ltm_frame *find_slot(void *context, int allocate)
@@ -138,16 +132,23 @@ EXPORT int talkman_ltm_aec(void *module, void *ctx, void *event, event_fn origin
     struct tone_aec aec;
     uint32_t session = tone_word(event, 4) & 0xffff0000u;
     int valid = opted_in && status && session && tone_aec_decode(ptr_at(event, 0x14), &aec);
-    uint64_t gain = valid ? rear_gain() : 0;
-    unsigned ag = gain >> 32, dg = (uint32_t)gain;
+    int matched = valid && tone_re16_mode() == 2;
+    uint64_t gain = valid && !matched ? talkman_tone_components(0) : 0;
+    unsigned profile = 0;
     pthread_mutex_t *lock = (void *)((uint8_t *)ctx + 0x10);
     pthread_mutex_lock(lock);
     const void *chroma = valid && tone_word(ctx, 0x50) && tone_word(ctx, 0x5c) &&
-        tone_gain_matches(ag, dg, aec.gain) ? rear_profile(ctx, ptr_at(ctx, 0x312c)) : NULL;
+        (matched || tone_gain_matches(gain >> 32, (uint32_t)gain, aec.gain)) ?
+        ltm_profile(ctx, ptr_at(ctx, 0x312c), matched, &profile) : NULL;
+    if (matched && chroma)
+        gain = talkman_tone_components(profile);
+    unsigned ag = gain >> 32, dg = (uint32_t)gain;
+    if (matched && chroma && !tone_gain_matches(ag, dg, aec.gain))
+        chroma = NULL;
     uint64_t now = now_us();
     struct windows_tone_sample tone = {0};
     if (chroma)
-        talkman_tone_sample(0, session, &aec, now, &tone);
+        talkman_tone_sample(profile, session, &aec, now, &tone);
     pthread_mutex_lock(&guard);
     struct ltm_frame *slot = find_slot(ctx, chroma != NULL);
     if (slot && !chroma) {
@@ -161,10 +162,10 @@ EXPORT int talkman_ltm_aec(void *module, void *ctx, void *event, event_fn origin
     }
     if (slot && chroma) {
         int re16 = enabled(RE16_LTM_PROPERTY);
-        if (slot->chromatix != chroma || slot->session != session ||
+        if (slot->chromatix != chroma || slot->session != session || slot->profile != profile ||
             slot->re16 != re16 || now - slot->time_us > 250000u)
             *slot = (struct ltm_frame){.context = ctx, .chromatix = chroma,
-                                      .session = session, .restore = slot->restore,
+                                      .session = session, .profile = profile, .restore = slot->restore,
                                       .re16 = re16};
         if (!slot->frames || (int32_t)(aec.frame - slot->aec.frame) > 0) {
             if (slot->frames < 20)
@@ -247,10 +248,13 @@ EXPORT int talkman_ltm_dmi(void *ctx, void *state, writer_fn original)
 
     uint64_t now = now_us();
     int re16 = enabled(RE16_LTM_PROPERTY);
+    int matched = tone_re16_mode() == 2;
+    unsigned profile = 0;
     int replace = re16 && enabled("persist.camera.talkman.winltmalgo") &&
         enabled("persist.camera.talkman.winltm") && frame.time_us && frame.re16 == re16 &&
         now >= frame.time_us && now - frame.time_us <= 250000u &&
-        frame.chromatix && rear_profile(ctx, state) == frame.chromatix;
+        frame.chromatix && ltm_profile(ctx, state, matched, &profile) == frame.chromatix &&
+        profile == frame.profile;
     if (!replace && !frame.restore)
         return original(ctx, state);
 
@@ -269,8 +273,15 @@ EXPORT int talkman_ltm_dmi(void *ctx, void *state, writer_fn original)
     uint32_t saved_ms[64], saved_mask[64], saved_weight[18];
     struct windows_tone_sample sample;
     int windows = replace && frame.tone.epoch && frame.tone.aec_frame == frame.aec.frame &&
-        talkman_tone_sample(0, frame.session, &frame.aec, now, &sample) &&
+        talkman_tone_sample(frame.profile, frame.session, &frame.aec, now, &sample) &&
         tone_same_result(&frame.tone, &sample);
+    /* A stream can be invalidated between the event and the DMI queue.
+     * Restore all native banks when a previous override is outstanding. */
+    if (matched && !windows) {
+        if (!frame.restore)
+            return original(ctx, state);
+        replace = 0;
+    }
     float strength = windows ? frame.tone_strength : frame.strength;
     if (replace) {
         memcpy(saved_mc, mc, sizeof(saved_mc));

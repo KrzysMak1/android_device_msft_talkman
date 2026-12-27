@@ -578,6 +578,7 @@ void properties() {
     auto get = [&](const char* name) { return values[name]; };
     Config c = parseConfig(get);
     CHECK(!c.legacy);
+    CHECK(!c.safeBrake);
     CHECK_EQ(c.kickMs, 20);
     CHECK_EQ(c.minPulseMs, 20);
     CHECK_EQ(c.effectScalePct, 100);
@@ -585,20 +586,28 @@ void properties() {
     values = {{"ro.vendor.talkman.vib.kick_ms", "0"},
               {"ro.vendor.talkman.vib.min_pulse_ms", "100"},
               {"ro.vendor.talkman.vib.effect_scale_pct", "200"},
-              {"ro.vendor.talkman.vib.legacy", "true"}};
+              {"ro.vendor.talkman.vib.legacy", "true"},
+              {"persist.vendor.vibrator.talkman.safebrake", "1"}};
     c = parseConfig(get);
     CHECK(c.legacy);
+    CHECK(c.safeBrake);
     CHECK_EQ(c.kickMs, 0);
     CHECK_EQ(c.minPulseMs, 100);
     CHECK_EQ(c.effectScalePct, 200);
+
+    values = {{"persist.vendor.vibrator.talkman.safebrake", "true"}};
+    c = parseConfig(get);
+    CHECK(c.safeBrake);
 
     for (const char* bad : {"-1", "31", "1e3", "abc", " 10", "10 ", "99999999999"}) {
         values = {{"ro.vendor.talkman.vib.kick_ms", bad},
                   {"ro.vendor.talkman.vib.min_pulse_ms", "101"},
                   {"ro.vendor.talkman.vib.effect_scale_pct", "49"},
-                  {"ro.vendor.talkman.vib.legacy", "yes"}};
+                  {"ro.vendor.talkman.vib.legacy", "yes"},
+                  {"persist.vendor.vibrator.talkman.safebrake", bad}};
         c = parseConfig(get);
         CHECK(!c.legacy);
+        CHECK(!c.safeBrake);
         CHECK_EQ(c.kickMs, 20);
         CHECK_EQ(c.minPulseMs, 20);
         CHECK_EQ(c.effectScalePct, 100);
@@ -812,6 +821,526 @@ void realFiles() {
     rmdir(dir);
 }
 
+// Simulates qpnp-haptic.c's synchronous VMAX register and asynchronous hrtimer
+// stop path so tests can assert the exact VMAX active at every hardware brake
+// event and the exact active drive duration at each voltage.
+struct BrakeSim {
+    struct Brake {
+        int64_t at;
+        int vmax;
+        bool fromTimer;
+    };
+    struct Segment {
+        int64_t ms;
+        int vmax;
+    };
+
+    int vmax = kFullLevelMv;
+    bool running = false;
+    int64_t segStart = 0;
+    int64_t timerAt = -1;
+    std::vector<Brake> brakes;
+    std::vector<Segment> segments;
+
+    void advanceTimerTo(int64_t now) {
+        if (running && timerAt >= 0 && timerAt <= now) {
+            if (timerAt > segStart) segments.push_back({timerAt - segStart, vmax});
+            brakes.push_back({timerAt, vmax, true});
+            running = false;
+            timerAt = -1;
+        }
+    }
+
+    void apply(const Log& writes, int64_t now) {
+        advanceTimerTo(now);
+        for (const auto& entry : writes) {
+            if (entry.rfind("vtg_level=", 0) == 0) {
+                const int nextV = atoi(entry.c_str() + 10);
+                if (running && now > segStart) {
+                    segments.push_back({now - segStart, vmax});
+                    segStart = now;
+                }
+                vmax = nextV;
+            } else if (entry.rfind("enable=", 0) == 0) {
+                const int ms = atoi(entry.c_str() + 7);
+                if (ms == 0) {
+                    if (running) {
+                        if (now > segStart) segments.push_back({now - segStart, vmax});
+                        brakes.push_back({now, vmax, false});
+                        running = false;
+                    }
+                    timerAt = -1;
+                } else {
+                    if (!running) segStart = now;
+                    running = true;
+                    timerAt = now + ms;
+                }
+            }
+        }
+    }
+
+    int64_t totalDrivenMs() const {
+        int64_t total = 0;
+        for (const auto& s : segments) total += s.ms;
+        return total;
+    }
+
+    int64_t overdriveMs() const {
+        int64_t total = 0;
+        for (const auto& s : segments) {
+            if (s.vmax == kOverdriveMv) total += s.ms;
+        }
+        return total;
+    }
+
+    bool anyOverdriveBrake() const {
+        for (const auto& b : brakes) {
+            if (b.vmax > kFullLevelMv) return true;
+        }
+        return false;
+    }
+};
+
+Config safeBrakeConfig() {
+    Config c;
+    c.safeBrake = true;
+    return c;
+}
+
+// Failing case with safeBrake=false: proves the bug exists when the gate is off
+// across short pulses, on(0), off(), destructor, and HAL timer jitter.
+void safeBrakeOffDemonstratesBug() {
+    // 1) Pulse <= 20 ms (TICK MEDIUM = 15 ms): kernel timer brakes at 3596 mV.
+    {
+        Fixture f;
+        BrakeSim sim;
+        uint32_t ms = 0;
+        f.core->perform(2, 1, &ms);
+        sim.apply(f.take(), f.clock->now);
+        for (int t = 0; t < 30; ++t) {
+            f.advance(1);
+            sim.apply(f.take(), f.clock->now);
+        }
+        CHECK_EQ(sim.brakes.size(), 1);
+        CHECK_EQ(sim.brakes[0].vmax, kOverdriveMv);
+        CHECK(sim.brakes[0].fromTimer);
+    }
+    // 2) on(0) during overdrive: enable=0 precedes vtg_level=1972.
+    {
+        Fixture f;
+        BrakeSim sim;
+        f.core->on(200);
+        sim.apply(f.take(), f.clock->now);
+        f.advance(5);
+        sim.apply(f.take(), f.clock->now);
+        f.core->on(0);
+        const Log got = f.take();
+        sim.apply(got, f.clock->now);
+        CHECK((got == Log{"enable=0", "vtg_level=1972"}));
+        CHECK_EQ(sim.brakes.size(), 1);
+        CHECK_EQ(sim.brakes[0].vmax, kOverdriveMv);
+    }
+    // 3) Destructor during overdrive: enable=0 precedes vtg_level=1972.
+    {
+        auto io = std::make_shared<FakeIo>();
+        auto clock = std::make_shared<FakeClock>();
+        BrakeSim sim;
+        {
+            Core core(io, clock, Config(), false);
+            io->take();
+            core.on(200);
+            sim.apply(io->take(), clock->now);
+            clock->now += 5;
+        }
+        const Log got = io->take();
+        sim.apply(got, clock->now);
+        CHECK((got == Log{"enable=0", "vtg_level=1972"}));
+        CHECK_EQ(sim.brakes.size(), 1);
+        CHECK_EQ(sim.brakes[0].vmax, kOverdriveMv);
+    }
+    // 4) 25 ms pulse with 6 ms HAL thread jitter: kernel timer fires at t=25
+    // while VMAX is still 3596 mV.
+    {
+        Fixture f;
+        BrakeSim sim;
+        uint32_t ms = 0;
+        f.core->perform(0, 1, &ms);
+        sim.apply(f.take(), f.clock->now);
+        f.clock->now += 26;  // HAL thread delayed 6 ms past mKickAt=20
+        sim.advanceTimerTo(f.clock->now);
+        f.core->runDue();
+        sim.apply(f.take(), f.clock->now);
+        CHECK_EQ(sim.brakes.size(), 1);
+        CHECK_EQ(sim.brakes[0].vmax, kOverdriveMv);
+        CHECK(sim.brakes[0].fromTimer);
+    }
+}
+
+// Every supported effect and strength with safeBrake=true: checks exact sysfs
+// write sequence, exact felt duration and overdrive duration, and guarantees
+// every brake runs at the normal level (never 3596 mV).
+void safeBrakeEveryEffect() {
+    struct Case {
+        int effect;
+        int strength;
+        int pulseMs;
+        int repeatGapMs;
+        int normalMv;
+    };
+    const Case cases[] = {
+            {0, 0, 20, 0, 1972},   {0, 1, 25, 0, 1972},    {0, 2, 30, 0, 1972},
+            {1, 0, 20, 100, 1972}, {1, 1, 25, 100, 1972},  {1, 2, 30, 100, 1972},
+            {2, 0, 10, 0, 1972},   {2, 1, 15, 0, 1972},    {2, 2, 20, 0, 1972},
+            {3, 0, 60, 0, 1044},   {3, 1, 80, 0, 1392},    {3, 2, 100, 0, 1624},
+            {4, 0, 15, 0, 1972},   {4, 1, 20, 0, 1972},    {4, 2, 25, 0, 1972},
+            {5, 0, 35, 0, 1972},   {5, 1, 45, 0, 1972},    {5, 2, 55, 0, 1972},
+            {21, 0, 10, 0, 1972},  {21, 1, 12, 0, 1972},   {21, 2, 15, 0, 1972},
+    };
+    for (const auto& tc : cases) {
+        Fixture f(safeBrakeConfig());
+        BrakeSim sim;
+        uint32_t totalMs = 0;
+        CHECK(f.core->perform(tc.effect, tc.strength, &totalMs, f.count()) == Result::OK);
+        const int wantTotal = tc.repeatGapMs ? (2 * tc.pulseMs + tc.repeatGapMs) : tc.pulseMs;
+        CHECK_EQ(totalMs, wantTotal);
+
+        const int kickDur = std::min(tc.pulseMs, 20);
+        const bool guarded = tc.pulseMs < kickDur + kSafeBrakeGuardMs;
+        const int firstEnable = guarded ? (kickDur + kSafeBrakeGuardMs) : tc.pulseMs;
+        Log allWrites;
+        auto step = [&](int ms) {
+            for (int i = 0; i < ms; ++i) {
+                f.advance(1);
+                const Log w = f.take();
+                sim.apply(w, f.clock->now);
+                allWrites.insert(allWrites.end(), w.begin(), w.end());
+            }
+        };
+        const Log startW = f.take();
+        sim.apply(startW, f.clock->now);
+        allWrites.insert(allWrites.end(), startW.begin(), startW.end());
+        step(wantTotal + kCallbackSlackMs + 10);
+
+        Log want;
+        auto appendPulse = [&] {
+            want.push_back("vtg_level=3596");
+            want.push_back("enable=" + std::to_string(firstEnable));
+            want.push_back("vtg_level=" + std::to_string(tc.normalMv));
+            if (guarded) {
+                const int rem = tc.pulseMs - kickDur;
+                want.push_back("enable=" + std::to_string(rem));
+            }
+        };
+        appendPulse();
+        if (tc.repeatGapMs) appendPulse();
+
+        CHECK(allWrites == want);
+        CHECK(!sim.anyOverdriveBrake());
+        const int pulses = tc.repeatGapMs ? 2 : 1;
+        CHECK_EQ(sim.brakes.size(), pulses);
+        for (const auto& b : sim.brakes) CHECK_EQ(b.vmax, tc.normalMv);
+        CHECK_EQ(sim.totalDrivenMs(), pulses * tc.pulseMs);
+        CHECK_EQ(sim.overdriveMs(), pulses * kickDur);
+        CHECK_EQ(f.done, 1);
+    }
+}
+
+// 1..40 ms pulses (both unstretched minPulseMs=0 and default minPulseMs=20),
+// plus simulated HAL thread jitter (+10 ms): braking must always run at the
+// normal level and felt length/strength must match.
+void safeBrakePulses1To40() {
+    for (int minPulse : {0, 20}) {
+        for (int req = 1; req <= 40; ++req) {
+            Config cfg = safeBrakeConfig();
+            cfg.minPulseMs = minPulse;
+            Fixture f(cfg);
+            BrakeSim sim;
+            const int effectiveMs = std::max(req, minPulse);
+            const int kickDur = std::min(effectiveMs, cfg.kickMs);
+            CHECK(f.core->on(req, f.count()) == Result::OK);
+
+            Log all = f.take();
+            sim.apply(all, f.clock->now);
+            for (int t = 0; t < effectiveMs + kSafeBrakeGuardMs + 10; ++t) {
+                f.advance(1);
+                const Log w = f.take();
+                sim.apply(w, f.clock->now);
+                all.insert(all.end(), w.begin(), w.end());
+            }
+
+            const Log want{
+                    "vtg_level=3596",
+                    "enable=" + std::to_string(kickDur + kSafeBrakeGuardMs),
+                    "vtg_level=1972",
+                    "enable=" + std::to_string(effectiveMs - kickDur),
+            };
+            CHECK(all == want);
+            CHECK(!sim.anyOverdriveBrake());
+            CHECK_EQ(sim.brakes.size(), 1);
+            CHECK_EQ(sim.brakes[0].vmax, kFullLevelMv);
+            CHECK_EQ(sim.totalDrivenMs(), effectiveMs);
+            CHECK_EQ(sim.overdriveMs(), kickDur);
+            CHECK_EQ(f.done, 1);
+        }
+    }
+
+    // HAL thread jitter (+10 ms past mKickAt) on 1..40 ms pulses: kernel timer
+    // still has >= 40 ms left, so VMAX drops before stop and never brakes at 3596 mV.
+    for (int req : {1, 10, 15, 20, 21, 25, 30, 40}) {
+        Config cfg = safeBrakeConfig();
+        cfg.minPulseMs = 0;
+        Fixture f(cfg);
+        BrakeSim sim;
+        f.core->on(req);
+        sim.apply(f.take(), f.clock->now);
+        const int kickDur = std::min(req, cfg.kickMs);
+        f.clock->now += kickDur + 10;
+        sim.advanceTimerTo(f.clock->now);
+        f.core->runDue();
+        sim.apply(f.take(), f.clock->now);
+        f.clock->now += 100;
+        sim.advanceTimerTo(f.clock->now);
+        CHECK(!sim.anyOverdriveBrake());
+        CHECK_EQ(sim.brakes.size(), 1);
+        CHECK_EQ(sim.brakes[0].vmax, kFullLevelMv);
+    }
+}
+
+// off() and on(0) during overdrive always write vtg_level=<normal> before enable=0.
+void safeBrakeOffAndOnZeroDuringOverdrive() {
+    for (bool useOnZero : {false, true}) {
+        for (int at : {0, 1, 10, 19, 20, 21}) {
+            Fixture f(safeBrakeConfig());
+            BrakeSim sim;
+            f.core->setAmplitude(10);  // levelFor(10) = 116 mV
+            f.core->on(200, f.count());
+            sim.apply(f.take(), f.clock->now);
+            for (int t = 0; t < at; ++t) {
+                f.advance(1);
+                sim.apply(f.take(), f.clock->now);
+            }
+            CHECK((useOnZero ? f.core->on(0) : f.core->off()) == Result::OK);
+            const Log stopW = f.take();
+            sim.apply(stopW, f.clock->now);
+            if (at < 20) {
+                CHECK((stopW == Log{"vtg_level=116", "enable=0"}));
+            } else {
+                CHECK((stopW == Log{"enable=0"}));
+            }
+            CHECK(!sim.anyOverdriveBrake());
+            CHECK_EQ(sim.brakes.size(), 1);
+            CHECK_EQ(sim.brakes[0].vmax, 116);
+            f.advance(200);
+            EXPECT_LOG(f);
+        }
+    }
+
+    // Stretched pulse on(5): off() at t=4 cancels safely; off() at t=5 keeps tail
+    // and stops safely at t=20.
+    {
+        Fixture f(safeBrakeConfig());
+        BrakeSim sim;
+        f.core->on(5);
+        sim.apply(f.take(), f.clock->now);
+        f.advance(4);
+        f.core->off();
+        const Log w = f.take();
+        sim.apply(w, f.clock->now);
+        CHECK((w == Log{"vtg_level=1972", "enable=0"}));
+        CHECK(!sim.anyOverdriveBrake());
+    }
+    {
+        Fixture f(safeBrakeConfig());
+        BrakeSim sim;
+        f.core->on(5);
+        sim.apply(f.take(), f.clock->now);
+        f.advance(5);
+        f.core->off();
+        EXPECT_LOG(f);  // keepTail
+        for (int t = 0; t < 20; ++t) {
+            f.advance(1);
+            sim.apply(f.take(), f.clock->now);
+        }
+        CHECK(!sim.anyOverdriveBrake());
+        CHECK_EQ(sim.brakes.size(), 1);
+        CHECK_EQ(sim.brakes[0].vmax, kFullLevelMv);
+        CHECK_EQ(sim.totalDrivenMs(), 20);
+    }
+}
+
+// Re-trigger during overdrive: short over long, long over short, and re-trigger
+// right at expiry before runDue() ran.
+void safeBrakeRetrigger() {
+    // 1) on(200) re-triggered at t=10 with TICK LIGHT (10 ms, ends at t=20).
+    {
+        Fixture f(safeBrakeConfig());
+        BrakeSim sim;
+        uint32_t ms = 0;
+        f.core->on(200);
+        sim.apply(f.take(), f.clock->now);
+        f.advance(10);
+        sim.apply(f.take(), f.clock->now);
+        f.core->perform(2, 0, &ms);
+        const Log reW = f.take();
+        sim.apply(reW, f.clock->now);
+        CHECK((reW == Log{"enable=60"}));  // guarded until t=70
+        for (int t = 0; t < 20; ++t) {
+            f.advance(1);
+            sim.apply(f.take(), f.clock->now);
+        }
+        CHECK(!sim.anyOverdriveBrake());
+        CHECK_EQ(sim.brakes.size(), 1);
+        CHECK_EQ(sim.brakes[0].vmax, kFullLevelMv);
+        CHECK_EQ(sim.totalDrivenMs(), 20);
+    }
+    // 2) on(200) re-triggered at t=10 with on(5) (minPulseMs=0, ends at t=15 < 20).
+    {
+        Config cfg = safeBrakeConfig();
+        cfg.minPulseMs = 0;
+        Fixture f(cfg);
+        BrakeSim sim;
+        f.core->on(200);
+        sim.apply(f.take(), f.clock->now);
+        f.advance(10);
+        f.core->on(5);
+        const Log reW = f.take();
+        sim.apply(reW, f.clock->now);
+        CHECK((reW == Log{"enable=55"}));  // mKickAt clamped to t=15, guard t=65
+        for (int t = 0; t < 20; ++t) {
+            f.advance(1);
+            sim.apply(f.take(), f.clock->now);
+        }
+        CHECK(!sim.anyOverdriveBrake());
+        CHECK_EQ(sim.brakes.size(), 1);
+        CHECK_EQ(sim.brakes[0].vmax, kFullLevelMv);
+        CHECK_EQ(sim.totalDrivenMs(), 15);
+    }
+    // 3) TICK LIGHT (10 ms) re-triggered at t=5 with on(30) (ends at t=35).
+    {
+        Fixture f(safeBrakeConfig());
+        BrakeSim sim;
+        uint32_t ms = 0;
+        f.core->perform(2, 0, &ms);
+        sim.apply(f.take(), f.clock->now);
+        f.advance(5);
+        f.core->on(30);
+        const Log reW = f.take();
+        sim.apply(reW, f.clock->now);
+        CHECK((reW == Log{"enable=55"}));  // mKickAt stays t=10, guard t=60
+        for (int t = 0; t < 40; ++t) {
+            f.advance(1);
+            sim.apply(f.take(), f.clock->now);
+        }
+        CHECK(!sim.anyOverdriveBrake());
+        CHECK_EQ(sim.brakes.size(), 1);
+        CHECK_EQ(sim.brakes[0].vmax, kFullLevelMv);
+        CHECK_EQ(sim.totalDrivenMs(), 35);
+    }
+    // 4) TICK MEDIUM (15 ms) re-triggered at t=15 BEFORE runDue() ran.
+    {
+        Fixture f(safeBrakeConfig());
+        BrakeSim sim;
+        uint32_t ms = 0;
+        f.core->perform(2, 1, &ms);
+        sim.apply(f.take(), f.clock->now);
+        f.clock->now += 15;  // skip runDue()
+        f.core->on(25);
+        const Log reW = f.take();
+        sim.apply(reW, f.clock->now);
+        CHECK((reW == Log{"vtg_level=1972", "enable=25"}));
+        for (int t = 0; t < 40; ++t) {
+            f.advance(1);
+            sim.apply(f.take(), f.clock->now);
+        }
+        CHECK(!sim.anyOverdriveBrake());
+        CHECK_EQ(sim.brakes.size(), 1);
+        CHECK_EQ(sim.brakes[0].vmax, kFullLevelMv);
+    }
+}
+
+// Destructor during overdrive (both mid-pulse and past mEnd with kernel guard
+// still active) always lowers VMAX before enable=0.
+void safeBrakeDestructor() {
+    // 1) Destroyed mid-pulse during overdrive.
+    {
+        auto io = std::make_shared<FakeIo>();
+        auto clock = std::make_shared<FakeClock>();
+        BrakeSim sim;
+        {
+            Core core(io, clock, safeBrakeConfig(), false);
+            io->take();
+            core.on(200);
+            sim.apply(io->take(), clock->now);
+            clock->now += 5;
+        }
+        const Log got = io->take();
+        sim.apply(got, clock->now);
+        CHECK((got == Log{"vtg_level=1972", "enable=0"}));
+        CHECK(!sim.anyOverdriveBrake());
+        CHECK_EQ(sim.brakes.size(), 1);
+        CHECK_EQ(sim.brakes[0].vmax, kFullLevelMv);
+    }
+    // 2) Destroyed past mEnd before runDue() ran on a guarded short pulse.
+    {
+        auto io = std::make_shared<FakeIo>();
+        auto clock = std::make_shared<FakeClock>();
+        BrakeSim sim;
+        {
+            Core core(io, clock, safeBrakeConfig(), false);
+            io->take();
+            uint32_t ms = 0;
+            core.perform(2, 1, &ms);  // 15 ms, guarded with enable=65
+            sim.apply(io->take(), clock->now);
+            clock->now += 20;  // past mEnd=15, before guard=65, runDue not called
+        }
+        const Log got = io->take();
+        sim.apply(got, clock->now);
+        CHECK((got == Log{"vtg_level=1972", "enable=0"}));
+        CHECK(!sim.anyOverdriveBrake());
+        CHECK_EQ(sim.brakes.size(), 1);
+        CHECK_EQ(sim.brakes[0].vmax, kFullLevelMv);
+    }
+}
+
+// Threaded TSan check with safeBrake=true.
+void safeBrakeThreaded() {
+    auto io = std::make_shared<FakeIo>();
+    Config config = safeBrakeConfig();
+    config.kickMs = 2;
+    config.minPulseMs = 3;
+    {
+        Core core(io, std::make_shared<SteadyClock>(), config);
+        std::vector<std::thread> threads;
+        for (int t = 0; t < 4; ++t) {
+            threads.emplace_back([&, t] {
+                uint32_t ms;
+                for (int i = 0; i < 100; ++i) {
+                    switch ((i + t) % 5) {
+                        case 0: core.on(i % 7); break;
+                        case 1: core.setAmplitude(1 + (i % 255)); break;
+                        case 2: core.perform(i % 6, i % 3, &ms); break;
+                        case 3: core.off(); break;
+                        case 4: core.on(0); break;
+                    }
+                    usleep((i % 3) * 500);
+                }
+            });
+        }
+        for (auto& thread : threads) thread.join();
+        core.on(5000);  // destroyed while running in overdrive
+    }
+    // Verify that in the full write log, enable=0 NEVER occurs while the last
+    // written vtg_level was overdrive (3596 mV).
+    int curVmax = kFullLevelMv;
+    for (const auto& entry : io->log) {
+        if (entry.rfind("vtg_level=", 0) == 0) {
+            curVmax = atoi(entry.c_str() + 10);
+        } else if (entry == "enable=0") {
+            CHECK(curVmax <= kFullLevelMv);
+        }
+    }
+}
+
 struct Test {
     const char* name;
     void (*run)();
@@ -827,7 +1356,9 @@ const Test kTests[] = {
         T(oldBehaviour),        T(effects),              T(lateSecondClick),
         T(longRequests),        T(callbackMayReenter),   T(threaded),
         T(realFiles),             T(quickRestartsGetNoKick), T(kickAfterRestOnly),
-        T(legacyStartupLevel),
+        T(legacyStartupLevel),    T(safeBrakeOffDemonstratesBug), T(safeBrakeEveryEffect),
+        T(safeBrakePulses1To40),  T(safeBrakeOffAndOnZeroDuringOverdrive),
+        T(safeBrakeRetrigger),    T(safeBrakeDestructor),    T(safeBrakeThreaded),
 };
 
 }  // namespace

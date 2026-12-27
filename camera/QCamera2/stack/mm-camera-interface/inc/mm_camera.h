@@ -35,6 +35,7 @@
 #include "mm_camera_interface.h"
 #include <hardware/camera.h>
 #include <utils/Timers.h>
+#include "../../../util/talkman_photo.h"
 
 /**********************************************************************************
 * Data structure declare
@@ -90,6 +91,8 @@ typedef struct {
 typedef struct {
     uint32_t num_buf_requested;
     uint32_t num_retro_buf_requested;
+    int photo;
+    struct hill_window window;
 } mm_camera_req_buf_t;
 
 typedef enum {
@@ -360,6 +363,7 @@ typedef struct {
     uint32_t bundled_streams[MAX_STREAM_NUM_IN_BUNDLE];
     mm_camera_channel_attr_t attr;
     uint32_t expected_frame_id;
+    int64_t photo_after_ns; /* NOT 1:1 with Windows. Reject late history on fallback. */
     uint32_t match_cnt;
     uint32_t expected_frame_id_without_led;
     uint32_t led_on_start_frame_id;

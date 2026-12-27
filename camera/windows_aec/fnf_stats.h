@@ -16,6 +16,7 @@
 #include <unistd.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include "../talkman_frameboard.h"
 
 #define TALKMAN_FNF_PROP "persist.vendor.camera.talkman.re16.fnfstats"
 #define TALKMAN_FNF_ENV "TALKMAN_ARC_FNF_STATS"
@@ -151,6 +152,8 @@ static inline int talkman_fnf_publish(const char *path, unsigned camera, uint32_
     f.mask = TALKMAN_FNF_MASK_ALL;
     f.fnv = talkman_fnf_hash(&f);
     f.seq_tail = f.seq_head;
+    /* NOT 1:1 with Windows. Keep both halves in one atomic publication. */
+    if (fb_publish(camera, FB_FNF, f.f_frame, 0, f.nf_us, &f, sizeof(f))) return 0;
     int fd = open(path, O_WRONLY | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0644);
     if (fd < 0)
         return -1;
@@ -175,12 +178,15 @@ static inline int talkman_fnf_read(const char *path, unsigned camera, struct tal
 {
     struct stat st;
     uint8_t buf[sizeof(*out) + 1];
+    int live = fb_read(camera, FB_FNF, FB_LATEST, 0, 0, buf, sizeof(*out));
+    if (live >= 0) return live && talkman_fnf_parse(buf, sizeof(*out), camera, out);
     const int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
     if (fd < 0)
         return 0;
     const ssize_t n = (fstat(fd, &st) || !S_ISREG(st.st_mode)) ? -1 : pread(fd, buf, sizeof(buf), 0);
     close(fd);
-    return n == (ssize_t)sizeof(*out) && talkman_fnf_parse(buf, (size_t)n, camera, out);
+    return n == (ssize_t)sizeof(*out) && talkman_fnf_parse(buf, (size_t)n, camera, out) &&
+           fb_legacy_current(camera, out->nf_us);
 }
 
 static inline uint64_t talkman_fnf_distance(uint64_t a, uint64_t b)

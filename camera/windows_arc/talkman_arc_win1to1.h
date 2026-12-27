@@ -14,6 +14,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <sys/stat.h>
+#include "../talkman_frameboard.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -229,6 +230,9 @@ static inline int talkman_win_lsc_live_read(const char *path, unsigned camera,
 {
     if (!path || !out || camera > 1u)
         return 0;
+    /* NOT 1:1 with Windows. Preserve latest-only and all legacy validation. */
+    int live = fb_read(camera, FB_LSC, FB_LATEST, 0, 0, out, sizeof(*out));
+    if (live >= 0) return live && talkman_win_lsc_live_valid(out, camera, now_us, max_age_us);
     int fd = open(path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
     if (fd < 0)
         return 0;
@@ -237,7 +241,8 @@ static inline int talkman_win_lsc_live_read(const char *path, unsigned camera,
              st.st_size == (off_t)sizeof(*out) &&
              pread(fd, out, sizeof(*out), 0) == (ssize_t)sizeof(*out);
     close(fd);
-    return ok && talkman_win_lsc_live_valid(out, camera, now_us, max_age_us);
+    return ok && fb_legacy_current(camera, out->time_us) &&
+           talkman_win_lsc_live_valid(out, camera, now_us, max_age_us);
 }
 
 /* ============================================================================
@@ -461,16 +466,20 @@ static inline int arc_sof_ack_match(const struct arc_sof_ack_entry *e,
 static inline int arc_sof_ack_read(unsigned camera, unsigned frame,
         uint64_t raw_ns, uint64_t et_ns, unsigned *out_ag_q8, unsigned *out_dg_q8)
 {
+    struct arc_sof_ack_entry e;
+    int live = fb_read(camera, FB_SOF, FB_FRAME, frame, 0, &e, sizeof(e));
+    if (live >= 0) return live && arc_sof_ack_match(&e, camera, frame, raw_ns, et_ns,
+                                                  out_ag_q8, out_dg_q8);
     int fd = open(arc_sof_ack_path(camera), O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
     if (fd < 0)
         return 0;
     struct stat st;
-    struct arc_sof_ack_entry e;
     off_t off = (off_t)(frame % ARC_SOF_ACK_SLOTS) * (off_t)sizeof(e);
     int ok = !fstat(fd, &st) && S_ISREG(st.st_mode) &&
              pread(fd, &e, sizeof(e), off) == (ssize_t)sizeof(e);
     close(fd);
-    return ok && arc_sof_ack_match(&e, camera, frame, raw_ns, et_ns, out_ag_q8, out_dg_q8);
+    return ok && fb_legacy_current(camera, e.epoch_us) &&
+           arc_sof_ack_match(&e, camera, frame, raw_ns, et_ns, out_ag_q8, out_dg_q8);
 }
 
 #ifdef __cplusplus

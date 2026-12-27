@@ -22,6 +22,7 @@
 /data/misc/location(/.*)?        u:object_r:location_data_file:s0
 /data/vendor/location(/.*)?      u:object_r:location_data_file:s0
 /data/vendor/camera(/.*)?        u:object_r:vendor_camera_data_file:s0
+/dev/talkman-frameboard(/.*)?    u:object_r:talkman_frameboard:s0
 /data/vendor/camera/windows-arc\.sock    u:object_r:talkman_arc_socket:s0
 /data/ramdump(/.*)?              u:object_r:ramdump_data_file:s0
 /data/diag_logs(/.*)?            u:object_r:diag_logs:s0

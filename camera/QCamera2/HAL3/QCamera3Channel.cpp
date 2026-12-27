@@ -771,6 +771,12 @@ int32_t QCamera3RegularChannel::start()
     int32_t rc = NO_ERROR;
 
     if (0 < mMemory.getCnt()) {
+        if (!m_bIsActive) {
+            char rsd[PROPERTY_VALUE_MAX] = {};
+            const int rsdLen = property_get(TALKMAN_RECSTART_DIAG_PROP, rsd, "0");
+            talkman_recstart_diag_begin(&mRecStartDiag,
+                    talkman_recstart_diag_parse(rsdLen, rsd[0]));
+        }
         rc = QCamera3Channel::start();
     }
     return rc;
@@ -801,6 +807,7 @@ int32_t QCamera3RegularChannel::request(buffer_handle_t *buffer, uint32_t frameN
         return BAD_VALUE;
     }
 
+    const int wasActive = m_bIsActive ? 1 : 0;
     if(!m_bIsActive) {
         rc = registerBuffer(buffer, mIsType);
         if (NO_ERROR != rc) {
@@ -834,13 +841,28 @@ int32_t QCamera3RegularChannel::request(buffer_handle_t *buffer, uint32_t frameN
         }
     }
 
+    const int32_t prevMark = mRecStartDiag.enabled ? mMemory.getFrameNumber((uint32_t)index) : -1;
     rc = mStreams[0]->bufDone((uint32_t)index);
     if(rc != NO_ERROR) {
+        if (talkman_recstart_diag_should_log_qbuf(&mRecStartDiag, wasActive, rc)) {
+            struct timespec ts = {};
+            clock_gettime(CLOCK_MONOTONIC, &ts);
+            ALOGI("RE16_RECSTART stage=qbuf type=%d frame=%u idx=%d wasActive=%d prevMark=%d qbufRc=%d us=%llu",
+                    mStreamType, frameNumber, index, wasActive, prevMark, rc,
+                    (unsigned long long)ts.tv_sec * 1000000ull + (unsigned long long)(ts.tv_nsec / 1000));
+        }
         ALOGE("%s: Failed to Q new buffer to stream",__func__);
         return rc;
     }
 
     rc = mMemory.markFrameNumber((uint32_t)index, frameNumber);
+    if (talkman_recstart_diag_should_log_qbuf(&mRecStartDiag, wasActive, rc)) {
+        struct timespec ts = {};
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        ALOGI("RE16_RECSTART stage=qbuf type=%d frame=%u idx=%d wasActive=%d prevMark=%d qbufRc=%d us=%llu",
+                mStreamType, frameNumber, index, wasActive, prevMark, rc,
+                (unsigned long long)ts.tv_sec * 1000000ull + (unsigned long long)(ts.tv_nsec / 1000));
+    }
     return rc;
 }
 
@@ -932,6 +954,14 @@ void QCamera3RegularChannel::streamCbRoutine(
     ////Use below data to issue framework callback
     resultBuffer = (buffer_handle_t *)mMemory.getBufferHandle(frameIndex);
     resultFrameNumber = mMemory.getFrameNumber(frameIndex);
+    if (talkman_recstart_diag_should_log_cb(&mRecStartDiag, resultFrameNumber < 0)) {
+        struct timespec ts = {};
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        ALOGI("RE16_RECSTART stage=cb type=%d reqFrame=%d drvFrame=%u idx=%u badFrame=%d us=%llu",
+                mStreamType, resultFrameNumber, super_frame->bufs[0]->frame_idx,
+                frameIndex, resultFrameNumber < 0 ? 1 : 0,
+                (unsigned long long)ts.tv_sec * 1000000ull + (unsigned long long)(ts.tv_nsec / 1000));
+    }
     stream->logWineisBuffer(resultFrameNumber, *super_frame->bufs[0]);
     bool boosted = false;
     if (resultFrameNumber >= 0 && resultBuffer && mStreamType == CAM_STREAM_TYPE_PREVIEW &&

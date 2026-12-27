@@ -26,12 +26,15 @@ static uintptr_t get_block(uintptr_t parser,uint32_t id){
  uintptr_t out=0,dict=*(uint32_t *)(parser+0x10);
  if(FN(f3,0x446b4c)(dict,id,(uintptr_t)&out))return 0;return out;
 }
+#ifdef TEST_TONE
+#include "../original_tone_shadow.h"
+static struct tone_shadow *shadow;
+int drv_init(int front){front_mode=front;return 0;}
+#else
 #include "../../windows_awb/original_awb_engine.h"
 #include "../original_aec_engine.h"
 
 static struct original_aec_engine engine;
-static struct talkman_aec_request request;
-struct talkman_aec_reply reply_out;
 
 int drv_init(int front){
  front_mode=front;
@@ -41,6 +44,10 @@ int drv_init(int front){
  if(FN(f4,0x49b348)(parser,(uintptr_t)dcc,front?1388471u:DCC_SIZE,0))return 2;
  tuning_iq=get_block(parser,6);return tuning_iq?0:3;
 }
+
+#endif
+static struct talkman_aec_request request;
+struct talkman_aec_reply reply_out;
 
 /* Uniform scene: every BG cell mean `level`, BHIST single bin level/4 (same as the analysis probes). */
 static void scene(struct talkman_awb_request *q,unsigned level10,unsigned us,unsigned ag,unsigned dg){
@@ -55,6 +62,7 @@ static void scene(struct talkman_awb_request *q,unsigned level10,unsigned us,uns
  q->exposure_us=us;q->analog_q8=ag;q->digital_q8=dg;
 }
 
+#ifndef TEST_TONE
 /* stage 0: ordinary preview; still_limit!=0: still solver packet. Returns original_aec_frame status. */
 int drv_frame(const struct talkman_aec_limits *limits,unsigned seq,unsigned level,unsigned us,unsigned ag,unsigned dg,
  unsigned locked,unsigned still_limit){
@@ -70,3 +78,18 @@ int drv_frame(const struct talkman_aec_limits *limits,unsigned seq,unsigned leve
  return original_aec_frame(&engine,q,&reply_out,0,0,0);
 }
 uintptr_t drv_settings(void){return engine.wb.settings;}
+
+#else
+unsigned drv_tone(unsigned frame,unsigned level,unsigned row,unsigned version){
+ struct talkman_aec_request *q=&request;
+ memset(q,0,sizeof(*q));
+ q->profile=front_mode;q->session=0x10000;q->epoch=1;q->version=version;
+ q->program.version=2;q->program.coarse_lines=tone_axis[row].lines;
+ q->statistics.frame=frame;
+ scene(&q->statistics,level,10000,tone_axis[row].gain_q8,256);
+ memset(&reply_out,0,sizeof(reply_out));
+ original_tone_shadow_frame(&shadow,q,&reply_out);
+ return reply_out.reserved;
+}
+uintptr_t drv_shadow(void){return (uintptr_t)shadow;}
+#endif

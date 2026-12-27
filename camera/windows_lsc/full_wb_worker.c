@@ -6,6 +6,7 @@
 #include "front_colour_diag.h"
 #include <android/log.h>
 #include "original_color_math.h"
+#include "../talkman_camsched.h"
 static int calculate_full_lsc(const struct lsc_request *request,struct lsc_reply *reply,
  uint64_t temporal_stream,uint32_t awb_result_mode) {
  const int temporal=request->magic==LSC_TEMPORAL_MAGIC||request->magic==LSC_TEMPORAL_META_MAGIC;
@@ -43,7 +44,9 @@ static int calculate_full_lsc(const struct lsc_request *request,struct lsc_reply
  }
  history_stream[metadata]=0;
  /* 0x49f978 supplies -1 for each auxiliary score when neither upstream
-  * illuminant analysis is available. AWB+0x40 feeds the post-pass mode. */
+  * illuminant analysis is available. NOT 1:1 with Windows. The legacy
+  * wire field uses AWB+0x40 as a stage proxy. lscsched supplies stage 0
+  * for paired automatic updates (0x459132, 0x4d5760). */
  const int32_t absent=temporal?-1:0;
  if(FN(lsc_frame_fn,0x4d5420)(selected,lux,(uint32_t)cct,request->gain_q8,absent,absent,
                    (uintptr_t)empty_analysis,0,temporal,awb_result_mode,0))return 4;
@@ -87,6 +90,10 @@ int main(int argc,char **argv) {
  strcpy(address.sun_path,socket_path);umask(0007);unlink(socket_path);
  if(bind(server,(struct sockaddr *)&address,sizeof(address))||listen(server,2))return 69;
  printf("STOCK_LSC_READY sensor=%u realOwnerNVM reference=%ux%u logicalMesh=17x13 WindowsCCT=%u gainFallback; socket=%s\n",front_mode,front_mode?2600:5344,front_mode?1952:3744,proof.cct,socket_path);
+ /* NOT 1:1 with Windows: raise only the per-frame 3A thread after loader/selftest. */
+ const char *sched_name=front_mode?"talkman-stock-lscd-front":"talkman-stock-lscd-rear";
+ struct talkman_camsched_state camsched=TALKMAN_CAMSCHED_STATE_INIT;
+ (void)talkman_camsched_apply(&camsched,TALKMAN_CAMSCHED_ROLE_3A,"TalkmanWindowsLSC",sched_name);
  struct pollfd peers[9];memset(peers,0,sizeof(peers));
  peers[0]=(struct pollfd){server,POLLIN,0};
  for(unsigned i=1;i<9;++i)peers[i].fd=-1;
@@ -99,6 +106,7 @@ int main(int argc,char **argv) {
     if(!getsockopt(client,SOL_SOCKET,SO_PEERCRED,&peer,&length)&&(peer.uid==0||peer.uid==1006))
      for(unsigned i=1;i<9;++i)if(peers[i].fd<0){peers[i]=(struct pollfd){client,POLLIN,0};placed=1;break;}
     if(!placed)close(client);
+    else (void)talkman_camsched_sync(&camsched,TALKMAN_CAMSCHED_ROLE_3A,"TalkmanWindowsLSC",sched_name);
    }
   }
   for(unsigned i=1;i<9;++i)if(peers[i].fd>=0&&peers[i].revents) {

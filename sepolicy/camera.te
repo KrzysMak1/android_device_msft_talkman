@@ -5,6 +5,22 @@ type camera_exec, exec_type, vendor_file_type, file_type;
 
 init_daemon_domain(camera)
 
+# NOT 1:1 with Windows: AF memfd. Both endpoints are camera (self:fd
+# use in domain.te). tmpfs_domain supplies read/write/getattr/map.
+type camera_tmpfs, file_type;
+# NOT 1:1 with Windows. Private /dev tmpfs board. Only HAL creates/sizes v1.
+type talkman_frameboard, file_type;
+# mkdir in /dev itself: the platform gives vendor_init only device:dir { search mounton }.
+allow vendor_init device:dir { write add_name };
+allow vendor_init talkman_frameboard:dir create_dir_perms;
+allow { cameraserver camera talkman_arc } talkman_frameboard:dir { search open read lock };
+allow cameraserver talkman_frameboard:dir { write add_name };
+allow cameraserver talkman_frameboard:file { create setattr };
+allow { cameraserver camera } talkman_frameboard:file write;
+allow { cameraserver camera talkman_arc } talkman_frameboard:file { open getattr read map lock };
+tmpfs_domain(camera)
+allow camera camera_tmpfs:file { create open setattr };
+
 binder_use(camera)
 binder_call(camera, system_server)
 

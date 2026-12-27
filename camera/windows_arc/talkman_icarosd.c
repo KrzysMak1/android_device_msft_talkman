@@ -43,6 +43,7 @@
 #include "../sensor_ack/sensor_temperature.h"
 #include "../windows_aec/rear_still.h"
 #include "../windows_aec/fnf_stats.h"
+#include "../talkman_camsched.h"
 #include <sys/system_properties.h>
 #define LOG(...) __android_log_print(4,"TalkmanWindowsARC",__VA_ARGS__)
 #define ARC_EXE "/vendor/bin/talkman-icaros-arc"
@@ -166,16 +167,7 @@ static uint64_t now_us(void){struct timespec t;if(clock_gettime(CLOCK_MONOTONIC,
 /* Latest really forwarded original AWB result + gamma curve for this camera
  * (written by the original-AWB bridge). 0 on success. */
 static int read_3a(uint32_t camera,struct talkman_3a_live *out){
- int fd=open(TALKMAN_3A_LIVE_PATH,O_RDONLY|O_CLOEXEC);if(fd<0)return 1;
- struct stat st;if(fstat(fd,&st)||!S_ISREG(st.st_mode)||st.st_size!=1024){close(fd);return 2;}
- void *m=mmap(NULL,1024,PROT_READ,MAP_SHARED,fd,0);close(fd);if(m==MAP_FAILED)return 2;
- const struct talkman_3a_live *l=(const struct talkman_3a_live *)((const uint8_t *)m+512*camera);int rc=3;
- for(int i=0;i<20&&rc;i++){
-  uint32_t a=__atomic_load_n(&l->seq,__ATOMIC_ACQUIRE);if(a&1){usleep(200);continue;}
-  memcpy(out,l,sizeof(*out));__atomic_thread_fence(__ATOMIC_ACQUIRE);
-  if(__atomic_load_n(&l->seq,__ATOMIC_RELAXED)==a)rc=0;
- }
- munmap(m,1024);
+ int rc=talkman_3a_snapshot(camera,out);
  if(rc)return rc;
  if(out->magic!=TALKMAN_3A_LIVE_MAGIC||out->version!=1||out->profile!=camera||out->compact[112]>1)return 4;
  uint64_t n=now_us();if(n<out->time_us||n-out->time_us>5000000u)return 5;
@@ -756,7 +748,23 @@ static int arc_live_windows_lsc_fd(unsigned camera)
  return fd;
 }
 
+/* NOT 1:1 with Windows. The DNG reader is a separate executable, so do
+ * not advertise its capability based on the supervisor version alone. */
+static int dng_board_reader(void){
+ pid_t pid=fork();
+ if(pid<0)return 0;
+ if(!pid){execl(DNG_EXE,DNG_EXE,"--frameboard-v1",(char *)NULL);_exit(127);}
+ int status;
+ while(waitpid(pid,&status,0)<0)if(errno!=EINTR)return 0;
+ return WIFEXITED(status)&&WEXITSTATUS(status)==0;
+}
+
 int main(void){
+ /* NOT 1:1 with Windows: lower ARC render priority (nice +5, <= sched_upmigrate_min_nice=9)
+  * behind persist.vendor.camera.talkman.re16.camsched=1. Applied before stock exec and forks
+  * so every render helper and talkman-icaros-worker inherits it. */
+ struct talkman_camsched_state camsched=TALKMAN_CAMSCHED_STATE_INIT;
+ (void)talkman_camsched_apply(&camsched,TALKMAN_CAMSCHED_ROLE_RENDER,"TalkmanWindowsARC","talkman-icarosd");
  /* With the trial disabled, use the deployed v19 service byte for byte. */
  if(!(prop_on(FRONT_DNG_PROP)&&prop_on("persist.vendor.camera.talkman.re16.dngwin"))&&
     !prop_on(TALKMAN_TEMP_PROP)&&!prop_on(ARC_GAIN_PROP)&&!prop_on(ARC_DIAG_PROP)&&
@@ -766,6 +774,8 @@ int main(void){
   return 127;
  }
  signal(SIGPIPE,SIG_IGN);
+ int board_dng=fb_enabled()&&dng_board_reader();
+ int board_ready=0;
  /* One process per connection; parent reaps handlers and persistent worker via
   * SIGCHLD self-pipe + waitpid (no SIG_IGN, preventing PID-reuse races and
   * releasing parent-owned boost immediately if a handler dies). */
@@ -797,6 +807,8 @@ int main(void){
   LOG("RE16_ARC_HAL_LSC socket=%s errno=%d",hal_lsc>=0?"ready":"unavailable",hal_lsc>=0?0:errno);
  LOG("ARC_SERVICE_READY pid=%d socket=%s apps=%s arcworker=%d",getpid(),TALKMAN_ARC_SOCKET,apps>=0?"@talkman_arc":"none",prop_on(ARC_WORKER_PROP));
  for(;!g_daemon_stop;){
+  if(!board_ready&&fb_enabled())board_ready=fb_advertise(FB_ARC_READER)&&
+      (!board_dng||fb_advertise(FB_DNG_READER));
   struct pollfd pf[5]={{server,POLLIN,0},{apps,POLLIN,0},{hal_lsc,POLLIN,0},{g_wmgr.ready_fd,POLLIN,0},{g_sigchld_pipe[0],POLLIN,0}};
   if(!supervise){
    if(poll(pf,3,-1)<0){if(errno==EINTR)continue;return 70;}

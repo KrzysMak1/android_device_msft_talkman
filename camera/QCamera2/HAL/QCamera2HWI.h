@@ -590,6 +590,7 @@ private:
     pthread_t mLiveSnapshotThread;
     pthread_t mIntPicThread;
     bool mFlashNeeded;
+    bool mHillPhotoPending = false; // NOT 1:1 with Windows. m_ledStrobeLock
     int mFlashTargetRG = 0, mFlashTargetBG = 0;   // E7: ambient (R/G*256, B/G*256), 0 = unknown
 
     // led:flash_torch software strobe state. m_ledStrobeLock guards it: the

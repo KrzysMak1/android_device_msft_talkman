@@ -29,6 +29,8 @@ struct state {
  uint64_t original_lux_source_us,startup_registered_us;
  uint32_t original_lux_gain_q8,original_lux_frame,awb_result_mode;
  uint64_t temporal_stream;
+ uint64_t wb_epoch;
+ int schedule;
  int programmed_lux;
  unsigned reports;
  uint32_t last_programmed_gain;
@@ -99,6 +101,7 @@ void talkman_lsc_register(void *ctx,const void *chromatix_ptr) {
     const uint64_t observed=monotonic_us();
     if(observed>last_temporal_stream)last_temporal_stream=observed-1;
     s->temporal_stream=++last_temporal_stream;
+    s->schedule=prop("persist.vendor.camera.talkman.re16.lscsched");
     s->fingerprint=fingerprint;s->awb_valid=0;s->reports=0;
     const int front=fingerprint==0xcb872a85||fingerprint==0xa0973fbe;
     if(talkman_legacy_start(front))
@@ -122,7 +125,7 @@ int talkman_lsc_awb(void *ctx,void *data,update_fn original) {
   pthread_mutex_lock(&guard);struct state *s=find_context(ctx);uint32_t fp=s?s->fingerprint:0;uint64_t stream=s?s->temporal_stream:0;pthread_mutex_unlock(&guard);
   unsigned front=fp==0xcb872a85||fp==0xa0973fbe;uint32_t cct;memcpy(&cct,(uint8_t *)data+20,4);
   struct talkman_applied_wb applied={0};int direct=valid&&!talkman_awb_applied_lookup(front,0,gains,cct,&applied)&&applied.version==1&&cct>=1000&&cct<=20000;
-  float applied_lux=-1.0f;uint64_t lux_source_us=0;uint32_t lux_gain_q8=0,lux_frame=0,awb_result_mode=0;
+  float applied_lux=-1.0f;uint64_t lux_source_us=0,wb_epoch=0;uint32_t lux_gain_q8=0,lux_frame=0,awb_result_mode=0;
   if(direct&&prop("persist.vendor.camera.talkman.re16.lsclux")){
    struct talkman_applied_wb_full full;
    /* Require the completed, unskipped AWB result in the current epoch.
@@ -134,11 +137,13 @@ int talkman_lsc_awb(void *ctx,void *data,update_fn original) {
     if(isfinite(applied_lux)&&applied_lux>=0.0f){
      lux_source_us=full.source_us;lux_gain_q8=full.lsc_gain_q8;lux_frame=full.frame;
      memcpy(&awb_result_mode,full.original_output+0x40,sizeof(awb_result_mode));
+     if(!full.windows_mode)wb_epoch=full.epoch;
     }
    }
   }
   pthread_mutex_lock(&guard);s=find_context(ctx);
   int supported=0;
+  if(s&&stream&&s->temporal_stream==stream)s->wb_epoch=wb_epoch;
   /* Some manual-AE updates contain no AWB measurement (three zeroes).
    * Preserve the last measured WB until a new valid measurement arrives.
    * Chromatix registration resets the cache for a new sensor session.
@@ -213,6 +218,56 @@ int talkman_lsc_trigger(void *ctx,void *data,update_fn original) {
  int result=original(ctx,data);
  if(result)talkman_lsc_publish_metadata(ctx,data);
  return result;
+}
+/* WinCore 0x458f10, ordinary stage 0. An unskipped AWB result clears
+ * config+0x90 (0x4523ae), hence results+0xbf0 is zero (0x452b6a,
+ * 0x442eae). Six runs then up to twenty skips. NOT 1:1 with Windows.
+ * Count AWB frames instead of packs and restart on any changed input. */
+struct lsc_schedule {
+ uint64_t stream,epoch;
+ uint32_t frame,runs,skips;
+ struct lsc_request input;
+ struct lsc_reply hw,meta;
+};
+static struct lsc_schedule schedules[2];
+static pthread_mutex_t schedule_lock[2]={PTHREAD_MUTEX_INITIALIZER,PTHREAD_MUTEX_INITIALIZER};
+
+static int temporal_pair(unsigned front,const struct state *s,const struct lsc_request *request,
+ struct lsc_reply *hw,struct lsc_reply *meta) {
+ struct lsc_temporal_request filtered={.base=*request,.awb_result_mode=s->awb_result_mode,
+     .stream=s->temporal_stream};
+ if(!s->schedule)
+  return talkman_lsc_temporal_query(front,&filtered,hw,0)||
+         talkman_lsc_temporal_query(front,&filtered,meta,1);
+ struct lsc_schedule *p=schedules+front;
+ pthread_mutex_lock(schedule_lock+front);
+ const uint32_t frame=s->original_lux_frame;
+ int automatic=s->wb_epoch&&frame;
+ if(!automatic||p->stream!=s->temporal_stream||p->epoch!=s->wb_epoch||
+    (int32_t)(frame-p->frame)<0||memcmp(&p->input,request,sizeof(*request)))
+  p->runs=0;
+ if(p->runs&&(frame==p->frame||(p->runs>=6&&p->skips<20))){
+  if(frame!=p->frame)++p->skips;
+  p->frame=frame;
+  *hw=p->hw;*meta=p->meta;
+  pthread_mutex_unlock(schedule_lock+front);
+  return 0;
+ }
+ /* 0x442f4c -> 0x459132 supplies the 3A stage to 0x4d579c.
+  * 0x45911a stores a separate argument (result view +0x704). Assume stage 0
+  * only for the paired, automatic, non-flash route. */
+ if(automatic)filtered.awb_result_mode=0;
+ int failed=talkman_lsc_temporal_query(front,&filtered,hw,0)||
+            talkman_lsc_temporal_query(front,&filtered,meta,1);
+ if(!failed)for(unsigned i=0;i<4*221;++i)if(meta->gains[i]<1.f)automatic=0;
+ if(failed||!automatic)p->runs=0;
+ else {
+  p->stream=s->temporal_stream;p->epoch=s->wb_epoch;p->frame=frame;
+  p->input=*request;p->hw=*hw;p->meta=*meta;
+  p->skips=0;if(p->runs<6)++p->runs;
+ }
+ pthread_mutex_unlock(schedule_lock+front);
+ return failed;
 }
 __attribute__((visibility("default")))
 void talkman_lsc_pack(const float *native,void *command,pack_fn original) {
@@ -289,12 +344,12 @@ void talkman_lsc_pack(const float *native,void *command,pack_fn original) {
  }
  struct lsc_reply reply,metadata_reply;
  int temporal=use_lux&&snapshot.temporal_stream&&prop("persist.vendor.camera.talkman.re16.lsciir");
- if(temporal){
-  const struct lsc_temporal_request filtered={.base=request,.awb_result_mode=snapshot.awb_result_mode,
-      .stream=snapshot.temporal_stream};
-  if(talkman_lsc_temporal_query(front,&filtered,&reply,0)||
-     talkman_lsc_temporal_query(front,&filtered,&metadata_reply,1))temporal=0;
+ if(!temporal&&snapshot.schedule){
+  pthread_mutex_lock(schedule_lock+front);
+  schedules[front].runs=0;
+  pthread_mutex_unlock(schedule_lock+front);
  }
+ if(temporal&&temporal_pair(front,&snapshot,&request,&reply,&metadata_reply))temporal=0;
  if(!temporal&&(talkman_lsc_query_sensor(front,&request,&reply)||
     talkman_lsc_metadata_query(front,&request,&metadata_reply))){original(native,command);return;}
  for(unsigned i=0;i<4*221;++i)if(metadata_reply.gains[i]<1.f){original(native,command);return;}
@@ -329,9 +384,11 @@ void talkman_lsc_pack(const float *native,void *command,pack_fn original) {
   memcpy(rec.gains,metadata_reply.gains,sizeof(rec.gains));
   rec.checksum=talkman_win_lsc_live_checksum(&rec);
   pthread_mutex_lock(&live_lock);
-  if(live_fds[front]<0)
+  /* NOT 1:1 with Windows. Keep the ISP acceptance and checksum gates. */
+  int board=fb_publish(front,FB_LSC,rec.frame,0,snapshot.original_lux_source_us,&rec,sizeof(rec));
+  if(!board&&live_fds[front]<0)
    live_fds[front]=open(talkman_win_lsc_live_path(front),O_WRONLY|O_CREAT|O_TRUNC|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC,0644);
-  if(live_fds[front]>=0&&pwrite(live_fds[front],&rec,sizeof(rec),0)!=(ssize_t)sizeof(rec)){
+  if(!board&&live_fds[front]>=0&&pwrite(live_fds[front],&rec,sizeof(rec),0)!=(ssize_t)sizeof(rec)){
    close(live_fds[front]);live_fds[front]=-1;
   }
   pthread_mutex_unlock(&live_lock);

@@ -16,13 +16,15 @@ HEAP_SIZE = 0x10000000
 NM = os.environ.get('NM', 'llvm-nm-18')
 
 
-def build(out):
+def build(out, tone_axis_dir=None):
     cc = ['clang', '--target=armv7a-linux-gnueabihf', '-mthumb', '-mcpu=cortex-a15', '-mfloat-abi=softfp',
           '-mfpu=neon', '-O1', '-ffreestanding', '-fno-builtin', '-fno-pic', '-nostdlibinc',
           '-isystem', str(HERE / 'armstubs'), '-I', str(out), '-Wall', '-Wextra', '-Wno-unused-parameter', '-Wno-unused-function',
           '-Wno-unused-variable', '-Wno-int-to-pointer-cast', '-Wno-pointer-to-int-cast']
     obj, elf, stubs = out / 'driver.o', out / 'driver.elf', out / 'stubs.s'
-    if not (HERE.parent / 'tone_axis.h').exists():
+    if tone_axis_dir:
+        cc += ['-I', tone_axis_dir, '-DTEST_TONE']
+    elif not (HERE.parent / 'tone_axis.h').exists():
         # Generated, unpublished table (tone shadow diagnostics only): a one-row stand-in.
         (out / 'tone_axis.h').write_text('static const struct tone_row tone_axis[] = {{256, 1}};\n')
     subprocess.run(cc + ['-c', str(HERE / 'engine_driver.c'), '-o', str(obj)], check=True)
@@ -54,10 +56,10 @@ def synthetic_nvm(front):
 
 
 class Host:
-    def __init__(self, front, props=None, workdir=None):
+    def __init__(self, front, props=None, workdir=None, tone_axis_dir=None):
         self.front, self.props, self.logs = front, dict(props or {}), []
         self.tmp = pathlib.Path(workdir or tempfile.mkdtemp(prefix='tkaec-'))
-        elf, und = build(self.tmp)
+        elf, und = build(self.tmp, tone_axis_dir)
         u = self.u = Uc(UC_ARCH_ARM, UC_MODE_ARM)
         u.ctl_set_cpu_model(UC_CPU_ARM_CORTEX_A15)
         cpacr = u.reg_read(UC_ARM_REG_CP_REG, (15, 0, 0, 1, 0, 0, 2))  # enable cp10/cp11

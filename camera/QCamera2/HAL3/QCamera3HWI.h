@@ -39,6 +39,7 @@
 #include "QCamera3Channel.h"
 #include "TalkmanWineisHal.h"
 #include "QCamera3CropRegionMapper.h"
+#include "talkman_recstart_diag.h"
 
 #include <hardware/power.h>
 
@@ -287,6 +288,7 @@ private:
     metadata_buffer_t* mParameters;
     metadata_buffer_t* mPrevParameters;
     bool m_bIsVideo;
+    int64_t mHillRequiredNs = 0; // NOT 1:1 with Windows. Recent native AUTO decision.
     bool m_bIs4KVideo;
     bool m_bEisSupportedSize;
     bool m_bEisEnable;
@@ -371,6 +373,7 @@ private:
     pthread_cond_t mRescueDone = PTHREAD_COND_INITIALIZER;
     uint64_t mRescueActivityUs = 0;        // last request, image buffer or finished request
     int64_t mRescueFrameNs = 0;            // longer of exposure and frame duration, last settings
+    struct talkman_recstart_diag mRecStartDiag = {};
     int32_t mCurrentRequestId;
     cam_stream_size_info_t mStreamConfigInfo;
 

@@ -7,6 +7,7 @@
 #include <time.h>
 
 #define AF_POSTURE_PROPERTY "persist.camera.talkman.afposture"
+#define AF_POSTURE_KEEP_PROPERTY "persist.camera.talkman.posturekeep"
 #define AF_POSTURE_STALE_US 150000u
 #define AF_POSTURE_LOST_US 250000u
 
@@ -83,6 +84,7 @@ extern "C" {
 /* Refresh the subscription lease and copy the newest sample without Binder I/O. */
 void af_posture_read(struct af_posture_sample *sample);
 void af_posture_stop(void);
+void af_posture_shutdown(void);
 #ifdef __cplusplus
 }
 #endif

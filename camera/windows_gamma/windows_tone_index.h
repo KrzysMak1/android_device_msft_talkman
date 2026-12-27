@@ -44,6 +44,7 @@ static inline int tone_same_result(const struct windows_tone_sample *a,
         a->count == b->count && a->settled == b->settled;
 }
 
+uint64_t talkman_tone_components(unsigned profile);
 int talkman_tone_sample(unsigned profile, uint32_t session, const struct tone_aec *aec,
                         uint64_t now, struct windows_tone_sample *out);
 

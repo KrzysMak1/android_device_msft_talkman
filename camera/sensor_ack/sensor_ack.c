@@ -367,9 +367,13 @@ void talkman_dng_pix_v1(uint32_t frame,uint64_t epoch_us)
   }
  }
  if(sof_count&&camera>=0){
+  /* NOT 1:1 with Windows. PIX epoch is not the RAW sensor timestamp. */
+  unsigned k=0;
+  while(k<sof_count&&fb_publish(camera,FB_SOF,sof_entries[k].latched_frame,
+        0,epoch_us,&sof_entries[k],sizeof(sof_entries[k])))++k;
   int *sfd=sof_files+camera;
-  if(*sfd<0)*sfd=open(arc_sof_ack_path(camera),O_WRONLY|O_CREAT|O_TRUNC|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC,0644);
-  for(unsigned k=0;k<sof_count&&*sfd>=0;++k){
+  if(k<sof_count&&*sfd<0)*sfd=open(arc_sof_ack_path(camera),O_WRONLY|O_CREAT|O_TRUNC|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC,0644);
+  for(;k<sof_count&&*sfd>=0;++k){
    off_t off=(off_t)(sof_entries[k].latched_frame%ARC_SOF_ACK_SLOTS)*(off_t)sizeof(sof_entries[k]);
    if(pwrite(*sfd,&sof_entries[k],sizeof(sof_entries[k]),off)!=(ssize_t)sizeof(sof_entries[k])){
     close(*sfd);*sfd=-1;

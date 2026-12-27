@@ -10,6 +10,7 @@
 #include <fcntl.h>
 #include <dlfcn.h>
 #include <pthread.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <sys/uio.h>
@@ -19,6 +20,7 @@
 #include <android/log.h>
 #include <linux/videodev2.h>
 #include "af_protocol.h"
+#include "af_exchange_io.h"
 #include "af_geometry.h"
 #include "af_zoom.h"
 #include "af_pdaf_wire.h"
@@ -67,7 +69,7 @@ struct af_live {
  /* RE16 B2/B3: frames spent waiting in phase 2 (restored donor config not yet
   * echoed by a BF frame), last logged begin() refusal, single-AF ROI fallback. */
  struct af_restore_sof_progress restore_sof;
- uint32_t restore_wait;int restore_wait_off,restore_quiet;char refusal[28];char refusal_logged[28];int roi_fallback;
+ uint32_t restore_wait;int restore_wait_off,restore_quiet,restore_failure_emitted;char refusal[28];char refusal_logged[28];int roi_fallback;
  /* roi_why: why the last ROI request was rejected (0 none, 1 kind/count, 2 outside the sensor).
   * cfg_stale/stale_cfg: donor config restored by a timed-out restore (not refreshed since);
   * wait_timeouts/caf_off: consecutive restore timeouts, Windows CAF disabled for the session. */
@@ -75,6 +77,11 @@ struct af_live {
  unsigned pd_grid_misses;
  /* X1: this exchange's face rectangle (sensor pixels) and face window, plus log state. */
  uint32_t face_rect[4];int face_window,face_logged;
+ /* NOT 1:1 with Windows: transport-loss classification and bounded single restart
+  * budget for an active tap or locked CAF trigger (persist.camera.talkman.afretry). */
+ int last_exchange_transport,trigger_restarts;
+ struct talkman_shm channel;
+ int lost_channel;
 };
 static struct af_live slots[4];
 static void (*pack)(void *,void *);static void (*focus_status)(void *,int,int);
@@ -96,6 +103,14 @@ static int af_resume_enabled(const struct af_live *s){
 }
 static int af_regions_enabled(void){return af_opt_in("persist.camera.talkman.afregions");}
 static int af_video_enabled(void){return af_opt_in("persist.camera.talkman.afvideocaf");}
+/* NOT 1:1 with Windows: bounded transport-error restart of an active trigger. */
+#define AF_RETRY_MIN_REMAIN_US 1500000u
+static int af_retry_enabled(void){return af_opt_in("persist.camera.talkman.afretry");}
+static int af_retry_has_budget(const struct af_live *s,uint64_t now){
+ if(s->deadline&&(now>=s->deadline||s->deadline-now<AF_RETRY_MIN_REMAIN_US))return 0;
+ if(s->search_deadline&&(now>=s->search_deadline||s->search_deadline-now<AF_RETRY_MIN_REMAIN_US))return 0;
+ return s->deadline!=0||s->search_deadline!=0;
+}
 /* Kill-switch props (default ON, "0" disables): unambiguous bug fixes.
  *  afreadout    restore the Windows session when the sensor readout changes
  *               even without native modes (RE16 B2a)
@@ -216,7 +231,10 @@ static int utilities(void){
  pack=dlsym(h,"af_util_pack_output");focus_status=dlsym(h,"af_util_update_focus_status");dlclose(h);
  return pack&&focus_status;
 }
-static void disconnect_worker(struct af_live *s){if(s->fd>=0)close(s->fd);s->fd=-1;}
+static void disconnect_worker(struct af_live *s){
+ talkman_shm_close(&s->channel);
+ if(s->fd>=0)close(s->fd);s->fd=-1;
+}
 static void native_gain_snapshot(struct talkman_gain_snapshot *snapshot){
  memset(snapshot,0,sizeof(*snapshot));
  void *h=dlopen("/vendor/lib/libmmcamera_mot_imx230_longexp.so",RTLD_NOW|RTLD_LOCAL|RTLD_NOLOAD);if(!h)return;
@@ -233,15 +251,28 @@ static int native_sensor_flag(const char *symbol)
  return installed;
 }
 static int exchange(struct af_live *s,struct af_request *q,struct af_reply *r){
+ s->last_exchange_transport=0;
+ if(s->lost_channel){
+  s->lost_channel=0;
+  if(q->command!=1){s->last_exchange_transport=1;return -3;}
+ }
  s->face_window=0;
  memset(s->face_rect,0,sizeof(s->face_rect));
- if(s->fd<0){
-  int fd=socket(AF_UNIX,SOCK_SEQPACKET|SOCK_CLOEXEC,0);if(fd<0)return -1;
+ /* NOT 1:1 with Windows: negotiate only on a fresh socket, before any AF
+  * command. Stage 1 closes on an unknown size, so reconnect once there. */
+ for(int attempt=0;s->fd<0;++attempt){
+  int fd=socket(AF_UNIX,SOCK_SEQPACKET|SOCK_CLOEXEC,0);if(fd<0){s->last_exchange_transport=1;return -1;}
   struct timeval t={0,100000};setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&t,sizeof(t));setsockopt(fd,SOL_SOCKET,SO_SNDTIMEO,&t,sizeof(t));
   struct sockaddr_un a={.sun_family=AF_UNIX};strcpy(a.sun_path,AF_SOCKET);
   struct ucred peer;socklen_t length=sizeof(peer);
-  if(connect(fd,(void *)&a,sizeof(a))||getsockopt(fd,SOL_SOCKET,SO_PEERCRED,&peer,&length)||peer.uid!=1006){close(fd);return -2;}
+  if(connect(fd,(void *)&a,sizeof(a))||getsockopt(fd,SOL_SOCKET,SO_PEERCRED,&peer,&length)||peer.uid!=1006){close(fd);s->last_exchange_transport=1;return -2;}
   s->fd=fd;
+  if(!attempt&&af_opt_in("persist.camera.talkman.afshm")){
+   int rc=talkman_shm_offer(&s->channel,fd,sizeof(struct af_rgb_request)+sizeof(struct af_pd_sample));
+   LOG("RE16_AF_SHM result=%d",rc);
+   if(rc)disconnect_worker(s);
+   if(rc<0){s->last_exchange_transport=1;return -2;}
+  }
  }
  q->magic=TALKMAN_AF_MAGIC;q->version=TALKMAN_AF_VERSION;q->sequence=++s->sequence;
  q->physical=s->physical;q->viewport[2]=q->viewport[3]=1;q->zoom=1;
@@ -328,7 +359,8 @@ static int exchange(struct af_live *s,struct af_request *q,struct af_reply *r){
  int rgb=q->command==2&&s->rgb_wire&&s->rgb_wire->rgb.frame==q->frame;
  if(rgb){s->rgb_wire->base=*q;s->rgb_wire->base.version=TALKMAN_AF_RGB_VERSION;wire=s->rgb_wire;wire_bytes=sizeof(*s->rgb_wire);reply=&full;reply_bytes=sizeof(full);}
  struct af_pd_sample phase;
- ssize_t sent;
+ struct af_exchange_io io;
+ int transport;
  const int rdi=q->command==2&&af_pd_rdi_enabled();
  const unsigned width=get32(s->object,0x3b64),height=get32(s->object,0x3b60);
  const int pd_win=af_pd_win_enabled();
@@ -340,16 +372,13 @@ static int exchange(struct af_live *s,struct af_request *q,struct af_reply *r){
    layout=pd_win?AF_PD_LAYOUT_FULL_WIN_4992:AF_PD_LAYOUT_FULL; /* v25 mode 0, AF sees the cropped CAMIF view. */
  }
  const int pd_layout_ok=layout==AF_PD_LAYOUT_WIDE||(rdi&&layout!=AF_PD_LAYOUT_LEGACY);
- if(q->command==2&&!q->busy&&pd_layout_ok&&
-    af_pd_enabled()&&af_measure_attach_pd(s,q->frame,rdi?layout:AF_PD_LAYOUT_LEGACY,&phase)){
+ const int pd=q->command==2&&!q->busy&&pd_layout_ok&&
+    af_pd_enabled()&&af_measure_attach_pd(s,q->frame,rdi?layout:AF_PD_LAYOUT_LEGACY,&phase);
+ if(pd){
   s->pd_grid_misses=0;
   /* The normalized Clark position is only a contrast AF seed. An
    * acknowledged DAC plus the existing frame gate is required for phase. */
   phase.motor=s->pd_motor&&s->frame_gate&&s->physical_ack;
-  struct iovec iov[]={{(void *)wire,wire_bytes},{&phase,sizeof(phase)}};
-  struct msghdr message={.msg_iov=iov,.msg_iovlen=2};
-  sent=sendmsg(s->fd,&message,MSG_NOSIGNAL);
-  wire_bytes+=sizeof(phase);
  }else{
   if(q->command==2&&!q->busy&&af_pd_enabled()&&af_pd_property("persist.camera.talkman.pdafgrid")){
    const unsigned misses=++s->pd_grid_misses;
@@ -360,17 +389,24 @@ static int exchange(struct af_live *s,struct af_request *q,struct af_reply *r){
         q->frame,(unsigned)layout,rdi,af_pd_orient_mode(),pd_reports,width,height,reason);
    }
   }
-  sent=send(s->fd,wire,wire_bytes,MSG_NOSIGNAL);
  }
- if(sent!=(ssize_t)wire_bytes||recv(s->fd,reply,reply_bytes,MSG_TRUNC)!=(ssize_t)reply_bytes){disconnect_worker(s);return -3;}
+ transport=af_exchange_request(s->fd,&s->channel,q->sequence,wire,&wire_bytes,
+     &phase,pd?sizeof(phase):0,reply,reply_bytes,&io);
+ if(transport||io.send_interrupted||io.receive_interrupted){
+  LOG("RE16_AF_IO frame=%u seq=%u result=%d tx=%zd/%zu txErrno=%d txEINTR=%u rxAttempted=%d rx=%zd/%zu rxErrno=%d rxEINTR=%u",
+      q->frame,q->sequence,transport,io.sent,wire_bytes,io.send_error,io.send_interrupted,
+      io.receive_attempted,io.received,reply_bytes,io.receive_error,io.receive_interrupted);
+ }
+ if(transport){s->last_exchange_transport=1;disconnect_worker(s);return -3;}
  if(rgb){*r=full.base;
   if(full.version!=TALKMAN_AF_RGB_VERSION||full.source_frame!=q->frame||full.identity!=s->rgb_wire->rgb.identity||full.h!=64||full.v!=48){disconnect_worker(s);return -6;}
   if(s->rgb_reports++<8)LOG("ORIGINAL_AF_RGB frame=%u sourceFrame=%u identity=%08x grid=%ux%u normalizedFnv=%08x producer=completed-ISP44-BG converter=original493368 sameFrame=true",q->frame,full.source_frame,full.identity,full.h,full.v,full.normalized_fnv);
  }
  if(r->magic!=q->magic||r->sequence!=q->sequence||r->frame!=q->frame){
-  disconnect_worker(s);return -3;
+  LOG("RE16_AF_IO_REPLY_MISMATCH frame=%u seq=%u",q->frame,q->sequence);
+  s->last_exchange_transport=1;disconnect_worker(s);return -3;
  }
- if(r->status){disconnect_worker(s);return r->status==TALKMAN_AF_POSTURE_LOST?-7:-3;}
+ if(r->status){LOG("RE16_AF_IO_WORKER_STATUS frame=%u seq=%u status=%u",q->frame,q->sequence,r->status);disconnect_worker(s);return r->status==TALKMAN_AF_POSTURE_LOST?-7:-3;}
  if((q->flags&64u)&&r->lux_valid!=1u){disconnect_worker(s);return -5;}
  if(r->lux_valid&&s->lux_reports<8){
   LOG("ORIGINAL_AF_LUX frame=%u lux=%u exposureGainUs=%u histogram=exact-BF-frame exposure=latest-AEC-register-program math=original-Windows-global-AWB",q->frame,r->lux_level,q->reserved[0]);++s->lux_reports;
@@ -405,15 +441,30 @@ static void af_preview_feedback(struct af_live *s,uint32_t frame,unsigned status
 static void reset_restore_sof(struct af_live *s){
  af_restore_sof_reset(&s->restore_sof,get32(s->object,0x5984));
 }
-static void restore(struct af_live *s,void *out,const char *reason,uint32_t frame){
+static void restore_with_result(struct af_live *s,void *out,const char *reason,uint32_t frame,int complete_failure){
  af_preview_feedback(s,0,0);
- s->restore_quiet=af_resume_enabled(s);
+ /* A rejected active trigger gets one terminal result. Later BF handover
+  * output, including a fresh donor readout while waiting, is not a second
+  * completion of that same trigger. Ordinary restore policy is unchanged. */
+ s->restore_failure_emitted=complete_failure||(s->phase==2&&s->restore_failure_emitted);
+ s->restore_quiet=af_resume_enabled(s)||s->restore_failure_emitted;
  s->restore_wait=0;reset_restore_sof(s);s->roi_fallback=0;s->pd_grid_misses=0;s->restore_wait_off=!af_default_on("persist.camera.talkman.afrestorewait");
  if(s->caf){s->caf_hold=now_us()+2000000u;s->caf=0;s->caf_locked=0;s->caf_terminal=0;}
- s->pending_terminal=0;
+ s->pending_terminal=0;s->trigger_restarts=0;
  disconnect_worker(s);s->physical_ack=0;s->phase=2;s->frames=s->invalid_frames=0;clear_output(s,out,frame);
  memcpy(s->object+0x3c18,s->backup,0xf8);uint32_t gen=frame?frame:1;put32(s->object,0x3c18,gen);
- publish_restore(s,out);LOG("RESTORE_NATIVE frame=%u reason=%s generation=%u",frame,reason,gen);
+ if(complete_failure){
+  config_output(s);publish(s,out,2);
+  LOG("RE16_AF_TRIGGER_FAILED frame=%u reason=%s",frame,reason);
+ }else publish_restore(s,out);
+ LOG("RESTORE_NATIVE frame=%u reason=%s generation=%u",frame,reason,gen);
+}
+static void restore(struct af_live *s,void *out,const char *reason,uint32_t frame){
+ restore_with_result(s,out,reason,frame,0);
+}
+static void restore_rejected_exchange(struct af_live *s,void *out,const char *reason,uint32_t frame){
+ const int complete_failure=s->phase==1&&(!s->caf||s->caf_locked);
+ restore_with_result(s,out,reason,frame,complete_failure);
 }
 static void restore_wait_timeout(struct af_live *s){
  /* 0x3c18 still holds the donor config that never matched: remember it so
@@ -467,7 +518,7 @@ static void begin_refused(struct af_live *s,int caf,const char *why){
      caf?"continuous":"single",why,get32(s->object,0x3d5c),s->owned,s->full,s->cropped,s->roi_ok,s->roi_active,
      s->roi.x,s->roi.y,s->roi.width,s->roi.height,get32(s->object,0x3b64),get32(s->object,0x3b60));
 }
-static int begin(struct af_live *s,void *out,int caf){
+static int begin_session(struct af_live *s,void *out,int caf,int restart,int keep_locked,uint32_t restart_frame){
  const char *why=!utilities()?"utilities":!s->owned?"not-owned":!af_view_supported(s)?"viewport":
   !af_roi_supported(s)?(s->roi_ok?"extended-roi-disabled":s->roi_why==1?"roi-invalid-request":"roi-outside-sensor"):
   get32(s->object,0x3d5c)!=(caf?3u:2u)?"mode":(caf&&s->caf_off)?"caf-disabled-after-timeouts":NULL;
@@ -499,11 +550,19 @@ static int begin(struct af_live *s,void *out,int caf){
  if(!s->physical||(s->native_modes&&!s->physical_ack))
   s->physical=s->native_modes?
       talkman_af_dac_from_index(index):talkman_af_range_dac_from_index_legacy(index);
+ uint32_t req_frame=get32(s->object,0x5984);
+ if(restart&&af_frame_after(restart_frame,req_frame))req_frame=restart_frame;
  struct af_request q={.command=1,.mode=caf?1u:0u,
-  .controls=caf?af_caf_controls(s->runmode,af_video_enabled()):0u};struct af_reply r={0};q.frame=get32(s->object,0x5984);
- const int dark=af_dark_preview(af_opt_in(AF_DARK_PROP),caf,s->runmode,s->roi_active,0);
+  .controls=caf?af_caf_controls(s->runmode,af_video_enabled()):0u};struct af_reply r={0};q.frame=req_frame;
+ const int dark=af_dark_preview(af_opt_in(AF_DARK_PROP),caf,s->runmode,s->roi_active,keep_locked);
  if(dark)q.flags|=AF_DARK_NO_SWEEP;
- const int rc=exchange(s,&q,&r);
+ const int was_connected=s->fd>=0;
+ int rc=exchange(s,&q,&r);
+ /* NOT 1:1 with Windows: reconnect once if begin() hit a dead fd kept from a prior session. */
+ if(rc&&!restart&&was_connected&&s->last_exchange_transport&&af_retry_enabled()){
+  memset(&r,0,sizeof(r));
+  rc=exchange(s,&q,&r);
+ }
  if(rc){char why[28];snprintf(why,sizeof(why),"worker-exchange-%d",rc);begin_refused(s,caf,why);return 0;}
  struct af_geometry g;
  /* Single AF after a tap: the command-1 reply is the engine's default
@@ -522,9 +581,16 @@ static int begin(struct af_live *s,void *out,int caf){
  if(af_live_geometry(s,&r,&g,q.frame?q.frame:1)){begin_refused(s,caf,"geometry");disconnect_worker(s);return 0;}
  s->refusal[0]=0;s->refusal_logged[0]=0;
  if(!s->phase||s->phase==2)memcpy(s->backup,s->object+0x3c18,0xf8);
- s->geometry=g;s->phase=1;s->frames=s->invalid_frames=0;s->last_frame=0;s->last_status=~0u;s->pd_grid_misses=0;
+ const uint64_t old_deadline=s->deadline,old_search_deadline=s->search_deadline;
+ s->geometry=g;s->phase=1;s->restore_failure_emitted=0;s->frames=s->invalid_frames=0;
+ s->last_frame=restart?restart_frame:0;s->last_status=~0u;s->pd_grid_misses=0;
  uint64_t start=now_us();s->deadline=start+6000000u;s->search_deadline=caf?0:start+20000000u;
- s->caf=caf;s->caf_locked=0;s->caf_terminal=0;
+ if(restart){
+  if(old_deadline&&old_deadline<s->deadline)s->deadline=old_deadline;
+  if(!caf&&old_search_deadline&&old_search_deadline<s->search_deadline)s->search_deadline=old_search_deadline;
+  s->trigger_restarts=1;
+ }else s->trigger_restarts=0;
+ s->caf=caf;s->caf_locked=caf&&keep_locked;s->caf_terminal=0;
  s->dark_preview=dark;s->dark_gate=(struct af_dark_gate){0};
  if(dark)LOG("RE16_AF_AE_DARK frame=%u preview=1 sweep=0",q.frame);
  /* Both opt-in (default off) so each can be A/B tested; single AF never sets them. */
@@ -538,14 +604,21 @@ static int begin(struct af_live *s,void *out,int caf){
  s->windows_hpf=!strcmp(hpf,"1");
  if(s->windows_hpf)LOG("ORIGINAL_AF_BF_HPF generation=%u windows22=1 donorThresholds=1",g.generation);
  clear_output(s,out,q.frame);af_geometry_config(&g,s->object+0x3c18);config_output(s);
- if(move(s,&r,q.frame)){restore(s,out,"initial-actuator-ACK",q.frame);return 1;}
+ if(move(s,&r,q.frame)){
+  if(restart)restore_with_result(s,out,"initial-actuator-ACK",q.frame,1);
+  else restore(s,out,"initial-actuator-ACK",q.frame);
+  return 1;
+ }
  publish(s,out,3);
  if(s->win_bf)LOG("RE16_AF_WINBF frame=%u zoom=%.4f window=%.6f/%.6f/%.6f/%.6f",
      q.frame,q.zoom,r.window[0],r.window[1],r.window[2],r.window[3]);
  if(touched)LOG("ORIGINAL_AF_TOUCH_WINDOW mode=single window=%.4f/%.4f/%.4f/%.4f",touch[0],touch[1],touch[2],touch[3]);
  if(s->roi_extended)LOG("ORIGINAL_AF_EXTENDED_ROI crop=%d rect=%u/%u/%u/%u",s->cropped,s->roi.x,s->roi.y,s->roi.width,s->roi.height);
+ if(restart)LOG("RE16_AF_RESTART mode=%s locked=%d frame=%u generation=%u physical=%u",
+     caf?"continuous":"single",s->caf_locked,q.frame,g.generation,s->physical);
  LOG("ORIGINAL_AF_BEGIN mode=%s controls=%u frame=%u physical=%u ROI=%u/%u/%u/%u grid=%ux%u pixels=%u generation=%u touch=%d requested=%u/%u/%u/%u aux=measured-global-histogram-when-matched",caf?"continuous":"single",caf?q.controls:1u,q.frame,s->physical,g.left,g.top,g.width,g.height,g.h,g.v,g.pixels,g.generation,s->roi_active,s->roi.x,s->roi.y,s->roi.width,s->roi.height);return 1;
 }
+static int begin(struct af_live *s,void *out,int caf){return begin_session(s,out,caf,0,0,0);}
 __attribute__((visibility("default")))
 int talkman_af_set(void *parameter,void *out,void *obj,set_fn original){
  if(!parameter||!out||!obj)return original(parameter,out,obj);
@@ -691,14 +764,14 @@ int talkman_af_set(void *parameter,void *out,void *obj,set_fn original){
    * resumes the same original state machine (no reconstruction). */
   int lock=get32(parameter,8)!=0;
   if(!lock&&s->phase==3){s->phase=1;s->deadline=now_us()+6000000u;s->last_status=~0u;}
-  if(lock!=s->caf_locked)LOG("ORIGINAL_CAF_LOCK value=%d terminal=%u phase=%d",lock,s->caf_terminal,s->phase);
+  if(lock!=s->caf_locked){s->trigger_restarts=0;LOG("ORIGINAL_CAF_LOCK value=%d terminal=%u phase=%d",lock,s->caf_terminal,s->phase);}
   if(lock)af_preview_feedback(s,0,0);
   s->caf_locked=lock;
  }
  if(s&&type==6&&s->caf&&(s->phase==1||s->phase==3)){
   /* Camera1 autoFocus() in continuous mode: lock after the current original
    * decision, like the Camera2 CAF trigger; cancel(11) returns to native. */
-  if(!s->caf_locked)LOG("ORIGINAL_CAF_LOCK value=1 source=autoFocus terminal=%u phase=%d",s->caf_terminal,s->phase);
+  if(!s->caf_locked){s->trigger_restarts=0;LOG("ORIGINAL_CAF_LOCK value=1 source=autoFocus terminal=%u phase=%d",s->caf_terminal,s->phase);}
   af_preview_feedback(s,0,0);
   s->caf_locked=1;
  }
@@ -835,6 +908,14 @@ void talkman_af_process_live(void *stats,void *out,void *obj,process_fn original
  }
  if(!enabled()||!af_view_supported(s)||!af_roi_supported(s)||(s->caf&&!caf_enabled())){restore(s,out,"disabled",frame);pthread_mutex_unlock(&guard);return;}
  if(s->phase==3){
+  /* NOT 1:1 with Windows: reap a dead idle worker on preview progress.
+   * Resuming locked CAF must not send command 2 to an unreset engine. */
+  if(s->channel.slot){
+   struct pollfd p={.fd=s->fd};
+   if(poll(&p,1,0)>0&&(p.revents&(POLLHUP|POLLERR|POLLNVAL))){
+    disconnect_worker(s);s->lost_channel=1;
+   }
+  }
   /* Keep the real terminal state without re-announcing completion on every
    * BF frame. The donor forces its done flag for statuses1/2 even when its
    * third argument is zero. Repeated old completions can be paired with a
@@ -898,7 +979,19 @@ void talkman_af_process_live(void *stats,void *out,void *obj,process_fn original
    const struct tkd_af_reject reject={exchanged,r.status,r.input_accepted,s->physical};
    tkd_write(&gAfDiag,TKD_AF_REJECT,frame,&reject,sizeof(reject),NULL,0);
   }
-  restore(s,out,exchanged==-7?"posture-source-lost":"original-worker-input",frame);
+  /* NOT 1:1 with Windows: bounded single restart on transport loss for an active
+   * tap or locked CAF trigger when >= 1.5 s of its deadline remain. */
+  const int active_trigger=s->phase==1&&(!s->caf||s->caf_locked);
+  if(af_retry_enabled()&&active_trigger&&exchanged&&s->last_exchange_transport&&!r.status&&
+     !s->trigger_restarts&&af_retry_has_budget(s,now_us())){
+   disconnect_worker(s);
+   if(begin_session(s,out,s->caf,1,s->caf_locked,frame)){
+    pthread_mutex_unlock(&guard);return;
+   }
+   LOG("RE16_AF_RESTART_FAILED mode=%s frame=%u refusal=%s",
+       s->caf?"continuous":"single",frame,s->refusal);
+  }
+  restore_rejected_exchange(s,out,exchanged==-7?"posture-source-lost":"original-worker-input",frame);
   pthread_mutex_unlock(&guard);return;
  }
  /* A valid settled input is forward progress. Slow real exposure plus a

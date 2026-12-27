@@ -58,6 +58,11 @@ constexpr int kLegacyClickMs = 20;
 // The clock drops the fraction of a millisecond; without this a callback could
 // come just before the requested time, which VTS rejects.
 constexpr int kCallbackSlackMs = 1;
+// Extra kernel timer headroom while VMAX is at overdrive (safebrake mode;
+// NOT 1:1 with Windows, which drives PMIC registers directly in kernel).
+// Keeps qpnp-haptic's hrtimer from expiring and braking at kOverdriveMv
+// before the HAL thread restores the normal VMAX level.
+constexpr int kSafeBrakeGuardMs = 50;
 
 constexpr int kFullAmplitude = 255;
 
@@ -66,6 +71,7 @@ struct Config {
     int kickMs = 20;        // overdrive at the start from rest, 0 = off
     int minPulseMs = 20;    // shortest pulse of an on() request, 0 = off
     int effectScalePct = 100;
+    bool safeBrake = false; // persist.vendor.vibrator.talkman.safebrake
 };
 
 // getter returns the property value, or an empty string if it is not set.
@@ -178,7 +184,7 @@ class Core {
     Callback runDueLocked(int64_t now);
     bool startPulseLocked(int64_t now, int ms, int amplitude);
     bool writeLevelLocked(int mv);
-    void endKickLocked();
+    void endKickLocked(bool stopOnFail = true);
     void stoppedLocked(int64_t now);
     bool writeEnableLocked(int ms);
     void clearTimersLocked();
@@ -207,6 +213,8 @@ class Core {
     int64_t mStretchedEnd = -1;       // end of a pulse made longer by minPulseMs
     // Set while vtg_level is at the overdrive level; it must then go back.
     int64_t mKickAt = -1;
+    // Set when enable was armed past mEnd to guard overdrive braking.
+    bool mKernelGuard = false;
     int64_t mStepAt = -1;             // start mStep (second click)
     Pulse mStep{};
     int64_t mDoneAt = -1;

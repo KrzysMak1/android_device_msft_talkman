@@ -1214,6 +1214,17 @@ int32_t QCamera3PostProcessor::encodeData(qcamera_hal3_jpeg_data_t *jpeg_job_dat
     metadata = jpeg_job_data->metadata;
     jpeg_settings = jpeg_job_data->jpeg_settings;
 
+    // NOT 1:1 with Windows. An unsupported format, missing metadata or
+    // early JPEG error still owns the destination, never another shot.
+    struct HillCleanup {
+        int32_t frame;
+        ~HillCleanup() { if (frame >= 0) talkmanHillCancel(frame); }
+    } hillCleanup = {-1};
+    if (jpeg_settings && mJpegMem && !hal_obj->talkmanCameraId() &&
+            property_get_bool(TALKMAN_PHOTO_PROP, 0))
+        hillCleanup.frame = static_cast<QCamera3GrallocMemory *>(mJpegMem)
+                ->getFrameNumber(jpeg_settings->out_buf_index);
+
     CDBG("%s: encoding bufIndex: %u", __func__,
         jpeg_job_data->src_frame->bufs[0]->buf_idx);
 
@@ -1358,6 +1369,11 @@ int32_t QCamera3PostProcessor::encodeData(qcamera_hal3_jpeg_data_t *jpeg_job_dat
                     default: break;
                     }
                 }
+            }
+            // NOT 1:1 with Windows. A matched flash RAW owns JPEG EXIF
+            // even when ARC's separate Windows metadata bridge is off.
+            if (talkmanArcWin1to1Enabled() || (!hal_obj->talkmanCameraId() &&
+                    property_get_bool(TALKMAN_PHOTO_PROP, 0))) {
                 target.outUsedZsl = &zslApplied;
                 target.outZslExposureNs = &zslExpNs;
                 target.outZslIso = &zslIso;

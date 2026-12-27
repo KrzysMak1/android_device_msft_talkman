@@ -101,6 +101,8 @@ Config parseConfig(const std::function<std::string(const char*)>& getter) {
     readProperty(getter, "ro.vendor.talkman.vib.min_pulse_ms", 0, 100, &config.minPulseMs);
     readProperty(getter, "ro.vendor.talkman.vib.effect_scale_pct", 50, 200,
                  &config.effectScalePct);
+    const std::string safeBrake = getter("persist.vendor.vibrator.talkman.safebrake");
+    config.safeBrake = safeBrake == "1" || safeBrake == "true";
     return config;
 }
 
@@ -201,8 +203,16 @@ Core::~Core() {
         std::lock_guard<std::mutex> lock(mLock);
         mStop = true;
         mDone = nullptr;
-        if (mEnd > mClock->nowMs()) writeEnableLocked(0);
-        endKickLocked();
+        if (mConfig.safeBrake) {
+            // NOT 1:1 with Windows: lower VMAX synchronously before enable=0
+            // so qpnp-haptic's ERM brake never runs at overdrive voltage.
+            endKickLocked(false);
+            if (mEnd > mClock->nowMs() || mKernelGuard) writeEnableLocked(0);
+            mKernelGuard = false;
+        } else {
+            if (mEnd > mClock->nowMs()) writeEnableLocked(0);
+            endKickLocked();
+        }
     }
     mWake.notifyAll();
     if (mThread.joinable()) mThread.join();
@@ -240,13 +250,30 @@ void Core::clearTimersLocked() {
 }
 
 // Back from the overdrive to the level of the running pulse.
-void Core::endKickLocked() {
+void Core::endKickLocked(bool stopOnFail) {
     if (mKickAt < 0) return;
     mKickAt = -1;
     if (!writeLevelLocked(levelFor(mTarget))) {
-        // Do not leave the motor on the overdrive level.
-        writeEnableLocked(0);
-        stoppedLocked(mClock->nowMs());
+        if (stopOnFail) {
+            // Do not leave the motor on the overdrive level.
+            writeEnableLocked(0);
+            stoppedLocked(mClock->nowMs());
+            mKernelGuard = false;
+        }
+        return;
+    }
+    if (mKernelGuard && stopOnFail) {
+        // NOT 1:1 with Windows: VMAX is now synchronously back at the normal
+        // level, so re-arm the kernel timer for the remaining pulse or stop now.
+        mKernelGuard = false;
+        const int64_t now = mClock->nowMs();
+        if (now < mEnd) {
+            const int rem = static_cast<int>(std::min<int64_t>(mEnd - now, kMaxOnMs));
+            writeEnableLocked(rem);
+        } else {
+            writeEnableLocked(0);
+            stoppedLocked(now);
+        }
     }
 }
 
@@ -263,19 +290,51 @@ bool Core::startPulseLocked(int64_t now, int ms, int amplitude) {
     const bool rested = !running && (mEnd < 0 || now - mEnd >= kKickRestMs);
     mTarget = amplitude;
     // A pulse shorter than the kick is over but the level is still up.
-    if (!running) endKickLocked();
+    if (!running) {
+        if (mConfig.safeBrake) {
+            mKickAt = -1;  // the level write below always runs
+        } else {
+            endKickLocked();
+        }
+    }
     // A failed level write must not stop the vibration itself.
     if (rested && mConfig.kickMs > 0 && mOverdriveMv > 0 && mHasAmplitude &&
         writeLevelLocked(mOverdriveMv)) {
-        mKickAt = now + mConfig.kickMs;
+        mKickAt = now + (mConfig.safeBrake ? std::min(ms, mConfig.kickMs) : mConfig.kickMs);
     } else if (mKickAt < 0) {
         writeLevelLocked(levelFor(amplitude));
+    } else if (mConfig.safeBrake) {
+        // Re-triggered while already in overdrive: do not let the kick outlive
+        // the new pulse end.
+        mKickAt = std::min(mKickAt, now + ms);
     }
-    if (!writeEnableLocked(ms)) {
-        endKickLocked();
+
+    int enableMs = ms;
+    bool guarded = false;
+    if (mConfig.safeBrake && mKickAt >= 0) {
+        // NOT 1:1 with Windows: hold kernel hap_timer past mKickAt so it
+        // cannot expire and trigger the 0xFF ERM brake while VMAX is overdrive.
+        const int64_t minKernelEnd = mKickAt + kSafeBrakeGuardMs;
+        if (now + ms < minKernelEnd) {
+            enableMs = static_cast<int>(std::min<int64_t>(minKernelEnd - now, kMaxOnMs));
+            guarded = true;
+        }
+    }
+
+    if (!writeEnableLocked(enableMs)) {
+        if (mConfig.safeBrake) {
+            endKickLocked(false);
+            if (mKernelGuard) {
+                writeEnableLocked(0);
+                mKernelGuard = false;
+            }
+        } else {
+            endKickLocked();
+        }
         return false;
     }
     mEnd = now + ms;
+    mKernelGuard = guarded;
     return true;
 }
 
@@ -308,9 +367,16 @@ Result Core::on(uint32_t timeoutMs, Callback done) {
 
     bool ok = true;
     if (ms == 0) {
-        ok = writeEnableLocked(0);
-        stoppedLocked(now);
-        endKickLocked();
+        if (mConfig.safeBrake) {
+            endKickLocked(false);
+            mKernelGuard = false;
+            ok = writeEnableLocked(0);
+            stoppedLocked(now);
+        } else {
+            ok = writeEnableLocked(0);
+            stoppedLocked(now);
+            endKickLocked();
+        }
     } else if (mConfig.legacy) {
         ok = writeEnableLocked(ms);
         if (ok) mEnd = now + ms;
@@ -348,8 +414,14 @@ Result Core::off() {
         // A cancelled pulse needs no gap; one that already ended still does.
         if (now < mStretchedEnd) mStretchedEnd = -1;
         stoppedLocked(now);
-        ok = writeEnableLocked(0);
-        endKickLocked();
+        if (mConfig.safeBrake) {
+            endKickLocked(false);
+            mKernelGuard = false;
+            ok = writeEnableLocked(0);
+        } else {
+            ok = writeEnableLocked(0);
+            endKickLocked();
+        }
     }
     lock.unlock();
     mWake.notifyAll();

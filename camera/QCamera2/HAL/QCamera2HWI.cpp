@@ -73,6 +73,9 @@
 // and the gain is at least 4x base (ISO >= 400). EV100 ~ 4.7 at f/1.9, dim
 // indoor light. Both values come from CAM_INTF_META_AEC_INFO in preview
 // metadata, the same ones written to EXIF.
+#include "../util/talkman_photo.h"
+extern "C" int32_t talkman_photo_request(mm_camera_vtbl_t *, uint32_t,
+        const struct hill_window *);
 #define LED_STROBE_AUTO_EXP_TIME  0.030f
 #define LED_STROBE_AUTO_ISO       400
 // The frame being exposed when the LED is written is only partly lit; the
@@ -3148,6 +3151,8 @@ int QCamera2HardwareInterface::takePicture()
             }
             pthread_mutex_lock(&m_ledStrobeLock);
             bool ledStrobe = mLedStrobe.on;
+            bool photo = mHillPhotoPending;
+            mHillPhotoPending = false;
             uint32_t litFrameIdx = mLedStrobe.frame_idx + 1;
             pthread_mutex_unlock(&m_ledStrobeLock);
             if (ledStrobe) {
@@ -3161,7 +3166,17 @@ int QCamera2HardwareInterface::takePicture()
                         __func__, litFrameIdx);
                 pZSLChannel->flushSuperbuffer(litFrameIdx);
             }
-            rc = pZSLChannel->takePicture(numSnapshots, numRetroSnapshots);
+            /* NOT 1:1 with Windows. Fire after preparation, just before
+             * consuming the matched native history. Never retry a shot. */
+            if (photo && numSnapshots == 1 && !numRetroSnapshots) {
+                hill_window w = {};
+                // NOT 1:1 with Windows. Wait for the matched snapshot in
+                // mm-camera, where the queue also owns the metadata.
+                (void)hill_photo_shoot(&w);
+                rc = talkman_photo_request(mCameraHandle, pZSLChannel->getMyHandle(), &w);
+            } else {
+                rc = pZSLChannel->takePicture(numSnapshots, numRetroSnapshots);
+            }
             if (rc != NO_ERROR) {
                 ALOGE("%s: cannot take ZSL picture, stop pproc", __func__);
                 waitDefferedWork(mReprocJob);
@@ -3606,6 +3621,9 @@ static int hillSensorArm(bool on)
  *==========================================================================*/
 int32_t QCamera2HardwareInterface::ledStrobeStart()
 {
+    pthread_mutex_lock(&m_ledStrobeLock);
+    mHillPhotoPending = false;
+    pthread_mutex_unlock(&m_ledStrobeLock);
     int32_t mode = mParameters.getLedStrobeMode();
     if (mode == CAM_FLASH_MODE_OFF) {
         return NO_ERROR;
@@ -3651,6 +3669,15 @@ int32_t QCamera2HardwareInterface::ledStrobeStart()
         }
     }
 
+    if (property_get_bool(TALKMAN_PHOTO_PROP, 0) && mCameraId == 0) {
+        mHillPhotoPending = !mLongshotEnabled && isZSLMode() &&
+                !mParameters.isChromaFlashEnabled() && !mParameters.isStillMoreEnabled() &&
+                mParameters.getNumOfSnapshots() == 1 && !mParameters.getNumOfRetroSnapshots() &&
+                property_get_bool("persist.vendor.camera.talkman.re16.flashesensor", 0);
+        if (!mHillPhotoPending) ALOGW("TALKMAN_HILL_PHOTO native unlit: unsupported request");
+        pthread_mutex_unlock(&m_ledStrobeLock);
+        return NO_ERROR;
+    }
     if (property_get_bool("persist.vendor.camera.talkman.re16.flashesensor", 0)) {
         int arm = (mCameraId == 0 && !mLongshotEnabled &&
                 mParameters.getNumOfSnapshots() == 1) ? hillSensorArm(true) : -EINVAL;
@@ -3769,6 +3796,7 @@ void QCamera2HardwareInterface::ledStrobeStop()
         (void)hillSensorArm(false);
     pthread_mutex_lock(&m_ledStrobeLock);
     bool wasOn = mLedStrobe.on;
+    mHillPhotoPending = false;
     mLedStrobe.on = false;
     mLedStrobe.pending = 0;
     pthread_mutex_unlock(&m_ledStrobeLock);

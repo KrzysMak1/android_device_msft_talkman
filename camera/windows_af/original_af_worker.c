@@ -10,15 +10,20 @@
 #include "original_histogram_engine.h"
 #include "original_scene_lux.h"
 #include "af_protocol.h"
+#include "af_worker_io.h"
+#include "../talkman_shm_channel.h"
 #include "original_af_rgb.h"
 #include "af_pdaf_wire.h"
 #include <android/log.h>
 #include <sys/system_properties.h>
 #include "../preview_diagnostics.h"
 #include "af_posture.h"
+#include "af_motion.h"
 #include "af_flat_guard.h"
+#include "af_caf_exp_norm.h"
 #include "af_ae_dark.h"
 #include "af_zoom.h"
+#include "../talkman_camsched.h"
 #include <time.h>
 static void capture_af_rgb(const struct original_af_engine *e,const struct af_rgb_request *q,
  size_t request_bytes,const struct af_rgb_reply *r,size_t reply_bytes){
@@ -131,7 +136,17 @@ static int reset_af(struct original_af_engine *e) {
  FN(f1,0x48c71c)(e->settings);
  *(uint8_t *)(e->statistics+0x2e4)=0;
  memset((void *)(e->statistics+0x314),0,5);
+ if(e->rgb_statistics){
+  *(uint8_t *)(e->rgb_statistics+0x2e4)=0;
+  memset((void *)(e->rgb_statistics+0x314),0,5);
+ }
  return 0;
+}
+/* NOT 1:1 with Windows: prompt replacement of an idle/orphaned client and bounded send wait. */
+static int af_worker_retry_enabled(void){
+ char value[PROP_VALUE_MAX]={0};
+ __system_property_get("persist.camera.talkman.afretry",value);
+ return value[0]=='1'&&!value[1];
 }
 static int rectangle(const float *p) {
  return isfinite(p[0])&&isfinite(p[1])&&isfinite(p[2])&&isfinite(p[3])&&
@@ -267,9 +282,14 @@ static void af_set_view(struct original_af_engine *e,const struct af_request *q)
  *(uint32_t *)(settings+0x28)=q->roi_type;
  memcpy((void *)(e->settings+0x338),q->viewport,16);memcpy((void *)(e->settings+0x348),&q->zoom,4);
 }
+static int caf_exp_norm_enabled(void){
+ char v[PROP_VALUE_MAX]={0};
+ const int n=__system_property_get(AF_CAF_EXP_NORM_PROP,v);
+ return af_caf_exp_norm_prop_enabled(n,v[0]);
+}
 static int process_af_inner(struct original_af_engine *e,struct original_histogram_engine *hist,struct af_request *q,struct af_reply *r,
  const struct af_rgb_payload *rgb,struct af_rgb_reply *full,const struct af_pd_sample *phase,
- struct af_posture_session *posture_session,struct afg_state *guard) {
+ struct af_posture_session *posture_session,struct afg_state *guard,struct af_caf_exp_norm *exp_norm) {
  const int caf_rgb=!!(q->flags&TALKMAN_AF_CAF_RGB);
  if(q->magic!=TALKMAN_AF_MAGIC||q->version!=(rgb?TALKMAN_AF_RGB_VERSION:TALKMAN_AF_VERSION)||q->command>2||q->mode>2||q->range>4||
  q->flags&~(127u|TALKMAN_AF_CAF_RGB|AF_DARK_NO_SWEEP)||
@@ -288,6 +308,7 @@ static int process_af_inner(struct original_af_engine *e,struct original_histogr
   for(unsigned i=0;i<35;++i)if(!isfinite(q->analysis.statistics[i])||q->analysis.statistics[i]<-1||q->analysis.statistics[i]>1e9f)return 3;
  }
  if(q->command==1&&reset_af(e))return AF_RESET_FAILURE_STATUS;
+ if(q->command==1&&exp_norm)af_caf_exp_norm_reset(exp_norm);
  if(q->command==1&&guard)guard_configure(e,guard,!!(q->flags&AF_DARK_NO_SWEEP));
  const int accel_supplied=!!(q->flags&TALKMAN_AF_ACCEL_VALID);
  if(posture_session){
@@ -298,12 +319,9 @@ static int process_af_inner(struct original_af_engine *e,struct original_histogr
  if(q->mode!=1&&posture_session&&posture_session->requested_sensor)
   af_posture_write_settings((uint8_t *)e->settings,live_accel,q->motion[0]);
  if(rgb&&original_af_rgb_bind(e,rgb,full,caf_rgb))return 13;
- uintptr_t settings=e->settings+0xbc,s=e->statistics;
+ uintptr_t s=e->statistics;
  af_set_view(e,q);
- /* 48d610 replaces derived motion fields with CSettings source fields. */
- const uintptr_t motion=q->mode==1?e->settings+0x358:settings+0x54;
- for(unsigned k=0;k<2;++k){*(uint8_t *)(motion+k*0x10)=!!(q->flags&(8u<<k));
-  if(q->flags&(8u<<k))memcpy((void *)(motion+4+k*0x10),q->motion[k],12);}
+ af_bind_motion((uint8_t *)e->settings,q);
  *(uint32_t *)(s+0x2dc)=q->physical;*(uint8_t *)(s+0x2e0)=(uint8_t)q->busy;
  *(uint8_t *)(s+0x2e4)=0;
  /* Original4b6318 checks channel pointers/counts, not input.valid. Without
@@ -374,7 +392,37 @@ static int process_af_inner(struct original_af_engine *e,struct original_histogr
   }
  }
  uintptr_t input=FN(f1,0x4943e8)(s),config=FN(f1,0x48d610)(e->settings);
- if(caf_rgb)memcpy((void *)(input+0x50),(const void *)original_af_rgb_planes(s,1),3*sizeof(uint32_t));
+ if(caf_rgb){
+  int normalized=0;
+  /* NOT 1:1 with Windows: compensate our own AE exposure changes before NIPS
+   * compares CAF RGB scene planes (persist.camera.talkman.cafexpnorm=1). */
+  if(exp_norm&&rgb&&q->mode==1&&q->command==2&&caf_exp_norm_enabled()){
+   const uintptr_t planes=original_af_rgb_planes(s,1);
+   const uint8_t *src[3]={
+    *(const uint8_t *const *)(planes+0),
+    *(const uint8_t *const *)(planes+4),
+    *(const uint8_t *const *)(planes+8)};
+   const unsigned cells=(unsigned)full->h*(unsigned)full->v;
+   const uint16_t ae_ag=(uint16_t)(ae[2]&0xffffu);
+   unsigned domain=0;
+   const uint64_t eff=af_caf_exp_norm_extract(q->flags,q->reserved[0],ae[1],ae_ag,&domain);
+   struct af_caf_exp_norm_info info;
+   if(af_caf_exp_norm_apply(exp_norm,src,cells,eff,domain,&info)){
+    uint32_t ptrs[3]={(uint32_t)(uintptr_t)exp_norm->planes[0],
+                      (uint32_t)(uintptr_t)exp_norm->planes[1],
+                      (uint32_t)(uintptr_t)exp_norm->planes[2]};
+    memcpy((void *)(input+0x50),ptrs,sizeof(ptrs));
+    normalized=1;
+    if(exp_norm->reports<8||exp_norm->reports%120==0)
+     __android_log_print(ANDROID_LOG_INFO,"TalkmanWindowsAF",
+       "CAF_EXP_NORM frame=%u domain=%u effUs=%llu refUs=%llu scale=%.4f rawMean=%.2f normMean=%.2f",
+       q->frame,domain,(unsigned long long)info.eff_us,(unsigned long long)info.ref_eff_us,
+       info.scale,info.raw_mean,info.norm_mean);
+    ++exp_norm->reports;
+   }
+  }
+  if(!normalized)memcpy((void *)(input+0x50),(const void *)original_af_rgb_planes(s,1),3*sizeof(uint32_t));
+ }
  const uint32_t previous=*(uint32_t *)(e->adapter+0x7c);
  FN(lsc_f8,0x48b500)(e->adapter,q->command==2,input,pd_available,config,(uintptr_t)ae,(uintptr_t)controls,(uintptr_t)&analysis);
  if(live_accel&&
@@ -405,6 +453,7 @@ static int process_af_inner(struct original_af_engine *e,struct original_histogr
    __android_log_print(ANDROID_LOG_ERROR,"TalkmanWindowsAF","CAF_SWEEP engine reset failed, guard disabled");
    return AF_RESET_FAILURE_STATUS;
   }
+  if((act&AFG_RESET_ENGINE)&&exp_norm)af_caf_exp_norm_reset(exp_norm);
   if((act&AFG_RESET_ENGINE)&&q->zoom>1.f&&af_pd_property(AF_ZOOM_PROP)){
    /* reset_af clears the BF valid bits and leaves a constructor-only
     * 1x1 window. Prime the new adapter as on BEGIN, without reusing BF,
@@ -448,14 +497,14 @@ static int process_af_inner(struct original_af_engine *e,struct original_histogr
 }
 static int process_af(struct original_af_engine *e,struct original_histogram_engine *hist,struct af_request *q,struct af_reply *r,
  const struct af_rgb_payload *rgb,struct af_rgb_reply *full,const struct af_pd_sample *phase,
- struct af_posture_session *posture_session,struct afg_state *guard){
+ struct af_posture_session *posture_session,struct afg_state *guard,struct af_caf_exp_norm *exp_norm){
  /* Never alter constructor geometry or reuse a measured scene as legacy
   * unavailable input. Each input kind retains its original owned statistics.
   * The AF adapter/lens state itself is shared and is not reconstructed. */
  uintptr_t legacy=e->statistics;
  if(rgb){if(!e->rgb_statistics)e->rgb_statistics=FN(f0,0x490ab4)();
   if(!e->rgb_statistics)return 14;e->statistics=e->rgb_statistics;}
- int status=process_af_inner(e,hist,q,r,rgb,full,phase,posture_session,guard);e->statistics=legacy;return status;
+ int status=process_af_inner(e,hist,q,r,rgb,full,phase,posture_session,guard,exp_norm);e->statistics=legacy;return status;
 }
 int main(int argc,char **argv) {
  if(argc!=2||strlen(argv[1])>=100||
@@ -467,21 +516,66 @@ int main(int argc,char **argv) {
  if(geteuid()==0&&(setgroups(0,NULL)||setgid(1006)||setuid(1006)))return 67;
  int server=socket(AF_UNIX,SOCK_SEQPACKET|SOCK_CLOEXEC,0);if(server<0)return 68;
  struct sockaddr_un address={.sun_family=AF_UNIX};strcpy(address.sun_path,argv[1]);
- umask(0077);unlink(argv[1]);if(bind(server,(void *)&address,sizeof(address))||listen(server,1))return 69;
+ umask(0077);unlink(argv[1]);if(bind(server,(void *)&address,sizeof(address))||listen(server,4))return 69;
  printf("ORIGINAL_AF_TEST_READY pid=%d owner_NVM=true motor_output=false socket=%s\n",getpid(),argv[1]);
+ /* NOT 1:1 with Windows: raise only the per-frame 3A thread after loader init. */
+ struct talkman_camsched_state camsched=TALKMAN_CAMSCHED_STATE_INIT;
+ (void)talkman_camsched_apply(&camsched,TALKMAN_CAMSCHED_ROLE_3A,"TalkmanWindowsAF","talkman-stock-afd");
+ int pending_client=-1;
+ struct ucred pending_peer={0};
  for(;;){
-  int client=accept4(server,NULL,NULL,SOCK_CLOEXEC);if(client<0){if(errno==EINTR)continue;return 70;}
-  struct ucred peer;socklen_t length=sizeof(peer);
-  if(getsockopt(client,SOL_SOCKET,SO_PEERCRED,&peer,&length)||(peer.uid!=0&&peer.uid!=1006)){close(client);continue;}
+  int client;
+  struct ucred peer={0};
+  if(pending_client>=0){
+   client=pending_client;peer=pending_peer;pending_client=-1;
+  }else{
+   client=accept4(server,NULL,NULL,SOCK_CLOEXEC);if(client<0){if(errno==EINTR)continue;return 70;}
+   socklen_t length=sizeof(peer);
+   if(getsockopt(client,SOL_SOCKET,SO_PEERCRED,&peer,&length)||(peer.uid!=0&&peer.uid!=1006)){close(client);continue;}
+  }
+  (void)talkman_camsched_sync(&camsched,TALKMAN_CAMSCHED_ROLE_3A,"TalkmanWindowsAF","talkman-stock-afd");
+  if(af_worker_retry_enabled())af_worker_set_send_timeout(client,100u);
   struct {struct af_rgb_request q;struct af_pd_sample extension;} packet;
   struct af_rgb_request *q=&packet.q;
+  /* NOT 1:1 with Windows: opt in per connection. An old bridge sends
+   * its ordinary first request even when this worker supports memfd. */
+  struct talkman_shm channel={.legacy=!af_pd_property("persist.camera.talkman.afshm")};
   unsigned pd_reports=0;
   struct af_posture_session posture={0};
   struct afg_state guard;memset(&guard,0,sizeof(guard));
+  struct af_caf_exp_norm exp_norm;af_caf_exp_norm_reset(&exp_norm);
   const int live=!strcmp(argv[1],"/data/vendor/camera/windows-af.sock")&&peer.uid==1006;
   ssize_t n;
   int retire_engine=0;
-  while((n=recv(client,&packet,sizeof(packet),MSG_TRUNC))>0){
+  for(;;){
+   int next_client=-1;struct ucred next_peer={0};int wait_error=0;
+   const int retry_on=af_worker_retry_enabled();
+   const int wait_rc=af_worker_wait_client(server,client,1006u,retry_on,&next_client,&next_peer,&wait_error);
+   if(wait_rc==AF_WORKER_WAIT_CONTINUE){
+    if(wait_error==EINTR)
+     __android_log_print(ANDROID_LOG_INFO,"TalkmanWindowsAF","RE16_AF_WORKER_IO receive-interrupted errno=%d",wait_error);
+    continue;
+   }
+   if(wait_rc==AF_WORKER_WAIT_REPLACED){
+    pending_client=next_client;pending_peer=next_peer;
+    __android_log_print(ANDROID_LOG_INFO,"TalkmanWindowsAF","RE16_AF_WORKER_END reason=replaced-by-new-client");
+    break;
+   }
+   if(wait_rc==AF_WORKER_WAIT_ERROR){
+    __android_log_print(ANDROID_LOG_INFO,"TalkmanWindowsAF","RE16_AF_WORKER_END reason=poll-error errno=%d",wait_error);
+    break;
+   }
+   n=talkman_shm_receive(&channel,client,&packet,sizeof(packet));
+   if(n==TALKMAN_SHM_READY)continue;
+   const int receive_error=n<0?errno:0;
+   if(receive_error==EINTR){
+    __android_log_print(ANDROID_LOG_INFO,"TalkmanWindowsAF","RE16_AF_WORKER_IO receive-interrupted errno=%d",receive_error);
+    continue;
+   }
+   if(n<=0){
+    __android_log_print(ANDROID_LOG_INFO,"TalkmanWindowsAF","RE16_AF_WORKER_END reason=%s bytes=%zd errno=%d",n==0?"peer-closed":"receive-error",n,receive_error);
+    break;
+   }
    size_t bytes_received=(size_t)n;
    size_t base_bytes=bytes_received;
    struct af_pd_sample sample;
@@ -491,19 +585,31 @@ int main(int argc,char **argv) {
     memcpy(&sample,(const uint8_t *)&packet+base_bytes,sizeof(sample));
     phase=&sample;
    }
-   if(base_bytes!=sizeof(q->base)&&base_bytes!=sizeof(*q))break;
+   if(base_bytes!=sizeof(q->base)&&base_bytes!=sizeof(*q)){
+    __android_log_print(ANDROID_LOG_INFO,"TalkmanWindowsAF","RE16_AF_WORKER_END reason=request-size bytes=%zu base=%zu",bytes_received,base_bytes);
+    break;
+   }
    int rgb=base_bytes==sizeof(*q);
+   if(channel.slot&&!talkman_shm_match(&channel,q->base.sequence))break;
    struct af_rgb_reply r={.base={.magic=TALKMAN_AF_MAGIC,.sequence=q->base.sequence,.frame=q->base.frame}};
-   r.base.status=(uint32_t)process_af(&e,&hist,&q->base,&r.base,rgb?&q->rgb:NULL,&r,phase,live?&posture:NULL,live?&guard:NULL);
+   r.base.status=(uint32_t)process_af(&e,&hist,&q->base,&r.base,rgb?&q->rgb:NULL,&r,phase,live?&posture:NULL,live?&guard:NULL,live?&exp_norm:NULL);
    if(r.base.status==AF_RESET_FAILURE_STATUS)retire_engine=1;
    if(!r.base.status&&phase&&!talkman_preview_quiet())
     inspect_pdaf(&e,&q->base,rgb?&q->rgb:NULL,phase,&pd_reports);
    size_t bytes=rgb?sizeof(r):sizeof(r.base);
    capture_af_rgb(&e,q,base_bytes,&r,bytes);
-   if(send(client,&r,bytes,MSG_NOSIGNAL)!=(ssize_t)bytes||retire_engine)break;
+   if(channel.slot&&!talkman_shm_match(&channel,r.base.sequence))break;
+   int send_error=0;
+   ssize_t sent=af_worker_send_reply(client,&r,bytes,retry_on,&send_error);
+   if(sent!=(ssize_t)bytes||retire_engine){
+    __android_log_print(ANDROID_LOG_INFO,"TalkmanWindowsAF","RE16_AF_WORKER_END reason=%s frame=%u seq=%u tx=%zd/%zu errno=%d status=%u retire=%d",
+       sent!=(ssize_t)bytes?"send-error-or-size":"engine-retired",q->base.frame,q->base.sequence,sent,bytes,send_error,r.base.status,retire_engine);
+    break;
+   }
   }
+  talkman_shm_close(&channel);
   if(posture.requested_sensor)af_posture_stop();
   close(client);
-  if(retire_engine)_exit(66);
+  if(retire_engine){if(pending_client>=0)close(pending_client);af_posture_shutdown();_exit(66);}
  }
 }

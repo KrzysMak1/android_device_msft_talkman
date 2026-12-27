@@ -22,6 +22,8 @@
 #include "front_face.h"
 #include "front_start.h"
 #include "rear_start.h"
+#include "rear_flash_win.h"
+#include "rear_native_shadow_diag.h"
 #include "rear_still.h"
 #include "aec_live.h"
 #include "../talkman_diagpack.h"
@@ -39,6 +41,7 @@
 #include "../sensors/imx230_long_exposure/native_modes.h"
 #include "../sensors/imx230_long_exposure/clark_sensor_abi.h"
 #include "touch_roi.h"
+#include "../talkman_3a_io.h"
 #define LOG(...) __android_log_print(4,"TalkmanWindowsAEC",__VA_ARGS__)
 #define EXPORT __attribute__((visibility("default")))
 static uint32_t get32(const void *p,unsigned o){uint32_t v;memcpy(&v,(const uint8_t *)p+o,4);return v;}
@@ -69,6 +72,8 @@ struct ae_state {
  struct talkman_front_start_ae front_ae;
  struct talkman_front_face face;
  struct talkman_face_geometry face_geometry;
+ struct talkman_face_box face_crop;
+ int face_track;
  unsigned face_submitted,face_calculated;
  struct talkman_gain_stats_history gain_stats;
  uint32_t gain_stats_last_dg;
@@ -79,6 +84,12 @@ struct ae_state {
  unsigned tone_reports;
  /* B03: AIS LED state (native SOF callback) and its copy for the queued statistics. */
  struct talkman_fnf_led fnf_led,fnf_queued_led;
+ /* Read-only ordinary rear/native-route shadow observations. */
+ struct talkman_rear_shadow_diag rear_shadow;
+ unsigned rear_shadow_source_led_clear;
+ /* Opt-in rear AUTO/ON flash preview routing to Windows AE (re16.rearflashwin). */
+ struct talkman_rear_flash_win rear_flash;
+ unsigned rear_flash_slew_reports;
 };
 static struct ae_state state[2];static uint64_t next_epoch;
 /* Avoid entering the AEC guard from new native events on the default-off path. */
@@ -287,21 +298,31 @@ static void face_update(void *ctx,unsigned type,const void *parameter){
   pthread_mutex_unlock(&guard);return;
  }
  /* Clark op21 takes rectangles in stats-port output pixels. Op47 records
-  * VFE and post-processing crops. Accept the path without an extra PP crop. */
+  * VFE and post-processing crops. */
  struct talkman_face_geometry g={
   .vfe={get32(ctx,0x44cc),get32(ctx,0x44d0),get32(ctx,0x44d4),get32(ctx,0x44d8)},
   .output_w=get32(ctx,0x44ec),.output_h=get32(ctx,0x44f0)};
  const int pp_crop=get32(ctx,0x44dc)||get32(ctx,0x44e0)||
     (get32(ctx,0x44e4)&&get32(ctx,0x44e4)!=g.output_w)||
     (get32(ctx,0x44e8)&&get32(ctx,0x44e8)!=g.output_h);
- if(pp_crop||memcmp(&s->face_geometry,&g,sizeof(g)))s->face=(struct talkman_front_face){0};
+ /* NOT 1:1 with Windows. Clark 0x26528 filters by the PP rectangle,
+  * then 0x26b3e maps from the full output, without a second crop scale. */
+ struct talkman_face_box output={0,0,g.output_w,g.output_h},crop=output;
+ if(s->face_track&&pp_crop)
+  crop=(struct talkman_face_box){get32(ctx,0x44dc),get32(ctx,0x44e0),get32(ctx,0x44e4),get32(ctx,0x44e8)};
+ const int reject=pp_crop&&(!s->face_track||!talkman_face_inside(&crop,&output));
+ if(reject||memcmp(&s->face_geometry,&g,sizeof(g))||memcmp(&s->face_crop,&crop,sizeof(crop)))
+  s->face=(struct talkman_front_face){0};
  s->face_geometry=g;
- if(type==21&&!pp_crop){
+ s->face_crop=crop;
+ if(type==21&&!reject){
   struct talkman_face_box boxes[TALKMAN_FACE_LIMIT];
   uint32_t count=get32(parameter,0x84);
   if(count>TALKMAN_FACE_LIMIT)count=0;
   memcpy(boxes,(const uint8_t *)parameter+8,count*sizeof(*boxes));
-  talkman_front_face_select(&s->face,boxes,count,&g,now_us());
+  if(pp_crop)for(unsigned i=0;i<count;++i)
+   if(!talkman_face_inside(boxes+i,&crop))boxes[i]=(struct talkman_face_box){0};
+  talkman_front_face_select(&s->face,boxes,count,&g,now_us(),s->face_track);
  }
  pthread_mutex_unlock(&guard);
 }
@@ -326,10 +347,22 @@ EXPORT void talkman_windows_aec_stream_v1(unsigned profile,uint64_t start,uint32
  if(action==0||(action==2&&s->start==start)){s->face=(struct talkman_front_face){0};s->face_submitted=s->face_calculated=0;}
  if(action==0){s->touch_stream_enabled=touch_enabled();s->fnf_led=(struct talkman_fnf_led){0};s->epoch=++next_epoch;s->start=start;s->session=session;s->active=s->manual=0;s->last_frame=0;s->reports=s->applications=s->native_reports=s->failures=s->fallback=0;invalidate(s);}
  if(action==0){
+  char track[PROP_VALUE_MAX]={0};
+  s->face_track=__system_property_get(TALKMAN_FACE_TRACK_PROP,track)==1&&track[0]=='1';
+  if(fb_enabled())fb_advertise(FB_AEC_READER); /* NOT 1:1 with Windows. MICOPT v1. */
   s->front_start=profile==1&&enabled;s->front_first_sof=0;s->front_limit_reports=s->front_wait_reports=0;s->front_ae=(struct talkman_front_start_ae){0};
   s->rear_start=profile==0&&enabled;s->rear_ae=(struct talkman_rear_ae_start){0};s->rear_start_reports=0;
+  if(!profile){
+   char shadow[PROP_VALUE_MAX]={0},rfw[PROP_VALUE_MAX]={0};
+   s->rear_shadow=(struct talkman_rear_shadow_diag){0};s->rear_shadow_source_led_clear=0;
+   const int n=__system_property_get(TALKMAN_REAR_SHADOW_PROP,shadow);
+   s->rear_shadow.enabled=talkman_rear_shadow_enabled(n,shadow[0]);
+   const int rn=__system_property_get(TALKMAN_REAR_FLASH_WIN_PROP,rfw);
+   talkman_rear_flash_win_reset(&s->rear_flash,talkman_rear_flash_win_enabled(rn,rfw[0]));
+   s->rear_flash_slew_reports=0;
+  }
  }
- else if(s->start==start){s->active=action==1;if(action==2){s->touch_stream_enabled=0;s->epoch=++next_epoch;invalidate(s);}}
+ else if(s->start==start){s->active=action==1;if(action==2){s->touch_stream_enabled=0;s->rear_shadow.enabled=0;talkman_rear_flash_win_reset(&s->rear_flash,0);s->epoch=++next_epoch;invalidate(s);}}
  touch_update_observing();
  pthread_cond_signal(&ready);pthread_mutex_unlock(&guard);
 }
@@ -523,7 +556,7 @@ EXPORT void talkman_windows_aec_submit_v1(unsigned profile,uint64_t start,uint32
 static void forget_ev_request(void *ctx);
 void talkman_windows_aec_close(void *ctx){
  forget_ev_request(ctx);
- pthread_mutex_lock(&guard);for(unsigned i=0;i<4;++i)if(fps_inputs[i].owner==ctx)memset(fps_inputs+i,0,sizeof(fps_inputs[i]));for(unsigned i=0;i<2;++i)if(state[i].owner==ctx){state[i].owner=NULL;state[i].face=(struct talkman_front_face){0};state[i].limits.version=0;state[i].touch_stream_enabled=0;invalidate(state+i);}
+ pthread_mutex_lock(&guard);for(unsigned i=0;i<4;++i)if(fps_inputs[i].owner==ctx)memset(fps_inputs+i,0,sizeof(fps_inputs[i]));for(unsigned i=0;i<2;++i)if(state[i].owner==ctx){state[i].owner=NULL;state[i].face=(struct talkman_front_face){0};state[i].limits.version=0;state[i].touch_stream_enabled=0;state[i].rear_shadow.enabled=0;talkman_rear_flash_win_reset(&state[i].rear_flash,0);invalidate(state+i);}
  touch_update_observing();
  pthread_cond_signal(&ready);pthread_mutex_unlock(&guard);
 }
@@ -535,7 +568,9 @@ static int reply_valid(const struct talkman_aec_request *q,const struct talkman_
  return time>=q->limits.min_exposure_us&&time<=q->limits.max_exposure_us&&ag>=256&&ag<=q->limits.max_analog_q8&&dg>=256&&dg<=65535&&
   gain>=65536u&&gain<=(uint64_t)q->limits.max_total_q8*256u&&iso&&r->original_AE[0x10]==1&&r->original_AE[0x3a]<=1;
 }
-struct connection {int fd;uint64_t epoch;struct talkman_aec_limits limits;};
+/* NOT 1:1 with Windows. Never reuse an abandoned slot, including still AE. */
+struct connection {int fd;uint64_t epoch;struct talkman_aec_limits limits;struct talkman_shm channel;};
+static void close_math(struct connection *c){talkman_3a_close(&c->channel,&c->fd);}
 static void capture(const struct talkman_aec_request *q,const struct talkman_aec_reply *r){
  char property[PROP_VALUE_MAX]={0};__system_property_get("persist.camera.talkman.aecprobe",property);if(property[0]!='6'||property[1])return;
  static unsigned counts[2];if(counts[q->profile]>=32)return;unsigned id=++counts[q->profile];
@@ -552,28 +587,27 @@ static int frame_lut_enabled(void){
 }
 static int calculate(struct connection *c,struct talkman_aec_request *q,struct talkman_aec_reply *r,
  struct talkman_micopt_lut *lut,const uint16_t *touch){
- if(c->fd>=0&&(c->epoch!=q->epoch||memcmp(&c->limits,&q->limits,sizeof(c->limits)))){close(c->fd);c->fd=-1;}
+ if(c->fd>=0&&(c->epoch!=q->epoch||memcmp(&c->limits,&q->limits,sizeof(c->limits))))close_math(c);
  if(c->fd<0){
-  c->fd=socket(AF_UNIX,SOCK_SEQPACKET|SOCK_CLOEXEC,0);if(c->fd<0)return 1;
-  struct timeval timeout={0,100000};setsockopt(c->fd,SOL_SOCKET,SO_RCVTIMEO,&timeout,sizeof(timeout));setsockopt(c->fd,SOL_SOCKET,SO_SNDTIMEO,&timeout,sizeof(timeout));
-  struct sockaddr_un a={.sun_family=AF_UNIX};strcpy(a.sun_path,q->profile?"/data/vendor/camera/windows-awb-front.sock":"/data/vendor/camera/windows-awb-rear.sock");struct ucred peer;socklen_t len=sizeof(peer);
-  if(connect(c->fd,(void *)&a,sizeof(a))||getsockopt(c->fd,SOL_SOCKET,SO_PEERCRED,&peer,&len)||peer.uid!=1006){close(c->fd);c->fd=-1;return 2;}c->epoch=q->epoch;c->limits=q->limits;
+  int rc=talkman_3a_connect(&c->channel,&c->fd,q->profile?"/data/vendor/camera/windows-awb-front.sock":"/data/vendor/camera/windows-awb-rear.sock",1);
+  if(rc)return rc;
+  c->epoch=q->epoch;c->limits=q->limits;
  }
  /* q is the math thread's private copy. Restore it for validation, captures and still AE. */
  if(lut)q->magic=TALKMAN_AEC_FRAME_MAGIC;
- const uint32_t version=q->version;size_t total=sizeof(*q);ssize_t sent;
- if(touch&&talkman_touch_present(touch)){
-  q->version=TALKMAN_AEC_TOUCH_VERSION;
-  struct iovec part[2]={{q,sizeof(*q)},{(void *)touch,sizeof(uint16_t[4])}};
-  struct msghdr message={.msg_iov=part,.msg_iovlen=2};
-  total+=sizeof(uint16_t[4]);sent=sendmsg(c->fd,&message,MSG_NOSIGNAL);
- }else sent=send(c->fd,q,sizeof(*q),MSG_NOSIGNAL);
+ const uint32_t version=q->version;
+ size_t tail=touch&&talkman_touch_present(touch)?sizeof(uint16_t[4]):0;
+ if(tail)q->version=TALKMAN_AEC_TOUCH_VERSION;
+ int failed=talkman_3a_send(&c->channel,c->fd,q->sequence,q,sizeof(*q),touch,tail);
  q->magic=TALKMAN_AEC_MAGIC;q->version=version;
  struct talkman_micopt_packet packet={0};
  size_t bytes=lut?sizeof(packet):sizeof(packet.ae);
- if(sent!=(ssize_t)total||recv(c->fd,&packet,bytes,MSG_TRUNC)!=(ssize_t)bytes||
-    packet.reserved||packet.lut.present>1){
-  close(c->fd);c->fd=-1;return 3;
+ if(failed||recv(c->fd,&packet,bytes,MSG_TRUNC)!=(ssize_t)bytes||
+    packet.reserved||packet.lut.present>1||
+    (c->channel.slot&&(packet.ae.magic!=q->magic||packet.ae.frame!=q->statistics.frame||
+     packet.ae.profile!=q->profile||packet.ae.generation!=q->generation||packet.ae.epoch!=q->epoch||
+     talkman_shm_complete(&c->channel,packet.ae.sequence)))){
+  close_math(c);return 3;
  }
  *r=packet.ae;
  if(lut)*lut=packet.lut;
@@ -585,7 +619,7 @@ static int calculate_live_gamma(struct connection *c,const struct talkman_aec_re
                                         q->sequence,q->statistics.frame};
  if(send(c->fd,&query,sizeof(query),MSG_NOSIGNAL)!=sizeof(query)||
     recv(c->fd,g,sizeof(*g),MSG_TRUNC)!=sizeof(*g)){
-  close(c->fd);c->fd=-1;return 1;
+  close_math(c);return 1;
  }
  if(g->magic!=query.magic||g->version!=query.version||g->sequence!=query.sequence||
     g->frame!=query.frame||g->status||g->analog_q8!=q->statistics.analog_q8||
@@ -613,7 +647,7 @@ static void fnf_stats_frame(struct connection *c,const struct talkman_aec_reques
  if(send(c->fd,&query,sizeof(query),MSG_NOSIGNAL)!=sizeof(query)||
     recv(c->fd,&r,sizeof(r),MSG_TRUNC)!=sizeof(r)||
     r.magic!=query.magic||r.version!=query.version||r.sequence!=query.sequence||r.frame!=query.frame){
-  close(c->fd);c->fd=-1;return;
+  close_math(c);return;
  }
  if(r.status){
   if(led->flags&&misses++<16)LOG("RE16_FNF_STATS frame=%u led=%u metrics=none",q->statistics.frame,led->flags);
@@ -649,6 +683,8 @@ static struct talkman_front_still calculate_still(struct connection *c,
 /* Atomic publication to the separate HAL process. It validates monotonic
  * age, configure time, EV and requested cap before using a sample. */
 static void publish_still(unsigned front,const struct talkman_front_still *sample){
+ /* NOT 1:1 with Windows. Preserve the latest-only invalidation. */
+ if(fb_publish(front,FB_STILL,sample->frame,0,sample->source_us,sample,sizeof(*sample)))return;
  const char *path=front?TALKMAN_FRONT_STILL_PATH:TALKMAN_REAR_STILL_PATH;
  const char *tmp=front?TALKMAN_FRONT_STILL_PATH ".tmp":TALKMAN_REAR_STILL_PATH ".tmp";
  if(!sample->magic){unlink(path);return;}
@@ -679,6 +715,9 @@ static void *math_loop(void *unused){
   pthread_mutex_lock(&guard);s=state+chosen;touch_stream_allowed(s);
   if(s->epoch==q->epoch&&s->generation==q->generation&&s->active&&!s->manual&&completed>=q->queued_us&&completed-q->queued_us<=250000u){
    if(valid){s->result=r;s->result_lut=lut;s->received=q->queued_us;s->have=1;
+    if(!chosen&&s->rear_shadow.enabled)
+     s->rear_shadow_source_led_clear=!fnf_led.flags&&fnf_led.since_us&&q->queued_us>=fnf_led.since_us&&
+         q->queued_us-fnf_led.since_us>=TALKMAN_FNF_DARK_SETTLE_US;
     s->gamma=gamma_valid?gamma:(struct talkman_gamma_reply){0};
     if(gamma_valid&&s->reports<24)
      LOG("RE16_GAMMA_EV profile=%u statsFrame=%u generation=%u EVsixths=%d EV=%.3f descriptor=%u normalized=%u",
@@ -714,7 +753,7 @@ static void *math_loop(void *unused){
        chosen?66000u:0u,still_limit,q->start_us,now_us(),q->ev_sixths))
      still.magic=0;
    }else if(solver->fd>=0){
-    close(solver->fd);solver->fd=-1;
+    close_math(solver);
    }
    if(still.magic||still_published[chosen]){
     publish_still(chosen,&still);
@@ -797,7 +836,7 @@ void talkman_windows_aec_native(void *ctx,unsigned type,const void *parameter,vo
  if(period<=margin||period>1000000u||sensor_limits(profile,&limits))return;limits.max_exposure_us=period-margin;
  int ev=requested_ev(ctx,(int32_t)get32(ctx,0x12c4)),locked=get32(ctx,0x4808)!=0;if(ev< -18||ev>18)return; /* Windows +-3 EV */
  pthread_mutex_lock(&guard);struct ae_state *s=state+profile;
- if(s->owner!=ctx||memcmp(&s->limits,&limits,sizeof(limits))){s->owner=ctx;s->limits=limits;s->face=(struct talkman_front_face){0};s->rear_ae.last_us=0;invalidate(s);}
+ if(s->owner!=ctx||memcmp(&s->limits,&limits,sizeof(limits))){s->owner=ctx;s->limits=limits;s->face=(struct talkman_front_face){0};s->rear_ae.last_us=0;talkman_rear_flash_win_reset(&s->rear_flash,s->rear_flash.enabled);s->rear_flash_slew_reports=0;invalidate(s);}
  if(s->ev!=ev){s->ev=ev;s->reports=s->applications=0;++s->generation;s->pending=s->have=0;tone_cache_clear(s);if(!locked)s->applied=0;}
  if(s->locked!=locked)s->applications=0;
  if(s->locked&&!locked)invalidate(s);s->locked=locked;
@@ -809,23 +848,19 @@ void talkman_windows_aec_native(void *ctx,unsigned type,const void *parameter,vo
  const int af_trace=!profile&&af_trace_enabled();
  if(s->native_reports++<(s->rear_start?100u:8u)||af_trace)LOG("NATIVE_AEC_SOF profile=%u frame=%u lines=%u gain=%f time=%f ISO=%u settled=%u flash=%u/%u/%u lock=%d EVsixths=%d",profile,get32(out,0x8c),get32(out,8),get_float(out,4),get_float(out,0x7c),get32(out,0x30),get32(out,0),get32(out,0x60),get32(out,0x68),get32(out,0x90),locked,ev);
  uint64_t now=now_us();uint64_t max_age=(uint64_t)256000000u/min+250000u;
- int flash=get32(out,0x60)||get32(out,0x68)||get32(out,0x90)||ais_led_busy(ctx); /* native AE owns every LED sequence */
  talkman_fnf_led_update(&s->fnf_led,(get32(ctx,0x8d2c)?TALKMAN_FNF_LED_PREFLASH:0)|
      (get32(ctx,0x8d40)?TALKMAN_FNF_LED_FOCUS:0)|(get32(ctx,0x8d68)?TALKMAN_FNF_LED_STROBE:0),now,get32(out,0x8c));
  const struct talkman_aec_reply *r=s->have&&now>=s->received&&now-s->received<=max_age?&s->result:NULL;
  if(locked&&s->applied)r=&s->held;
  /* Clark AIS ctx+0x1254 selects OFF (0), AUTO (1) or ON (2).
   * out+0x90 is the current flash decision, so AUTO can change it on every frame.
-  * With the switch enabled, keep native metering from flash-mode setup through still.
-  * AUTO cannot simply stay on Windows AE until the flash is wanted: the decision
-  * (libmmcamera2_q3a_core ais_aec_process_strobe_needed) uses the native lux index
-  * (ctx+0x7634) and native statistics. While Windows drives the sensor, the native
-  * AE is an open loop, and on a phone out+0x90 then toggled 0/1 many times.
+  * With flashnative=1 (and rearflashwin=0), keep native metering from flash-mode
+  * setup through still. With rearflashwin=1, Windows AE drives rear AUTO/ON
+  * preview and hands over early with hysteresis and slew for flash sequences.
   * NOT 1:1 with Windows, which keeps one AE and decides about the flash itself. */
  uint32_t led_mode=get32(ctx,0x1254);
  char flash_native[PROP_VALUE_MAX]={0};
- int native_metering=profile==0 && (led_mode==1||led_mode==2) &&
-     __system_property_get("persist.camera.talkman.flashnative",flash_native)==1 &&
+ const int flash_native_prop=__system_property_get("persist.camera.talkman.flashnative",flash_native)==1 &&
      flash_native[0]=='1';
  if(s->front_start&&s->active&&!s->front_first_sof){s->front_first_sof=now;talkman_front_start_begin(&s->front_ae,now);}
  uint16_t ag=0;
@@ -836,18 +871,26 @@ void talkman_windows_aec_native(void *ctx,unsigned type,const void *parameter,vo
   lines=((uint64_t)us*vt+(uint64_t)ll*500000u)/((uint64_t)ll*1000000u);
   gain=(float)((double)ag*dg/65536.);
  }
- unsigned fallback=selected!=2?1:!s->active?2:s->manual?3:native_metering?6:flash?4:!r?5:0;
+ const uint32_t native_frame=get32(out,0x8c);
+ const double native_product=talkman_front_start_product(get32(out,8),ll,vt,get_float(out,4));
+ double windows_product=r?talkman_front_start_product(lines,ll,vt,gain):0;
+ unsigned rear_flash_slew=0;
+ const struct talkman_rear_flash_input rfi={
+  .now_us=now,.reply_received_us=r==&s->result?s->received:now,
+  .profile=profile,.selected=selected,.active=s->active,.manual=s->manual,
+  .locked=locked,.has_reply=!!r,.flash_native_prop=flash_native_prop,
+  .led_mode=led_mode,.out60=get32(out,0x60),.out68=get32(out,0x68),.out90=get32(out,0x90),
+  .preflash=get32(ctx,0x8d2c),.focus_led=get32(ctx,0x8d40),.strobe=get32(ctx,0x8d68),
+  .led_est_af=get32(ctx,0x8d3c),.fnf_led_flags=s->fnf_led.flags,.fnf_led_since_us=s->fnf_led.since_us,
+  .native_product=native_product,.windows_product=windows_product};
+ unsigned fallback=talkman_aec_select_route(&s->rear_flash,&rfi,&rear_flash_slew);
  if(!profile)s->af_preview_sof=!fallback&&!locked&&!ev&&!led_mode&&!get32(ctx,0x8d3c)?now:0;
  /* Front start (AUTO, EV 0, not locked): the native exposure stays in control
   * until it has settled and the Windows request agrees with it. */
  const int front_auto=s->front_start&&s->front_first_sof&&!locked&&!s->ev&&(!fallback||fallback==5);
- const uint32_t native_frame=get32(out,0x8c);
- const double native_product=talkman_front_start_product(get32(out,8),ll,vt,get_float(out,4));
- double windows_product=0;
  if(front_auto){
   talkman_front_start_note_native(&s->front_ae,native_frame,native_product);
   if(!fallback){
-   windows_product=talkman_front_start_product(lines,ll,vt,gain);
    int takeover=0;
    const int wait=talkman_front_start_gate(&s->front_ae,now,r->frame,windows_product,native_product,&takeover);
    if(takeover)
@@ -873,6 +916,32 @@ void talkman_windows_aec_native(void *ctx,unsigned type,const void *parameter,vo
      r?af_dark_distance(r->original_AE[0x40]):0,!!r,fl);
  const uint32_t requested_lines=fallback?get32(out,8):lines;
  const float requested_gain=fallback?get_float(out,4):gain;
+ /* This is an opt-in comparison of native callback values against the existing
+  * ambient-only worker reply. It does not participate in AE routing or write
+  * output, ACK, LED state or any other control. Both grids are measurements,
+  * not detection of mains/monitor frequency. */
+ if(!profile&&s->rear_shadow.enabled){
+  char shadow[PROP_VALUE_MAX]={0};
+  const int n=__system_property_get(TALKMAN_REAR_SHADOW_PROP,shadow);
+  if(!talkman_rear_shadow_enabled(n,shadow[0]))s->rear_shadow.enabled=0;
+  else if(r&&r==&s->result){
+   const struct talkman_rear_shadow_observation o={
+    .now_us=now,.received_us=s->received,.epoch=s->epoch,.reply_epoch=r->epoch,
+    .generation=s->generation,.reply_generation=r->generation,.sequence=r->sequence,
+    .source_frame=r->frame,.native_frame=native_frame,.native_lines=requested_lines,
+    .line_length=ll,.vt_clock=vt,.shadow_us=us,.profile=profile,.selected=selected,
+    .active=s->active,.manual=s->manual,.locked=locked,.ev=ev!=0,.fallback=fallback,
+    .led_mode=led_mode,.busy=get32(out,0x60)||get32(out,0x68)||ais_led_busy(ctx)||get32(ctx,0x8d3c)||
+       !s->fnf_led.since_us||now<s->fnf_led.since_us||now-s->fnf_led.since_us<TALKMAN_FNF_DARK_SETTLE_US,
+    .latest_result=s->have&&!r->status&&r->profile==0,.source_led_clear=s->rear_shadow_source_led_clear};
+   struct talkman_rear_shadow_measurement m;
+   if(talkman_rear_shadow_note(&s->rear_shadow,&o,&m))
+    LOG("RE16_REAR_SHADOW session=%08x epoch=%llu generation=%u seq=%u route=6 mode=%u decision=%u nativeFrame=%u statsFrame=%u ageUs=%llu nativeRequestUs=%u nativeGain=%f shadowUs=%u shadowGain=%f nativeGrid50=%u nativeGrid60=%u shadowGrid50=%u shadowGrid60=%u physical_frame_bound=false ambient_shadow=true",
+        s->session,(unsigned long long)o.epoch,o.generation,o.sequence,o.led_mode,get32(out,0x90),
+        o.native_frame,o.source_frame,(unsigned long long)m.age_us,m.native_us,requested_gain,m.shadow_us,gain,
+        m.native50_us,m.native60_us,m.shadow50_us,m.shadow60_us);
+  }
+ }
  int limited=0;
  if(front_auto&&!fallback){
   /* After the hand-over follow Windows with a bounded per-SOF step. */
@@ -889,6 +958,33 @@ void talkman_windows_aec_native(void *ctx,unsigned type,const void *parameter,vo
  }else if(front_auto)
   talkman_front_start_applied(&s->front_ae,native_product);
  if(fallback){
+  double applied_native_product=native_product;
+  /* Non-LED early hand-over to native (re16.rearflashwin=1): slew from the
+   * last applied exposure so the route transition produces no brightness jump.
+   * Active LED / precapture / strobe exposures are never modified. */
+  if(!profile&&s->rear_flash.enabled&&rear_flash_slew&&!locked){
+   const double target=talkman_rear_flash_slew_step(&s->rear_flash,native_product);
+   if(target!=native_product){
+    uint32_t adj_lines=requested_lines,adj_iso=get32(out,0x30),max_nat=65515u;
+    char long_nat[PROP_VALUE_MAX]={0};
+    if(__system_property_get("persist.vendor.camera.talkman.re16.aeclong",long_nat)==1&&long_nat[0]=='1')
+     max_nat=398407u;
+    float adj_gain=requested_gain;
+    if(talkman_rear_flash_adjust_exposure(target,ll,vt,max_nat,limits.max_total_q8/256.f,
+                                          &adj_lines,&adj_gain,&adj_iso)){
+     float adj_sec=(float)((double)adj_lines*ll/vt);
+     const uint32_t settled=0;
+     memcpy((uint8_t *)out+4,&adj_gain,4);memcpy((uint8_t *)out+8,&adj_lines,4);
+     memcpy((uint8_t *)out+0x7c,&adj_sec,4);memcpy((uint8_t *)out+0x30,&adj_iso,4);
+     memcpy(out,&settled,4);
+     memcpy((uint8_t *)ctx+0x12e4,&adj_lines,4);memcpy((uint8_t *)ctx+0x12e8,&adj_gain,4);
+     applied_native_product=talkman_front_start_product(adj_lines,ll,vt,adj_gain);
+     if(s->rear_flash_slew_reports++<32)
+      LOG("RE16_REAR_FLASH_WIN_SLEW route=native nativeFrame=%u lines=%u->%u gain=%f->%f product=%.0f->%.0f",
+          native_frame,requested_lines,adj_lines,requested_gain,adj_gain,native_product,applied_native_product);
+    }
+   }
+  }
   /* The current AUTO-flash decision (+0x90) is distinct from an active
    * LED sequence. Keep native AE ownership and leave all flash bits intact. */
   if(s->rear_start&&fallback==6&&led_mode==1&&!locked&&!s->ev&&
@@ -901,6 +997,7 @@ void talkman_windows_aec_native(void *ctx,unsigned type,const void *parameter,vo
     const uint32_t iso=(uint32_t)((double)native_iso*applied/requested_gain+.5);
     memcpy((uint8_t *)out+4,&applied,4);memcpy((uint8_t *)ctx+0x12e8,&applied,4);
     memcpy((uint8_t *)out+0x30,&iso,4);memcpy(out,&settled,4);
+    applied_native_product=talkman_front_start_product(requested_lines,ll,vt,applied);
     if(s->rear_start_reports++<32)
      LOG("RE16_REAR_START_AE_SLEW nativeFrame=%u route=6 lines=%u requestedGain=%f appliedGain=%f elapsedUs=%llu",
          get32(out,0x8c),requested_lines,requested_gain,applied,
@@ -909,25 +1006,49 @@ void talkman_windows_aec_native(void *ctx,unsigned type,const void *parameter,vo
   }else if(s->rear_start){
    s->rear_ae.product=0;s->rear_ae.last_us=0;
   }
+  if(!profile&&s->rear_flash.enabled)
+   talkman_rear_flash_note_applied(&s->rear_flash,applied_native_product);
   pthread_mutex_unlock(&guard);return;
  }
  uint32_t max_lines=profile?65526u:65515u;
  char long_lines[PROP_VALUE_MAX]={0};
  if(!profile&&__system_property_get("persist.vendor.camera.talkman.re16.aeclong",long_lines)==1&&long_lines[0]=='1')
   max_lines=398407u; /* sensor_limits() above verified the active 0x3028 wrapper cap. */
- if(!lines||lines>max_lines){pthread_mutex_unlock(&guard);return;}
+ if(!lines||lines>max_lines){
+  if(!profile&&s->rear_flash.enabled)
+   talkman_rear_flash_note_applied(&s->rear_flash,native_product);
+  pthread_mutex_unlock(&guard);return;
+ }
+ /* Original ISO stays in its factory domain inside the engine. The existing
+  * Clark public sensitivity domain has measured base50 on both sensors;
+  * convert only that interface value, preserving actual physical gains. */
+ uint32_t iso=((uint64_t)get32(r->original_AE,0x44)*50u+r->factory_base_iso/2)/r->factory_base_iso;
+ if(!profile&&s->rear_flash.enabled&&rear_flash_slew&&!locked){
+  const double win_prod=talkman_front_start_product(lines,ll,vt,gain);
+  const double target=talkman_rear_flash_slew_step(&s->rear_flash,win_prod);
+  if(target!=win_prod){
+   const uint32_t orig_lines=lines;
+   const float orig_gain=gain;
+   if(talkman_rear_flash_adjust_exposure(target,ll,vt,max_lines,limits.max_total_q8/256.f,
+                                         &lines,&gain,&iso)){
+    limited=1;
+    if(s->rear_flash_slew_reports++<32)
+     LOG("RE16_REAR_FLASH_WIN_SLEW route=original nativeFrame=%u lines=%u->%u gain=%f->%f product=%.0f->%.0f",
+         native_frame,orig_lines,lines,orig_gain,gain,win_prod,
+         talkman_front_start_product(lines,ll,vt,gain));
+   }
+  }
+ }
  if(lines>65515u&&!profile&&s->applications<12)
   LOG("RE16_AEC_LONG frame=%u lines=%u cap=%u exposureUs=%u",r->frame,lines,max_lines,us);
  const uint64_t line_us=(uint64_t)lines*ll*1000000u;
  if(limited)us=(line_us+vt/2u)/vt;
  float seconds=(float)((double)lines*ll/vt);
- /* Original ISO stays in its factory domain inside the engine. The existing
-  * Clark public sensitivity domain has measured base50 on both sensors;
-  * convert only that interface value, preserving actual physical gains. */
- uint32_t iso=((uint64_t)get32(r->original_AE,0x44)*50u+r->factory_base_iso/2)/r->factory_base_iso;
  memcpy((uint8_t *)out+4,&gain,4);memcpy((uint8_t *)out+8,&lines,4);memcpy((uint8_t *)out+0x7c,&seconds,4);memcpy((uint8_t *)out+0x30,&iso,4);
  uint32_t settled=limited?0:r->original_AE[0x3a];memcpy(out,&settled,4);
  memcpy((uint8_t *)ctx+0x12e4,&lines,4);memcpy((uint8_t *)ctx+0x12e8,&gain,4);
+ if(!profile&&s->rear_flash.enabled)
+  talkman_rear_flash_note_applied(&s->rear_flash,talkman_front_start_product(lines,ll,vt,gain));
  if(!limited&&r==&s->result&&s->gamma.magic==TALKMAN_GAMMA_MAGIC&&
     s->gamma.sequence==r->sequence&&s->gamma.frame==r->frame){
   s->applied_gamma=s->gamma;s->applied_gamma_time=s->received;
@@ -940,7 +1061,9 @@ void talkman_windows_aec_native(void *ctx,unsigned type,const void *parameter,vo
   LOG("RE16_LA40_BIND profile=%u session=%08x stats=%u sof=%u seq=%u generation=%u",
       profile,s->session,r->frame,aec_sof,r->sequence,r->generation);
  const uint32_t tone_gain_q8=(uint32_t)((uint64_t)ag*dg>>8);
- if(tone_re16_live_enabled()&&profile==0&&r==&s->result&&!s->ev&&!locked&&s->received&&
+ const int tone_mode=tone_re16_mode();
+ /* NOT 1:1 with Windows. Do not bind a solver index to a limited exposure in mode 2. */
+ if(profile<(unsigned)tone_mode&&(tone_mode!=2||!limited)&&r==&s->result&&!s->ev&&!locked&&s->received&&
     aec_sof&&(int32_t)(aec_sof-r->frame)>=0&&tone_gain_q8>=256u&&tone_gain_q8<=65536u&&
     talkman_aec_tone_unpack(r->reserved,&tone_idx)){
   if(r->sequence!=s->tone_last_sequence){
@@ -971,7 +1094,7 @@ void talkman_windows_aec_native(void *ctx,unsigned type,const void *parameter,vo
 }
 EXPORT int talkman_windows_aec_tone_sample_v1(unsigned profile,uint32_t session,uint32_t aec_frame,
  struct windows_tone_sample *out){
- if(!tone_re16_live_enabled()||profile>1||!session||!aec_frame||!out||talkman_windows_aec_mode_v1()!=2)return 1;
+ if(profile>=(unsigned)tone_re16_mode()||!session||!aec_frame||!out||talkman_windows_aec_mode_v1()!=2)return 1;
  int status=1;
  pthread_mutex_lock(&guard);
  const struct ae_state *s=state+profile;

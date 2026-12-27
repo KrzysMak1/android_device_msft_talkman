@@ -14,6 +14,7 @@
 #include "gamma_snapshot.h"
 #include "windows_base_gamma.h"
 #include "windows_tone_index.h"
+#include "../windows_aec/tone_diag_gate.h"
 #include "windows_la40_pack.h"
 #define LOG(...) __android_log_print(4,"TalkmanWindowsGamma",__VA_ARGS__)
 typedef int (*gamma_three_fn)(void *,void *,void *);
@@ -95,7 +96,7 @@ static int gamma_profile(uint32_t fingerprint){
  if(fingerprint==0x352a339e||fingerprint==0x519d04c0)return 0;
  if(fingerprint==0xcb872a85||fingerprint==0xa0973fbe)return 1;return -1;
 }
-static uint64_t gamma_components(unsigned profile){
+uint64_t talkman_tone_components(unsigned profile){
  void *h=dlopen(profile?"/vendor/lib/libmmcamera_ducati.so":"/vendor/lib/libmmcamera_mot_imx230_longexp.so",RTLD_NOW|RTLD_LOCAL|RTLD_NOLOAD);if(!h)return 0;
  uint64_t(*get)(void)=dlsym(h,profile?"talkman_ducati_components_q8":"talkman_sensor_components_q8");uint64_t value=get?get():0;dlclose(h);return value;
 }
@@ -118,7 +119,7 @@ static int gamma_snapshot_for(void *context,void *private,struct gamma_state *ow
  if(!gamma_property("persist.camera.talkman.wingamma"))return 1;
  int profile=gamma_profile(owner->fingerprint);
  if(!owner->context||owner->private_state!=private||!owner->session||profile<0||!gamma_ordinary(context,private))return 1;
- uint64_t gains=gamma_components((unsigned)profile);
+ uint64_t gains=talkman_tone_components((unsigned)profile);
  if(!gains||talkman_gamma_lookup((unsigned)profile,owner->session,gains,out))return 2;
  uint64_t now=gamma_now();
  if(out->version!=1||out->profile!=(unsigned)profile||out->session!=owner->session||!out->frame||out->reserved||
@@ -145,7 +146,7 @@ static int gamma_base_reference(void *context,void *private,const struct gamma_s
  if(!gamma_property("persist.camera.talkman.wingammaauto"))return -1;
  uint64_t now=gamma_now();
  if(!owner->aec_time||now<owner->aec_time||now-owner->aec_time>250000u)return -1;
- uint64_t gains=gamma_components((unsigned)gamma_profile(owner->fingerprint));
+ uint64_t gains=talkman_tone_components((unsigned)gamma_profile(owner->fingerprint));
  if(!tone_gain_matches(gains>>32,(uint32_t)gains,owner->aec.gain))return -1;
  *frame=owner->aec.frame;
  struct windows_tone_sample tone;
@@ -153,7 +154,9 @@ static int gamma_base_reference(void *context,void *private,const struct gamma_s
   *windows_frame=tone.source_frame;
   return tone.index;
  }
- return owner->aec.index;
+ /* NOT 1:1 with Windows. In matched mode leave the native queue alone
+  * instead of selecting a Windows curve with Clark's exposure index. */
+ return tone_re16_mode()==2?-1:owner->aec.index;
 }
 static int gamma_pack(uint8_t output[3076],const uint16_t curves[768]){
  void *h=dlopen("/vendor/lib/libmmcamera_isp_gamma44.so",RTLD_NOW|RTLD_LOCAL|RTLD_NOLOAD);if(!h)return 1;
@@ -269,7 +272,7 @@ int talkman_gamma_trigger(void *module,void *context,void *event,gamma_three_fn 
    if(index>=0){q.frame=source?source:UINT32_MAX-(uint32_t)index;valid=1;}
   }
   { static unsigned seen[3];int pr=gamma_profile(owner.fingerprint);unsigned p=pr<0?2u:(unsigned)pr;
-    if(why&&seen[p]++%900==0){uint64_t g=pr>=0?gamma_components((unsigned)pr):0;
+    if(why&&seen[p]++%900==0){uint64_t g=pr>=0?talkman_tone_components((unsigned)pr):0;
      LOG("GAMMA_DECLINED camera=%d reason=%d sensorAnalogQ8=%u sensorDigitalQ8=%u",pr,why,(unsigned)(g>>32),(unsigned)g);} }
   if((valid&&(!owner.overridden||owner.needs_restore||owner.last_frame!=q.frame||owner.last_index!=index))||
      (!valid&&(owner.overridden||owner.needs_restore))){

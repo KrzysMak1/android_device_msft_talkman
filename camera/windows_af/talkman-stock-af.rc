@@ -3,6 +3,9 @@ service talkman-stock-af /vendor/bin/talkman-stock-afd /data/vendor/camera/windo
     user camera
     group camera
     seclabel u:r:camera:s0
+    # NOT 1:1 with Windows: allow raising only the per-frame 3A thread to nice -10
+    # (RLIMIT_NICE 30 = 20 - (-10)) when camsched=1, without CAP_SYS_NICE or RT classes.
+    rlimit nice 30 30
     disabled
     restart_period 5
 
@@ -14,6 +17,10 @@ on property:persist.camera.talkman.windowsaf=1
 
 on property:persist.camera.talkman.windowsaf=0
     stop talkman-stock-af
+
+# NOT 1:1 with Windows: follow camsched toggle without reboot while enabled.
+on property:persist.vendor.camera.talkman.re16.camsched=* && property:persist.camera.talkman.windowsaf=1
+    restart talkman-stock-af
 
 # Front Ducati CAMIF line padding (kernel msm_isp44 camif_front_line_pad, 0 = off, 8 = fix camif 0xa28).
 on property:persist.camera.talkman.camifpad=*

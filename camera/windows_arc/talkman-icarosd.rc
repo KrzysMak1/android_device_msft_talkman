@@ -11,3 +11,8 @@ on property:persist.camera.talkman.windowsarc=1
 
 on property:persist.camera.talkman.windowsarc=0
     stop talkman-icarosd
+
+# NOT 1:1 with Windows: follow camsched toggle without reboot while enabled
+# (restarting also retires any persistent talkman-icaros-worker child).
+on property:persist.vendor.camera.talkman.re16.camsched=* && property:persist.camera.talkman.windowsarc=1
+    restart talkman-icarosd

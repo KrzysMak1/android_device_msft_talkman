@@ -256,6 +256,8 @@ static bool make_header(struct dng_header *dng, unsigned width, unsigned height,
 
 int main(int argc, char **argv)
 {
+    /* NOT 1:1 with Windows. Old helpers return EX_USAGE (64) for this probe. */
+    if (argc == 2 && !strcmp(argv[1], "--frameboard-v1") && fb_enabled()) return 0;
     /* Icaros launcher ABI: image, CRT, DCC, NVM, output dir, factory, packet. */
     if (argc != 8)
         return 64;

@@ -16,6 +16,7 @@
 #include <stdlib.h>
 #include <errno.h>
 #include "awb_protocol.h"
+#include "../talkman_3a_io.h"
 #include "wb_cap.h"
 #include "flash_awb.h"
 #include "completed_awb.h"
@@ -85,22 +86,28 @@ static uint32_t word(const void *p,unsigned off){uint32_t v;memcpy(&v,(const uin
 /* R02: publish the forwarded complete original result + gamma for the ARC
  * still path (talkman_3a_live.h). Best effort, never blocks MCT delivery. */
 static void publish_3a_live(int profile,const struct talkman_awb_reply *r,const struct talkman_awb_compact_reply *full,
- const struct talkman_gamma_reply *gamma,int gamma_ok,uint64_t now){
+ const struct talkman_gamma_reply *gamma,int gamma_ok,uint64_t now,uint64_t source_us){
  static uint8_t *map;static int failed;
- if(profile<0||profile>1||!full||full->magic!=TALKMAN_AWB_COMPACT_MAGIC||full->output_bytes!=113||full->status||failed)return;
- if(!map){
-  int fd=open(TALKMAN_3A_LIVE_PATH,O_RDWR|O_CREAT|O_CLOEXEC,0640);if(fd<0){failed=1;return;}
-  if(ftruncate(fd,1024)){close(fd);failed=1;return;}
-  void *m=mmap(NULL,1024,PROT_READ|PROT_WRITE,MAP_SHARED,fd,0);close(fd);if(m==MAP_FAILED){failed=1;return;}map=m;
- }
- struct talkman_3a_live *l=(struct talkman_3a_live *)(map+512*profile);
- uint32_t seq=__atomic_load_n(&l->seq,__ATOMIC_RELAXED);
- __atomic_store_n(&l->seq,seq|1u,__ATOMIC_RELAXED);__atomic_thread_fence(__ATOMIC_RELEASE);
+ if(profile<0||profile>1||!full||full->magic!=TALKMAN_AWB_COMPACT_MAGIC||full->output_bytes!=113||full->status)return;
+ struct talkman_3a_live rec={0},*l=&rec;
  l->magic=TALKMAN_3A_LIVE_MAGIC;l->version=1;l->profile=(uint32_t)profile;l->frame=r->frame;l->sequence=r->sequence;
  l->cct=word(r->original_output,24);for(unsigned c=0;c<3;++c)l->gains_q8[c]=word(r->original_output,44+c*4);
  l->time_us=now;memcpy(l->compact,full->original_output,113);
  gamma_ok=gamma_ok&&gamma&&gamma->frame==r->frame&&gamma->sequence==r->sequence;
  l->gamma_valid=gamma_ok?1u:0u;if(gamma_ok)memcpy(l->gamma,gamma->byte_curve,256);
+ /* NOT 1:1 with Windows. File-only sequence and unused bytes stay local. */
+ if(fb_publish(profile,FB_AWB,r->frame,0,source_us,l,sizeof(*l))||failed)return;
+ if(!map){
+  int fd=open(TALKMAN_3A_LIVE_PATH,O_RDWR|O_CREAT|O_CLOEXEC,0640);if(fd<0){failed=1;return;}
+  if(ftruncate(fd,1024)){close(fd);failed=1;return;}
+  void *m=mmap(NULL,1024,PROT_READ|PROT_WRITE,MAP_SHARED,fd,0);close(fd);if(m==MAP_FAILED){failed=1;return;}map=m;
+ }
+ l=(struct talkman_3a_live *)(map+512*profile);
+ uint32_t seq=__atomic_load_n(&l->seq,__ATOMIC_RELAXED);
+ __atomic_store_n(&l->seq,seq|1u,__ATOMIC_RELAXED);__atomic_thread_fence(__ATOMIC_RELEASE);
+ memcpy(&l->magic,&rec.magic,offsetof(struct talkman_3a_live,reserved)-sizeof(l->seq));
+ l->time_us=rec.time_us;memcpy(l->compact,rec.compact,113);
+ if(gamma_ok)memcpy(l->gamma,rec.gamma,256);
  __atomic_thread_fence(__ATOMIC_RELEASE);__atomic_store_n(&l->seq,(seq|1u)+1u,__ATOMIC_RELAXED);
 }
 static uint64_t now_us(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return(uint64_t)t.tv_sec*1000000u+t.tv_nsec/1000u;}
@@ -359,7 +366,9 @@ static void capture_request(int profile,const struct talkman_awb_request *q,
  close(fd);
  LOG("ORIGINAL_AEC_PHYSICAL_REQUEST profile=%d frame=%u complete=%d file=%s",profile,q->frame,ok,path);
 }
-struct connection {int fd;uint64_t epoch;uint32_t gamma_generation,serial,gamma_index,awb_index;};
+/* NOT 1:1 with Windows. AWB and standalone gamma each own their socket and slot. */
+struct connection {int fd;uint64_t epoch;uint32_t gamma_generation,serial,gamma_index,awb_index;struct talkman_shm channel;};
+static void close_math(struct connection *c){talkman_3a_close(&c->channel,&c->fd);}
 /* Opt-in, bounded solver evidence on THIS math thread, never on MCT. These
  * are normalized real inputs plus the full original reply, not saved images.
  * A new socket has independent temporal state; query_index1 proves its start.
@@ -378,27 +387,33 @@ static void capture_gamma(int profile,const struct connection *c,const struct ta
  int ok=write(fd,header,sizeof(header))==sizeof(header)&&write(fd,r,sizeof(*r))==sizeof(*r);close(fd);
  LOG("ORIGINAL_GAMMA_CAPTURE profile=%d frame=%u complete=%d file=%s",profile,r->frame,ok,path);
 }
-static int connect_math(struct connection *c,int profile){
+static int connect_math(struct connection *c,int profile,int streaming){
  if(c->fd<0){
-  int fd=socket(AF_UNIX,SOCK_SEQPACKET|SOCK_CLOEXEC,0);if(fd<0)return 6;
-  struct timeval timeout={0,100000};setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&timeout,sizeof(timeout));setsockopt(fd,SOL_SOCKET,SO_SNDTIMEO,&timeout,sizeof(timeout));
-  struct sockaddr_un a={.sun_family=AF_UNIX};strcpy(a.sun_path,profile?TALKMAN_AWB_SOCKET_FRONT:TALKMAN_AWB_SOCKET_REAR);
-  struct ucred peer;socklen_t length=sizeof(peer);
-  if(connect(fd,(void *)&a,sizeof(a))||getsockopt(fd,SOL_SOCKET,SO_PEERCRED,&peer,&length)||peer.uid!=1006){close(fd);return 7;}c->fd=fd;++c->serial;c->gamma_index=c->awb_index=0;
+  int rc=talkman_3a_connect(&c->channel,&c->fd,profile?TALKMAN_AWB_SOCKET_FRONT:TALKMAN_AWB_SOCKET_REAR,streaming);
+  if(rc)return rc+5;
+  ++c->serial;c->gamma_index=c->awb_index=0;
  }
  return 0;
 }
+/* Keep the queued statistics immutable when overriding the first wire word. */
+static int send_statistics(struct connection *c,const struct talkman_awb_request *q,uint32_t magic){
+ if(magic==TALKMAN_AWB_MAGIC)return talkman_3a_send(&c->channel,c->fd,q->sequence,q,sizeof(*q),NULL,0);
+ return talkman_3a_send(&c->channel,c->fd,q->sequence,&magic,4,(const uint8_t *)q+4,sizeof(*q)-4);
+}
 static int calculate(struct connection *c,int profile,const struct talkman_awb_request *q,struct talkman_awb_reply *r,struct talkman_awb_compact_reply *full){
- int connected=connect_math(c,profile);if(connected)return connected;
+ /* Only the one-shot Kelvin callback requests the short reply. */
+ int connected=connect_math(c,profile,full!=NULL);if(connected)return connected;
  if(full){
   memset(full,0,sizeof(*full));uint32_t magic=TALKMAN_AWB_FULL_REQUEST_MAGIC;
-  struct iovec parts[2]={{&magic,4},{(void *)((const uint8_t *)q+4),sizeof(*q)-4}};struct msghdr message={.msg_iov=parts,.msg_iovlen=2};
-  if(sendmsg(c->fd,&message,MSG_NOSIGNAL)!=sizeof(*q)||recv(c->fd,full,sizeof(*full),MSG_TRUNC)!=sizeof(*full)||
-     full->magic!=TALKMAN_AWB_COMPACT_MAGIC||full->version!=1||full->sequence!=q->sequence||full->frame!=q->frame||full->status||full->profile!=(unsigned)profile||full->output_bytes!=113||full->original_output[112]>1||full->padding[0]||full->padding[1]||full->padding[2]){
-   close(c->fd);c->fd=-1;return 8;
+  if(send_statistics(c,q,magic)||recv(c->fd,full,sizeof(*full),MSG_TRUNC)!=sizeof(*full)||
+     full->magic!=TALKMAN_AWB_COMPACT_MAGIC||full->version!=1||full->sequence!=q->sequence||full->frame!=q->frame||full->status||full->profile!=(unsigned)profile||full->output_bytes!=113||full->original_output[112]>1||full->padding[0]||full->padding[1]||full->padding[2]||
+     (c->channel.slot&&talkman_shm_complete(&c->channel,full->sequence))){
+   close_math(c);return 8;
   }
   *r=(struct talkman_awb_reply){.magic=q->magic,.sequence=q->sequence,.frame=q->frame,.grid_fnv=full->grid_fnv};memcpy(r->original_output,full->original_output,112);
- }else if(send(c->fd,q,sizeof(*q),MSG_NOSIGNAL)!=sizeof(*q)||recv(c->fd,r,sizeof(*r),MSG_TRUNC)!=sizeof(*r)||r->magic!=q->magic||r->sequence!=q->sequence||r->frame!=q->frame||r->status){close(c->fd);c->fd=-1;return 8;}
+ }else if(send_statistics(c,q,TALKMAN_AWB_MAGIC)||recv(c->fd,r,sizeof(*r),MSG_TRUNC)!=sizeof(*r)||
+    r->magic!=q->magic||r->sequence!=q->sequence||r->frame!=q->frame||r->status||
+    (c->channel.slot&&talkman_shm_complete(&c->channel,r->sequence))){close_math(c);return 8;}
  ++c->awb_index;
  /* Preserve the legacy uncapped target check except for the verified ISP range. */
  unsigned cct=word(r->original_output,24);
@@ -433,21 +448,21 @@ static void capture_completed_awb(struct connection *c,int profile,const struct 
  LOG("ORIGINAL_COMPLETED_WB_CAPTURE profile=%d frame=%u sequence=%u serial=%u queryIndex=%u bytes=113 realSkip=%u complete=%d file=%s applied_frame=false",profile,q->frame,q->sequence,c->serial,c->awb_index,full.original_output[112],ok,path);
 }
 static int calculate_gamma(struct connection *c,int profile,const struct talkman_awb_request *q,struct talkman_gamma_reply *r){
- int connected=connect_math(c,profile);if(connected)return connected;
- uint32_t magic=TALKMAN_GAMMA_MAGIC;struct iovec parts[2]={{&magic,4},{(uint8_t *)q+4,sizeof(*q)-4}};
- struct msghdr message={.msg_iov=parts,.msg_iovlen=2};
- if(sendmsg(c->fd,&message,MSG_NOSIGNAL)!=sizeof(*q)||recv(c->fd,r,sizeof(*r),MSG_TRUNC)!=sizeof(*r)||
+ int connected=connect_math(c,profile,1);if(connected)return connected;
+ uint32_t magic=TALKMAN_GAMMA_MAGIC;
+ if(send_statistics(c,q,magic)||recv(c->fd,r,sizeof(*r),MSG_TRUNC)!=sizeof(*r)||
     r->magic!=magic||r->version!=1||r->sequence!=q->sequence||r->frame!=q->frame||r->status||
-    r->analog_q8!=q->analog_q8||r->digital_q8!=q->digital_q8||r->normalized_flag>1||r->temporal_control||r->exposure_adjustment!=0){close(c->fd);c->fd=-1;return 8;}
+    r->analog_q8!=q->analog_q8||r->digital_q8!=q->digital_q8||r->normalized_flag>1||r->temporal_control||r->exposure_adjustment!=0||
+    (c->channel.slot&&talkman_shm_complete(&c->channel,r->sequence))){close_math(c);return 8;}
  for(unsigned i=0;i<256;i++){
-  if((i&&r->byte_curve[i]<r->byte_curve[i-1])||(!i&&r->byte_curve[i])){close(c->fd);c->fd=-1;return 9;}
-  for(unsigned channel=0;channel<3;channel++)if(r->rgb_vfe[channel*256+i]!=((uint32_t)r->byte_curve[i]*257u>>4)){close(c->fd);c->fd=-1;return 9;}
+  if((i&&r->byte_curve[i]<r->byte_curve[i-1])||(!i&&r->byte_curve[i])){close_math(c);return 9;}
+  for(unsigned channel=0;channel<3;channel++)if(r->rgb_vfe[channel*256+i]!=((uint32_t)r->byte_curve[i]*257u>>4)){close_math(c);return 9;}
  }
  ++c->gamma_index;capture_gamma(profile,c,r);
  return 0;
 }
 static int kelvin_full_query(int profile,const struct talkman_awb_request *q,struct talkman_awb_reply *r){
- struct connection c={.fd=-1};int status=calculate(&c,profile,q,r,NULL);if(c.fd>=0)close(c.fd);return status;
+ struct connection c={.fd=-1};int status=calculate(&c,profile,q,r,NULL);close_math(&c);return status;
 }
 static void *math_loop(void *unused){
  (void)unused;struct connection connections[8],gammas[8];for(unsigned i=0;i<8;++i){connections[i]=(struct connection){.fd=-1};gammas[i]=(struct connection){.fd=-1};}
@@ -457,8 +472,8 @@ static void *math_loop(void *unused){
   struct talkman_awb_request q;struct talkman_aec_timing timing={0};struct talkman_gain_snapshot gain={0};struct talkman_exposure_program program={0};uint64_t epoch=0,ae_generation=0,start=0,received=0;int flash=0,profile=-1,do_wb=0,do_gamma=0;uint32_t gamma_generation=0;unsigned slot=8;
   pthread_mutex_lock(&guard);
   for(;;){
-   for(unsigned i=0;i<8;++i)if(connections[i].epoch!=ports[i].epoch){if(connections[i].fd>=0)close(connections[i].fd);connections[i].fd=-1;connections[i].epoch=ports[i].epoch;}
-   for(unsigned i=0;i<8;++i)if(gammas[i].epoch!=ports[i].epoch){if(gammas[i].fd>=0)close(gammas[i].fd);gammas[i].fd=-1;gammas[i].epoch=ports[i].epoch;}
+   for(unsigned i=0;i<8;++i)if(connections[i].epoch!=ports[i].epoch){close_math(connections+i);connections[i].epoch=ports[i].epoch;}
+   for(unsigned i=0;i<8;++i)if(gammas[i].epoch!=ports[i].epoch){close_math(gammas+i);gammas[i].epoch=ports[i].epoch;}
    for(unsigned n=0;n<8;++n){unsigned i=(cursor+n)%8;struct awb_port *s=ports+i;
     if(s->port&&s->pending){flash=s->queued_flash;do_wb=!s->locked&&selected_windows_mode(s)>=0;do_gamma=s->queued_gamma;gamma_generation=s->queued_gamma_generation;q=s->queued;timing=s->queued_timing;gain=s->queued_gain;program=s->queued_program;start=s->start;ae_generation=s->queued_ae_generation;s->pending=0;epoch=s->epoch;received=s->queued_time;profile=s->profile;slot=i;cursor=(i+1)%8;break;}}
    if(slot<8)break;
@@ -469,8 +484,7 @@ static void *math_loop(void *unused){
   if(flash&&(!do_wb||!flash_enabled()||!flash_request(ref,&q,epoch,ae_generation,received)))continue;
   struct talkman_awb_reply r={0};struct talkman_awb_compact_reply full={0};int status=do_wb?calculate(connections+slot,profile,&q,&r,&full):11;
   if(flash){
-   if(connections[slot].fd>=0)close(connections[slot].fd);
-   connections[slot].fd=-1;
+   close_math(connections+slot);
    if(!status&&!flash_echo(word(r.original_output,80),word(r.original_output,84),
       word(r.original_output,88),full.original_output[112],q.kelvin&255,q.kelvin>>8))status=14;
    if(status)LOG("RE16_FLASH_AWB_NATIVE frame=%u reason=%d",q.frame,status);
@@ -481,9 +495,9 @@ static void *math_loop(void *unused){
    }
   }
   struct talkman_gamma_reply gamma={0};int gamma_status=1;
-  if(gammas[slot].gamma_generation!=gamma_generation){if(gammas[slot].fd>=0)close(gammas[slot].fd);gammas[slot].fd=-1;gammas[slot].gamma_generation=gamma_generation;}
+  if(gammas[slot].gamma_generation!=gamma_generation){close_math(gammas+slot);gammas[slot].gamma_generation=gamma_generation;}
   if(do_gamma&&gamma_enabled())gamma_status=calculate_gamma(gammas+slot,profile,&q,&gamma);
-  else if(gammas[slot].fd>=0){close(gammas[slot].fd);gammas[slot].fd=-1;}
+  else if(gammas[slot].fd>=0)close_math(gammas+slot);
   uint64_t completed=now_us();
   if(!status)capture_request(profile,&q,&timing,&gain,start,received,&program);
   pthread_mutex_lock(&guard);struct awb_port *s=ports+slot;
@@ -674,7 +688,7 @@ static int observe_3a(void *port,void *event){
      if(s->flash)LOG("RE16_FLASH_AWB_APPLIED source_frame=%u CCT=%u gainsQ8=%u/%u/%u",r->frame,
          cct,word(r->original_output,44),word(r->original_output,48),word(r->original_output,52));
      if(!s->flash&&r==&s->result)publish_3a_live(s->profile,r,&s->result_full,&s->gamma,
-      s->gamma_time&&now>=s->gamma_time&&now-s->gamma_time<=250000u&&s->gamma.magic==TALKMAN_GAMMA_MAGIC&&!s->gamma.status,now);
+      s->gamma_time&&now>=s->gamma_time&&now-s->gamma_time<=250000u&&s->gamma.magic==TALKMAN_GAMMA_MAGIC&&!s->gamma.status,now,s->result_time);
      if(r==&s->transition&&s->applications<64)LOG("ORIGINAL_AWB_SWITCH_HOLD profile=%d source_frame=%u nativeMode=%d windowsMode=%d",s->profile,r->frame,s->wb_mode,selected_windows_mode(s));
      if(s->applications<12||s->applications%100==0)LOG("ORIGINAL_AWB_APPLIED profile=%d source_frame=%u CCT=%u gainsQ8=%u/%u/%u locked=%d nativeMode=%d windowsMode=%d",s->profile,r->frame,cct,word(r->original_output,44),word(r->original_output,48),word(r->original_output,52),s->locked,s->wb_mode,selected_windows_mode(s));
      ++s->applications;

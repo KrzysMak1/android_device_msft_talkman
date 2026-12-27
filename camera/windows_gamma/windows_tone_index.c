@@ -2,6 +2,7 @@
 #include <sys/system_properties.h>
 
 #include "windows_tone_index.h"
+#include "../windows_aec/tone_diag_gate.h"
 
 int talkman_tone_sample(unsigned profile, uint32_t session, const struct tone_aec *aec,
                         uint64_t now, struct windows_tone_sample *out)
@@ -21,6 +22,12 @@ int talkman_tone_sample(unsigned profile, uint32_t session, const struct tone_ae
     int valid = get && !get(profile, session, aec->frame, &sample) &&
         tone_index_valid(&sample, profile, session, aec, now);
     dlclose(lib);
+    /* NOT 1:1 with Windows. A matching SOF alone cannot bind a reused
+     * event to an exposure. Apply the sensor check's 6.25% tolerance. */
+    if (valid && tone_re16_mode() == 2) {
+        float gain = sample.gain_q8 / 256.f;
+        valid = gain >= aec->gain * .9375f && gain <= aec->gain * 1.0625f;
+    }
     if (valid)
         *out = sample;
     return valid;

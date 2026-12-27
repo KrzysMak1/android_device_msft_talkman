@@ -11,6 +11,7 @@
 #include <unistd.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include "../talkman_frameboard.h"
 
 #define TALKMAN_MICOPT_MAGIC 0x5450434du /* "MCPT" */
 #define TALKMAN_MICOPT_VERSION 1u
@@ -59,7 +60,8 @@ static inline int talkman_micopt_publish(struct talkman_micopt_writer *w, const 
 {
     if (!w || !path || profile > 1u || !lut)
         return -1;
-    if (w->have_last && !memcmp(w->last_lut, lut, 256) && now_us - w->last_us < TALKMAN_MICOPT_REFRESH_US)
+    if (w->have_last && !memcmp(w->last_lut, lut, 256) &&
+        now_us - w->last_us < TALKMAN_MICOPT_REFRESH_US && fb_legacy_current(profile, w->last_us))
         return 0;
     struct talkman_micopt_file f;
     memset(&f, 0, sizeof(f));
@@ -73,13 +75,16 @@ static inline int talkman_micopt_publish(struct talkman_micopt_writer *w, const 
     memcpy(f.lut, lut, 256);
     f.fnv = talkman_micopt_fnv(&f);
     f.seq_tail = f.seq_head;
-    int fd = open(path, O_WRONLY | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0644);
-    if (fd < 0)
-        return -1;
-    ssize_t n = pwrite(fd, &f, sizeof(f), 0);
-    close(fd);
-    if (n != (ssize_t)sizeof(f))
-        return -1;
+    /* NOT 1:1 with Windows. v2 in-reply frame LUTs never reach here. */
+    if (!fb_publish(profile, FB_MICOPT, frame, 0, now_us, &f, sizeof(f))) {
+        int fd = open(path, O_WRONLY | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0644);
+        if (fd < 0)
+            return -1;
+        ssize_t n = pwrite(fd, &f, sizeof(f), 0);
+        close(fd);
+        if (n != (ssize_t)sizeof(f))
+            return -1;
+    }
     memcpy(w->last_lut, lut, 256);
     w->have_last = 1;
     w->last_us = now_us;
@@ -101,11 +106,14 @@ static inline int talkman_micopt_read(const char *path, unsigned profile, struct
 {
     struct stat st;
     uint8_t buf[sizeof(*out) + 1];
+    int live = fb_read(profile, FB_MICOPT, FB_LATEST, 0, 0, buf, sizeof(*out));
+    if (live >= 0) return live && talkman_micopt_parse(buf, sizeof(*out), profile, out);
     int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
     if (fd < 0)
         return 0;
     ssize_t n = (fstat(fd, &st) || !S_ISREG(st.st_mode)) ? -1 : pread(fd, buf, sizeof(buf), 0);
     close(fd);
-    return n == (ssize_t)sizeof(*out) && talkman_micopt_parse(buf, (size_t)n, profile, out);
+    return n == (ssize_t)sizeof(*out) && talkman_micopt_parse(buf, (size_t)n, profile, out) &&
+           fb_legacy_current(profile, out->mono_us);
 }
 #endif

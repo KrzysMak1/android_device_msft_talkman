@@ -3,6 +3,9 @@ service talkman-stock-lsc /vendor/bin/talkman-stock-lscd
     user camera
     group camera
     seclabel u:r:camera:s0
+    # NOT 1:1 with Windows: allow raising only the per-frame 3A thread to nice -10
+    # (RLIMIT_NICE 30 = 20 - (-10)) when camsched=1, without CAP_SYS_NICE or RT classes.
+    rlimit nice 30 30
     disabled
     restart_period 5
 
@@ -11,6 +14,9 @@ service talkman-stock-front-lsc /vendor/bin/talkman-stock-lscd front
     user camera
     group camera
     seclabel u:r:camera:s0
+    # NOT 1:1 with Windows: allow raising only the per-frame 3A thread to nice -10
+    # (RLIMIT_NICE 30 = 20 - (-10)) when camsched=1, without CAP_SYS_NICE or RT classes.
+    rlimit nice 30 30
     disabled
     restart_period 5
 
@@ -29,3 +35,10 @@ on property:persist.camera.talkman.winfrontlsc=1 && property:persist.camera.talk
 
 on property:persist.camera.talkman.winfrontlsc=0
     stop talkman-stock-front-lsc
+
+# NOT 1:1 with Windows: follow camsched toggle without reboot while enabled.
+on property:persist.vendor.camera.talkman.re16.camsched=* && property:persist.camera.talkman.winlsc=1
+    restart talkman-stock-lsc
+
+on property:persist.vendor.camera.talkman.re16.camsched=* && property:persist.camera.talkman.winfrontlsc=1 && property:persist.camera.talkman.winlsc=1
+    restart talkman-stock-front-lsc

@@ -17,3 +17,9 @@ trap 'rm -rf "$out"' EXIT
 "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -g -fsanitize=address,undefined \
     -fno-sanitize-recover=all "$here/touch_roi_lifecycle_test.c" -o "$out/touch_roi_lifecycle_test"
 "$out/touch_roi_lifecycle_test"
+"${CC:-cc}" -std=c11 -Wall -Wextra -Werror -g -fsanitize=address,undefined \
+    -fno-sanitize-recover=all "$here/rear_flash_win_test.c" -lm -o "$out/rear_flash_win_test"
+"$out/rear_flash_win_test"
+"${CC:-cc}" -std=c11 -Wall -Wextra -Werror -Wno-misleading-indentation -g -fsanitize=address,undefined \
+    -fno-sanitize-recover=all -pthread -I"$here/hoststubs" "$here/aec_live_route_test.c" -lm -o "$out/aec_live_route_test"
+"$out/aec_live_route_test"

@@ -35,6 +35,7 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
+#include "../talkman_frameboard.h"
 
 #define TALKMAN_DNG_META_PATH_REAR "/data/vendor/camera/dngwin-meta-rear.bin"
 #define TALKMAN_DNG_META_PATH_FRONT "/data/vendor/camera/dngwin-meta-front.bin"
@@ -182,6 +183,13 @@ static inline bool talkman_dngm_find(const uint8_t *file, size_t bytes, bool fro
 static inline bool talkman_dngm_load(const char *path, bool front, uint64_t timestamp_ns,
                                      struct talkman_dng_meta *out)
 {
+    /* NOT 1:1 with Windows. Zero tolerance, newest usable record wins. */
+    uint8_t encoded[TALKMAN_DNG_META_RECORD_BYTES];
+    int live = fb_read(front, FB_DNG, FB_TIME, timestamp_ns, 0, encoded, sizeof(encoded));
+    if (live >= 0)
+        return live && talkman_dngm_decode(encoded, out) && out->timestamp_ns == timestamp_ns &&
+               !!(out->flags & TALKMAN_DNG_META_FRONT) == front &&
+               (out->flags & (TALKMAN_DNG_META_BLACK | TALKMAN_DNG_META_NOISE | TALKMAN_DNG_META_NEUTRAL));
     int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
     if (fd < 0) return false;
     uint8_t buf[TALKMAN_DNG_META_FILE_BYTES + 1];
@@ -215,7 +223,8 @@ static struct talkman_dngm_ring talkman_dngm_rings[2] = {
     {PTHREAD_MUTEX_INITIALIZER, {{0}}, 0, 0},
 };
 
-static inline int talkman_dngm_publish_at(const char *path, const struct talkman_dng_meta *meta)
+static inline int talkman_dngm_publish_frame(const char *path, const struct talkman_dng_meta *meta,
+                                            uint32_t frame)
 {
     struct talkman_dngm_ring *ring = &talkman_dngm_rings[!!(meta->flags & TALKMAN_DNG_META_FRONT)];
     struct talkman_dng_meta m = *meta;
@@ -233,6 +242,17 @@ static inline int talkman_dngm_publish_at(const char *path, const struct talkman
         ring->used--;
     }
     talkman_dngm_encode(&m, ring->slots[ring->used++]);
+    if (fb_enabled()) {
+        struct talkman_dng_meta checked;
+        const uint8_t *record = ring->slots[ring->used - 1];
+        /* Invalid records still consume a slot but cannot shadow a valid duplicate. */
+        uint64_t ns = talkman_dngm_decode(record, &checked) ? m.timestamp_ns : 0;
+        if (fb_publish(!!(m.flags & TALKMAN_DNG_META_FRONT), FB_DNG, frame, ns, 0,
+                       record, TALKMAN_DNG_META_RECORD_BYTES)) {
+            pthread_mutex_unlock(&ring->lock);
+            return 0;
+        }
+    }
     memset(file, 0, sizeof(file));
     talkman_dngm_put32(file, TALKMAN_DNG_META_MAGIC);
     talkman_dngm_put32(file + 4, TALKMAN_DNG_META_VERSION);
@@ -252,12 +272,20 @@ static inline int talkman_dngm_publish_at(const char *path, const struct talkman
     pthread_mutex_unlock(&ring->lock);
     return rc;
 }
-static inline int talkman_dngm_publish(const struct talkman_dng_meta *meta)
+static inline int talkman_dngm_publish_at(const char *path, const struct talkman_dng_meta *meta)
 {
-    return talkman_dngm_publish_at((meta->flags & TALKMAN_DNG_META_FRONT) ?
-            TALKMAN_DNG_META_PATH_FRONT : TALKMAN_DNG_META_PATH_REAR, meta);
+    return talkman_dngm_publish_frame(path, meta, 0);
+}
+static inline int talkman_dngm_publish_driver(const struct talkman_dng_meta *meta, uint32_t frame)
+{
+    return talkman_dngm_publish_frame((meta->flags & TALKMAN_DNG_META_FRONT) ?
+            TALKMAN_DNG_META_PATH_FRONT : TALKMAN_DNG_META_PATH_REAR, meta, frame);
 }
 
+static inline int talkman_dngm_publish(const struct talkman_dng_meta *meta)
+{
+    return talkman_dngm_publish_driver(meta, 0);
+}
 #endif /* TALKMAN_DNG_META_WRITER */
 
 /* C copy of talkman_dng_win_black/noise (talkman_dng_win.h, Clark rear 0AEACA05 and Ducati

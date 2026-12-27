@@ -27,11 +27,11 @@ static void original_tone_shadow_frame(struct tone_shadow **slot,
     const struct talkman_aec_request *q, struct talkman_aec_reply *reply)
 {
     struct tone_shadow *s = *slot;
-    const int live = tone_re16_live_enabled();
+    const int live = q->profile < (unsigned)tone_re16_mode();
     const int diag = tone_diag_enabled();
     const int version_ok = q->version == TALKMAN_AEC_VERSION ||
-        (live && q->profile == 0 && q->version == TALKMAN_AEC_FACE_VERSION);
-    if ((!live && !diag) || (!diag && q->profile != 0) || q->locked || q->ev_sixths || reply->status ||
+        (live && q->version == TALKMAN_AEC_FACE_VERSION);
+    if ((!live && !diag) || q->locked || q->ev_sixths || reply->status ||
         !version_ok || !q->session ||
         q->program.version != 2 || !q->program.coarse_lines || q->program.integration_shift ||
         q->statistics.grid.h != 64 || q->statistics.grid.v != 48) {
@@ -65,6 +65,8 @@ static void original_tone_shadow_frame(struct tone_shadow **slot,
         sizeof(tone_axis) / sizeof(tone_axis[0]), gain, q->program.coarse_lines);
     tone_shadow_begin(s, q);
     const uint32_t previous = tone_get(s, TONE_ROW);
+    /* NOT 1:1 with Windows. Keep the existing diagnostic target for front.
+     * Only rear chromatix +0xc07c has been independently verified (0x648778). */
     ((uint8_t *)s->qc)[TONE_TARGET] = 50;
     tone_put(s, TONE_FRAME, frame);
     tone_put(s, TONE_REGIONS, TONE_N);
@@ -81,7 +83,7 @@ static void original_tone_shadow_frame(struct tone_shadow **slot,
     const uint32_t stamp = tone_shadow_lookup(s, frame, &base);
     const float delayed = FN(tone_lux_fn, 0x64054c)(s->qc);
     FN(f1, 0x6447f4)((uintptr_t)s->qc);
-    if (live && q->profile == 0)
+    if (live)
         reply->reserved = talkman_aec_tone_pack(delayed);
     if (!diag)
         return;

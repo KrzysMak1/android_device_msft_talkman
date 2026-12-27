@@ -453,6 +453,8 @@ QCamera3HardwareInterface::QCamera3HardwareInterface(uint32_t cameraId,
 QCamera3HardwareInterface::~QCamera3HardwareInterface()
 {
     CDBG("%s: E", __func__);
+    // NOT 1:1 with Windows. Retire a pending photo before stopping callbacks.
+    if (!mCameraId) talkmanHillCancel(-1);
     if (mRescueRunning) {
         pthread_mutex_lock(&mRescueStopLock);
         mRescueStop = true;
@@ -727,6 +729,7 @@ int QCamera3HardwareInterface::closeCamera()
     rc = mCameraHandle->ops->close_camera(mCameraHandle->camera_handle);
     mCameraHandle = NULL;
     mCameraOpened = false;
+    fb_stream(mCameraId, 0); // NOT 1:1 with Windows. Retire this camera's epoch.
     talkmanArcNotifyLifecycle(mCameraId, false);
     talkmanArcDropAll();
 
@@ -1655,6 +1658,7 @@ int QCamera3HardwareInterface::configureStreams(
     const bool talkmanArc = talkmanArcEnabled() && jpegStream != NULL &&
             !m_bIsVideo && !nativeStill;
     if (talkmanArc || nativeStill || talkmanZslProp() > 0) talkmanArcDropAll();
+    mHillRequiredNs = 0;
     /* W2: tell why ZSL (re16.zsl>0) has no raw history in this session instead of
      * staying silent. ZSL needs HAL-internal RAW (QCamera3RawDumpChannel) = HAL3 JPEG
      * path with windowsarc=1; an explicit app RAW stream or a native still skips it. */
@@ -1741,6 +1745,8 @@ int QCamera3HardwareInterface::configureStreams(
     mStreamConfigInfo.buffer_info.max_buffers = MAX_INFLIGHT_REQUESTS;
 
     /* Initialize mPendingRequestInfo and mPendnigBuffersMap */
+    const size_t prevPendingReqs = mPendingRequestsList.size();
+    const uint32_t prevPendingBufs = mPendingBuffersMap.num_buffers;
     for (pendingRequestIterator i = mPendingRequestsList.begin();
             i != mPendingRequestsList.end();) {
         i = erasePendingRequest(i);
@@ -1751,11 +1757,32 @@ int QCamera3HardwareInterface::configureStreams(
     mPendingBuffersMap.mPendingBufferList.clear();
     mPendingReprocessResultList.clear();
 
+    {
+        char rsd[PROPERTY_VALUE_MAX] = {};
+        const int rsdLen = property_get(TALKMAN_RECSTART_DIAG_PROP, rsd, "0");
+        talkman_recstart_diag_begin(&mRecStartDiag,
+                talkman_recstart_diag_parse(rsdLen, rsd[0]));
+        if (mRecStartDiag.enabled) {
+            uint32_t typeMask = 0;
+            for (uint32_t s = 0; s < mStreamConfigInfo.num_streams; ++s) {
+                const unsigned stype = static_cast<unsigned>(mStreamConfigInfo.type[s]);
+                if (stype < 32u)
+                    typeMask |= (1u << stype);
+            }
+            ALOGI("RE16_RECSTART stage=cfg cam=%u seq=%u wasVideo=%d isVideo=%d streams=%u mask=0x%x prevPendReqs=%zu prevPendBufs=%u tnr=%d eis=%d us=%llu",
+                    mCameraId, mRecStartDiag.session_seq, bWasVideo ? 1 : 0,
+                    m_bIsVideo ? 1 : 0, mStreamConfigInfo.num_streams, typeMask,
+                    prevPendingReqs, prevPendingBufs, mTalkmanTnrActive ? 1 : 0,
+                    m_bEisEnable ? 1 : 0, (unsigned long long)talkmanMonotonicUs());
+        }
+    }
+
     mFirstRequest = true;
     mArcLscOverride = false;
     mArcLscRequestedMode = CAM_LENS_SHADING_MAP_MODE_OFF;
     mStillOverride = false;
     mStillStreamFloorUs = talkmanMonotonicUs();
+    fb_stream(mCameraId, mStillStreamFloorUs);
     const bool observeEis = m_bIsVideo && mCameraId == 0 && talkmanWineisEnabled();
     mWineis.configure(observeEis, wineisVideoWidth, wineisVideoHeight);
     mGyroDiag.start(mCameraId == 0 && tkd_enabled());
@@ -2249,6 +2276,15 @@ void QCamera3HardwareInterface::handleMetadataWithLock(
     }
 
     if (!frame_number_valid) {
+        if (mRecStartDiag.enabled && p_cam_frame_drop && p_cam_frame_drop->frame_dropped) {
+            ALOGI("RE16_RECSTART stage=meta cam=%u seq=%u frame=%u valid=0 urgent=%u uValid=%d drvFrame=%u dropped=1 dropN=%u skipDummy=0 pendReqs=%zu pendBufs=%u us=%llu",
+                    mCameraId, mRecStartDiag.session_seq, frame_number,
+                    urgent_frame_number, urgent_frame_number_valid,
+                    metadata_buf->bufs[0]->frame_idx,
+                    p_cam_frame_drop->cam_stream_ID.num_streams,
+                    mPendingRequestsList.size(), mPendingBuffersMap.num_buffers,
+                    (unsigned long long)talkmanMonotonicUs());
+        }
         CDBG("%s: Not a valid normal frame number, used as SOF only", __func__);
         mMetadataChannel->bufDone(metadata_buf);
         free(metadata_buf);
@@ -2256,6 +2292,24 @@ void QCamera3HardwareInterface::handleMetadataWithLock(
     }
     CDBG("%s: valid frame_number = %u, capture_time = %lld", __func__,
             frame_number, capture_time);
+    {
+        const int dropped = (p_cam_frame_drop && p_cam_frame_drop->frame_dropped) ? 1 : 0;
+        int skippedDummy = 0;
+        for (pendingRequestIterator di = mPendingRequestsList.begin();
+                di != mPendingRequestsList.end() && di->frame_number < frame_number; ++di) {
+            skippedDummy = 1;
+            break;
+        }
+        if (talkman_recstart_diag_should_log_meta(&mRecStartDiag, dropped, skippedDummy)) {
+            ALOGI("RE16_RECSTART stage=meta cam=%u seq=%u frame=%u valid=1 urgent=%u uValid=%d drvFrame=%u dropped=%d dropN=%u skipDummy=%d pendReqs=%zu pendBufs=%u us=%llu",
+                    mCameraId, mRecStartDiag.session_seq, frame_number,
+                    urgent_frame_number, urgent_frame_number_valid,
+                    metadata_buf->bufs[0]->frame_idx, dropped,
+                    dropped ? p_cam_frame_drop->cam_stream_ID.num_streams : 0u,
+                    skippedDummy, mPendingRequestsList.size(), mPendingBuffersMap.num_buffers,
+                    (unsigned long long)talkmanMonotonicUs());
+        }
+    }
 
     for (pendingRequestIterator i = mPendingRequestsList.begin();
             i != mPendingRequestsList.end() && i->frame_number <= frame_number;) {
@@ -2360,7 +2414,9 @@ void QCamera3HardwareInterface::handleMetadataWithLock(
                 }
                 IF_META_AVAILABLE(uint32_t, mode, CAM_INTF_META_FLASH_MODE, metadata) {
                     zslFlashMode = *mode;
-                    zslHasFlashExif = true;
+                    // NOT 1:1 with Windows. A mode alone cannot certify a frame.
+                    if (mCameraId || !property_get_bool(TALKMAN_PHOTO_PROP, 0))
+                        zslHasFlashExif = true;
                     zslFlash |= *mode == CAM_FLASH_MODE_SINGLE || *mode == CAM_FLASH_MODE_TORCH ||
                                 *mode == CAM_FLASH_MODE_ON;
                 }
@@ -3138,6 +3194,18 @@ int QCamera3HardwareInterface::processCaptureRequest(
         }
     }
 
+    /* NOT 1:1 with Windows. Only a rolling RAW history can substitute a
+     * past exposure for a HAL3 BLOB. A single native output has no history. */
+    bool startHill = false;
+    const bool hillPhoto = blob_request && !request->input_buffer && !mFlush &&
+            !mCameraId && !m_bIsVideo && request->settings &&
+            property_get_bool(TALKMAN_PHOTO_PROP, 0) &&
+            ((meta.exists(ANDROID_FLASH_MODE) &&
+              meta.find(ANDROID_FLASH_MODE).data.u8[0] == ANDROID_FLASH_MODE_SINGLE) ||
+             (meta.exists(ANDROID_CONTROL_AE_MODE) &&
+              meta.find(ANDROID_CONTROL_AE_MODE).data.u8[0] >= ANDROID_CONTROL_AE_MODE_ON_AUTO_FLASH));
+    if (hillPhoto && (!mRawDumpChannel || !talkmanZslEnabled(mCameraId)))
+        ALOGI("TALKMAN_HILL_PHOTO HAL3 native unlit: no history");
     if (blob_request && !request->input_buffer && !mFlush &&
             mRawDumpChannel && talkmanZslEnabled(mCameraId)) {
         struct timespec monoNow;
@@ -3189,6 +3257,29 @@ int QCamera3HardwareInterface::processCaptureRequest(
         zslCap.flags.manual_mode = manualMode ? 1 : 0;
         zslCap.flags.ae_lock = aeLock ? 1 : 0;
         zslCap.flags.full_fov = 1;
+        if (hillPhoto && flashActive) {
+            const int ae = meta.exists(ANDROID_CONTROL_AE_MODE) ?
+                    meta.find(ANDROID_CONTROL_AE_MODE).data.u8[0] : -1;
+            const int flash = meta.exists(ANDROID_FLASH_MODE) ?
+                    meta.find(ANDROID_FLASH_MODE).data.u8[0] : ANDROID_FLASH_MODE_OFF;
+            const bool requested = ae == ANDROID_CONTROL_AE_MODE_ON_ALWAYS_FLASH ||
+                    (ae == ANDROID_CONTROL_AE_MODE_ON && flash == ANDROID_FLASH_MODE_SINGLE) ||
+                    (ae == ANDROID_CONTROL_AE_MODE_ON_AUTO_FLASH && mHillRequiredNs > 0 &&
+                     captureClockNs >= mHillRequiredNs && captureClockNs - mHillRequiredNs < 250000000LL);
+            talkman_zsl_request_flags flags = zslCap.flags;
+            flags.flash_active = 0;
+            if (!requested || flash == ANDROID_FLASH_MODE_TORCH ||
+                    !meta.exists(ANDROID_CONTROL_CAPTURE_INTENT) ||
+                    meta.find(ANDROID_CONTROL_CAPTURE_INTENT).data.u8[0] !=
+                            ANDROID_CONTROL_CAPTURE_INTENT_STILL_CAPTURE ||
+                    !talkmanArcEnabled() || !talkmanFullFieldOfView(mParameters) ||
+                    talkman_zsl_check_eligibility(&flags) ||
+                    !property_get_bool("persist.vendor.camera.talkman.re16.flashesensor", 0)) {
+                ALOGI("TALKMAN_HILL_PHOTO ARC unlit: no eligible window");
+            } else {
+                startHill = true;
+            }
+        }
         talkmanZslRegisterCapture(zslCap);
     }
 
@@ -3265,6 +3356,8 @@ int QCamera3HardwareInterface::processCaptureRequest(
     mMetadataChannel->request(NULL, frameNumber);
 
     // Call request on other streams
+    const bool recDiagWasFirst = mFirstRequest;
+    uint32_t recDiagMask = 0;
     for (size_t i = 0; i < request->num_output_buffers; i++) {
         const camera3_stream_buffer_t& output = request->output_buffers[i];
         QCamera3Channel *channel = (QCamera3Channel *)output.stream->priv;
@@ -3273,6 +3366,8 @@ int QCamera3HardwareInterface::processCaptureRequest(
             ALOGE("%s: invalid channel pointer for stream", __func__);
             continue;
         }
+        if (mRecStartDiag.enabled)
+            recDiagMask |= channel->getStreamTypeMask();
 
         if (output.stream->format == HAL_PIXEL_FORMAT_BLOB) {
             QCamera3RegularChannel* inputChannel = NULL;
@@ -3315,13 +3410,19 @@ int QCamera3HardwareInterface::processCaptureRequest(
                 __LINE__, output.buffer, frameNumber);
            rc = channel->request(output.buffer, frameNumber);
         }
-        if (rc < 0)
+        if (rc < 0) {
+            startHill = false;
             ALOGE("%s: request failed", __func__);
+        }
     }
 
+    int recDiagSetRc = 0;
     if(request->input_buffer == NULL) {
         /*set the parameters to backend*/
         int setRc = mCameraHandle->ops->set_parms(mCameraHandle->camera_handle, mParameters);
+        recDiagSetRc = setRc;
+        // NOT 1:1 with Windows. Keep preview submissions and callbacks running.
+        if (startHill && !setRc) talkmanHillStart(frameNumber);
         if (mParameters->is_valid[CAM_INTF_META_SCALER_CROP_REGION]) {
             CDBG_HIGH("TALKMAN_ZOOM_SUBMIT camera=%u frame=%u rc=%d",
                     mCameraId, frameNumber, setRc);
@@ -3344,6 +3445,14 @@ int QCamera3HardwareInterface::processCaptureRequest(
         }
     }
 
+    if (talkman_recstart_diag_should_log_req(&mRecStartDiag, recDiagWasFirst ? 1 : 0, 0)) {
+        ALOGI("RE16_RECSTART stage=req cam=%u seq=%u frame=%u first=%d intent=%u bufs=%u mask=0x%x setRc=%d pendReqs=%zu pendBufs=%u us=%llu",
+                mCameraId, mRecStartDiag.session_seq, frameNumber,
+                recDiagWasFirst ? 1 : 0, static_cast<unsigned>(mCaptureIntent),
+                request->num_output_buffers, recDiagMask, recDiagSetRc,
+                mPendingRequestsList.size(), mPendingBuffersMap.num_buffers,
+                (unsigned long long)talkmanMonotonicUs());
+    }
     if (mWineis.enabled() && !mFlush && mCaptureIntent == CAMERA3_TEMPLATE_VIDEO_RECORD) {
         mWineis.start();
     }
@@ -3484,6 +3593,7 @@ int QCamera3HardwareInterface::flushInternal(bool rescue, uint64_t observedActiv
     }
     mFlush = true;
     if (talkmanZslProp() > 0) talkmanArcDropAll();
+    else if (!mCameraId) talkmanHillCancel(-1);
     mWineis.stop();
     pthread_mutex_unlock(&mMutex);
 
@@ -3521,6 +3631,21 @@ int QCamera3HardwareInterface::flushInternal(bool rescue, uint64_t observedActiv
     pendingRequestIterator i = mPendingRequestsList.begin();
     // No pending request: the metadata of every pending buffer was already sent.
     frameNum = i == mPendingRequestsList.end() ? UINT32_MAX : i->frame_number;
+    if (mRecStartDiag.enabled) {
+        char orphans[128] = "none";
+        size_t pos = 0;
+        unsigned listed = 0;
+        for (List<PendingBufferInfo>::iterator k = mPendingBuffersMap.mPendingBufferList.begin();
+                k != mPendingBuffersMap.mPendingBufferList.end() && listed < 4u && pos + 24 < sizeof(orphans);
+                ++k, ++listed) {
+            pos += (size_t)snprintf(orphans + pos, sizeof(orphans) - pos, "%s%u:fmt0x%x",
+                    listed ? "," : "", k->frame_number, k->stream ? k->stream->format : 0);
+        }
+        ALOGI("RE16_RECSTART stage=flush cam=%u seq=%u rescue=%d pendReqs=%zu oldestReq=%u pendBufs=%u orphans=%s us=%llu",
+                mCameraId, mRecStartDiag.session_seq, rescue ? 1 : 0,
+                mPendingRequestsList.size(), frameNum, mPendingBuffersMap.num_buffers,
+                orphans, (unsigned long long)talkmanMonotonicUs());
+    }
     mRescueArmed = false;
     CDBG("%s: Oldest frame num on  mPendingRequestsList = %d",
       __func__, frameNum);
@@ -3673,6 +3798,7 @@ int QCamera3HardwareInterface::flushInternal(bool rescue, uint64_t observedActiv
     mFlush = false;
 
     // A restart needs confirmation for its own stream-on transaction.
+    fb_stream(mCameraId, talkmanMonotonicUs());
     mCropRegionMapper = mLegacyCropRegionMapper;
     const uint64_t roiMapStart = !mFirstConfiguration && !mFirstRequest
             ? talkmanRoiMapStart() : 0;
@@ -4759,7 +4885,7 @@ QCamera3HardwareInterface::translateFromHalMetadata(
     if (dngWin && dngMeta.timestamp_ns &&
             (dngMeta.flags & (TALKMAN_DNG_META_BLACK | TALKMAN_DNG_META_NOISE))) {
         static unsigned failures;
-        if (talkman_dngm_publish(&dngMeta)) {
+        if (talkman_dngm_publish_driver(&dngMeta, driverFrame)) {
             if (failures++ < 3)
                 ALOGW("TALKMAN_DNGWIN_META publish failed errno=%d", errno);
         } else {
@@ -4879,6 +5005,8 @@ QCamera3HardwareInterface::translateCbUrgentMetadataToResultMetadata
     }
 
     IF_META_AVAILABLE(uint32_t, ae_state, CAM_INTF_META_AEC_STATE, metadata) {
+        if (!mCameraId && property_get_bool(TALKMAN_PHOTO_PROP, 0))
+            mHillRequiredNs = *ae_state == CAM_AE_STATE_FLASH_REQUIRED ? hill_clock_ns() : 0;
         uint8_t fwk_ae_state = (uint8_t) *ae_state;
         camMetadata.update(ANDROID_CONTROL_AE_STATE, &fwk_ae_state, 1);
         CDBG("%s: urgent Metadata : ANDROID_CONTROL_AE_STATE %u", __func__, *ae_state);
@@ -7230,6 +7358,13 @@ int QCamera3HardwareInterface::setFrameParameters(
 
     if(request->settings != NULL){
         rc = translateToHalMetadata(request, mParameters, snapshotStreamId);
+        // NOT 1:1 with Windows. The tagged main precedes the fallback
+        // BLOB. Keep its AE ambient and never ask for another flash.
+        if (blob_request && !mCameraId && !m_bIsVideo &&
+                property_get_bool(TALKMAN_PHOTO_PROP, 0)) {
+            ADD_SET_PARAM_ENTRY_TO_BATCH(mParameters, CAM_INTF_PARM_LED_MODE, CAM_FLASH_MODE_OFF);
+            ADD_SET_PARAM_ENTRY_TO_BATCH(mParameters, CAM_INTF_PARM_REDEYE_REDUCTION, 0);
+        }
         if (blob_request)
             memcpy(mPrevParameters, mParameters, sizeof(metadata_buffer_t));
     }
@@ -7303,10 +7438,7 @@ int QCamera3HardwareInterface::setFrameParameters(
         ev = entry.data.i32[0];
 
     talkman_front_still sample = {};
-    const int fd = open(front ? TALKMAN_FRONT_STILL_PATH : TALKMAN_REAR_STILL_PATH, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
-    if (fd < 0) return rc;
-    const bool ready = read(fd, &sample, sizeof(sample)) == sizeof(sample);
-    close(fd);
+    const bool ready = talkman_still_read(front, &sample);
     if (!ready || !talkman_still_sample_valid(&sample,
                 front ? TALKMAN_FRONT_STILL_MAGIC : TALKMAN_REAR_STILL_MAGIC,
                 front ? 66000u : 0u, cap, mStillStreamFloorUs, talkmanMonotonicUs(), ev))

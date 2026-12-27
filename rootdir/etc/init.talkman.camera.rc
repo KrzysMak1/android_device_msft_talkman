@@ -15,6 +15,10 @@ on post-fs-data
     mkdir /data/misc/camera 0770 camera camera
     mkdir /data/vendor/camera 0770 camera camera
 
+# NOT 1:1 with Windows. Private tmpfs, never truncate a live mapping on toggle.
+on property:persist.vendor.camera.talkman.re16.frameboard=1
+    mkdir /dev/talkman-frameboard 0770 camera camera
+
 on boot
     # The ARC temperature worker owns IMX230 sampling. The legacy kernel
     # sampler stays at its module default (off).

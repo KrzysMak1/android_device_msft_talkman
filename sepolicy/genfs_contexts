@@ -31,6 +31,8 @@ genfscon sysfs /devices/soc.0/fda04000.qcom,cpp                          u:objec
 # Actuator module parameters (talkman_eaca_range: verified lens range read by
 # the AF bridge/worker; talkman_eaca_ois_runtime: written by the AF bridge).
 genfscon sysfs /module/msm_actuator                                      u:object_r:sysfs_camera:s0
+# NOT 1:1 with Windows. Only expose the read-only tagged PIX evidence.
+genfscon sysfs /module/msm_flash/parameters/hill_photo_result             u:object_r:sysfs_camera:s0
 genfscon sysfs /devices/soc.0/fda10000.qcom,vfe                          u:object_r:sysfs_camera:s0
 genfscon sysfs /devices/soc.0/fda14000.qcom,vfe                          u:object_r:sysfs_camera:s0
 genfscon sysfs /devices/soc.0/fda1c000.qcom,jpeg                         u:object_r:sysfs_camera:s0

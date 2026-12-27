@@ -198,6 +198,140 @@ static void mm_channel_dispatch_super_buf(mm_camera_cmdcb_t *cmd_cb,
  *
  * RETURN     : none
  *==========================================================================*/
+/* NOT 1:1 with Windows. Pass a copy through the existing synchronous
+ * request call and into its command, without changing the camera ops ABI. */
+static __thread const struct hill_window *photo_request;
+// NOT 1:1 with Windows. AEC may run ahead of CPP. The command thread
+// signals a complete bundle without acquiring any HAL or camera mutex.
+static uint64_t hill_wait_for;
+
+static void hill_matched(uint32_t channel, uint32_t frame)
+{
+    uint64_t target = __atomic_load_n(&hill_wait_for, __ATOMIC_RELAXED);
+    if (target && channel == target >> 32 && frame >= (uint32_t)target)
+        __atomic_compare_exchange_n(&hill_wait_for, &target, 0, 0,
+                __ATOMIC_RELEASE, __ATOMIC_RELAXED);
+}
+
+int32_t talkman_photo_request(mm_camera_vtbl_t *camera, uint32_t channel,
+        const struct hill_window *window)
+{
+    int32_t rc;
+    if (window->tag && !window->rc) {
+        uint64_t target = ((uint64_t)channel << 32) | window->frame[2];
+        __atomic_store_n(&hill_wait_for, target, __ATOMIC_RELEASE);
+        for (int i = 0; i < 24 && __atomic_load_n(&hill_wait_for, __ATOMIC_ACQUIRE) == target; ++i)
+            usleep(5000);
+        __atomic_compare_exchange_n(&hill_wait_for, &target, 0, 0,
+                __ATOMIC_RELEASE, __ATOMIC_RELAXED);
+    }
+    photo_request = window;
+    rc = camera->ops->request_super_buf(camera->camera_handle, channel, 1, 0);
+    photo_request = NULL;
+    if (rc) ALOGW("TALKMAN_HILL_PHOTO native tag=%d decision=request-error rc=%d", window->tag, rc);
+    return rc;
+}
+
+/* NOT 1:1 with Windows. Snapshot buffers belong to the matched queue until
+ * dispatch. The HAL maps getPtr() at plane zero. Recheck cache invalidation
+ * after DQBUF before reading Y, without touching chroma or row padding. */
+static int hill_luma(mm_channel_t *ch, mm_camera_buf_def_t *buf, struct hill_sample *s)
+{
+    mm_stream_t *stream = mm_channel_util_get_stream_by_handler(ch, buf->stream_id);
+    if (!stream || !stream->stream_info || !buf->buffer || buf->buffer == (void *)-1 ||
+            buf->buf_type != CAM_STREAM_BUF_TYPE_MPLANE || buf->buf_idx >= stream->buf_num ||
+            (stream->stream_info->fmt != CAM_FORMAT_YUV_420_NV21 &&
+             stream->stream_info->fmt != CAM_FORMAT_YUV_420_NV12) ||
+            stream->frame_offset.num_planes != 2) return 0;
+    const cam_mp_len_offset_t *y = &stream->frame_offset.mp[0];
+    if (y->width < 64 || y->height < HILL_BANDS * 8 || y->stride < y->width ||
+            y->len > buf->frame_len || y->offset > y->len ||
+            (uint64_t)(y->height - 1) * y->stride + y->width > y->len - y->offset ||
+            !stream->mem_vtbl.invalidate_buf ||
+            stream->mem_vtbl.invalidate_buf(buf->buf_idx, stream->mem_vtbl.user_data) < 0)
+        return 0;
+    const uint8_t *base = (const uint8_t *)buf->buffer + y->offset;
+    for (unsigned b = 0; b < HILL_BANDS; ++b) {
+        unsigned sum = 0;
+        for (unsigned r = 0; r < 8; ++r) {
+            unsigned row = (uint64_t)(8 * b + r) * (y->height - 1) / (8 * HILL_BANDS - 1);
+            const uint8_t *p = base + (size_t)row * y->stride;
+            for (unsigned x = 0; x < 64; ++x)
+                sum += p[(uint64_t)x * y->width / 64];
+        }
+        double mean = sum / 512.0;
+        s->band[b] = mean > 16 ? mean - 16 : 0;
+    }
+    return 1;
+}
+
+static void hill_native_select(mm_channel_t *ch, const struct hill_window *w)
+{
+    mm_channel_queue_t *q = &ch->bundle.superbuf_queue;
+    struct cam_list *head = &q->que.head.list, *p, *nodes[4] = {0};
+    struct hill_sample samples[4] = {0};
+    const char *failure = w->tag && !w->rc ? NULL : "window";
+    char line[2048];
+    pthread_mutex_lock(&q->que.lock);
+    for (p = head->next; w->tag && !w->rc && p != head; p = p->next) {
+        cam_node_t *node = member_of(p, cam_node_t, list);
+        mm_channel_queue_node_t *b = node->data;
+        if (!b || !b->matched) continue;
+        int k = hill_index(w, b->frame_idx);
+        if (k < 0) continue;
+        if (nodes[k]) failure = "duplicate";
+        nodes[k] = p;
+        struct hill_sample *s = &samples[k];
+        for (unsigned i = 0; i < b->num_of_bufs; ++i) {
+            mm_camera_buf_def_t *buf = b->super_buf[i].buf;
+            if (!buf || buf->frame_idx != b->frame_idx) continue;
+            if (buf->stream_type == CAM_STREAM_TYPE_SNAPSHOT)
+                s->valid = hill_current(w, b->frame_idx,
+                        buf->ts.tv_sec * 1000000000LL + buf->ts.tv_nsec) && hill_luma(ch, buf, s);
+            if (buf->stream_type == CAM_STREAM_TYPE_METADATA && buf->buffer) {
+                const metadata_buffer_t *meta = buf->buffer;
+                IF_META_AVAILABLE(const int32_t, v, CAM_INTF_META_FLASH_STATE, meta) {
+                    s->fired = *v == CAM_FLASH_STATE_FIRED;
+                    s->partial = *v == CAM_FLASH_STATE_PARTIAL;
+                }
+                IF_META_AVAILABLE(const int64_t, et, CAM_INTF_META_SENSOR_EXPOSURE_TIME, meta) {
+                    s->exposure = *et;
+                }
+                IF_META_AVAILABLE(const int32_t, iso, CAM_INTF_META_SENSOR_SENSITIVITY, meta) {
+                    s->iso = *iso;
+                }
+                IF_META_AVAILABLE(const int64_t, skew, CAM_INTF_META_SENSOR_ROLLING_SHUTTER_SKEW, meta) {
+                    s->skew = *skew;
+                }
+            }
+        }
+        if (!s->valid) failure = "buffer";
+    }
+    int pick = hill_decide(w, samples, 1, failure, line, sizeof(line));
+    if (pick >= 0) {
+        cam_list_del_node(nodes[pick]);
+        cam_list_insert_before_node(nodes[pick], head->next);
+    }
+    pthread_mutex_unlock(&q->que.lock);
+    ALOGI("TALKMAN_HILL_PHOTO native %s", line);
+    if (pick < 0) {
+        q->photo_after_ns = hill_clock_ns();
+        mm_channel_superbuf_flush(ch, q, CAM_STREAM_TYPE_DEFAULT);
+    }
+}
+
+/* Flushing the list does not return CAMIF/CPP buffers still in flight.
+ * Limit the veto even if the buffer clock is unavailable. */
+static int hill_late_history(mm_channel_queue_t *q, const mm_camera_buf_def_t *buf)
+{
+    if (!q->photo_after_ns) return 0;
+    if (hill_clock_ns() - q->photo_after_ns >= 250000000LL) {
+        q->photo_after_ns = 0;
+        return 0;
+    }
+    return buf->ts.tv_sec * 1000000000LL + buf->ts.tv_nsec < q->photo_after_ns;
+}
+
 static void mm_channel_process_stream_buf(mm_camera_cmdcb_t * cmd_cb,
                                           void *user_data)
 {
@@ -235,7 +369,13 @@ static void mm_channel_process_stream_buf(mm_camera_cmdcb_t * cmd_cb,
         ch_obj->stopZslSnapshot = 0;
         ch_obj->unLockAEC = 0;
 
-        mm_channel_superbuf_skip(ch_obj, &ch_obj->bundle.superbuf_queue);
+        ch_obj->bundle.superbuf_queue.photo_after_ns = 0;
+        if (cmd_cb->u.req_buf.photo) {
+            ch_obj->needLEDFlash = FALSE;
+            hill_native_select(ch_obj, &cmd_cb->u.req_buf.window);
+        } else {
+            mm_channel_superbuf_skip(ch_obj, &ch_obj->bundle.superbuf_queue);
+        }
 
     } else if (MM_CAMERA_CMD_TYPE_START_ZSL == cmd_cb->cmd_type) {
             ch_obj->manualZSLSnapshot = TRUE;
@@ -1261,6 +1401,7 @@ int32_t mm_channel_start(mm_channel_t *my_obj)
         mm_channel_superbuf_queue_init(&my_obj->bundle.superbuf_queue);
         my_obj->bundle.superbuf_queue.num_streams = num_streams_in_bundle_queue;
         my_obj->bundle.superbuf_queue.expected_frame_id = 0;
+        my_obj->bundle.superbuf_queue.photo_after_ns = 0;
         my_obj->bundle.superbuf_queue.expected_frame_id_without_led = 0;
         my_obj->bundle.superbuf_queue.led_off_start_frame_id = 0;
         my_obj->bundle.superbuf_queue.led_on_start_frame_id = 0;
@@ -1553,6 +1694,10 @@ int32_t mm_channel_request_super_buf(mm_channel_t *my_obj,
         node->cmd_type = MM_CAMERA_CMD_TYPE_REQ_DATA_CB;
         node->u.req_buf.num_buf_requested = num_buf_requested;
         node->u.req_buf.num_retro_buf_requested = num_retro_buf_requested;
+        if (photo_request && num_buf_requested == 1 && !num_retro_buf_requested) {
+            node->u.req_buf.photo = 1;
+            node->u.req_buf.window = *photo_request;
+        }
 
         /* enqueue to cmd thread */
         cam_queue_enq(&(my_obj->cmd_thread.cmd_queue), node);
@@ -2320,7 +2465,7 @@ int32_t mm_channel_superbuf_comp_and_enqueue(
         return -1;
     }
 
-    if(buf_info->frame_idx == 0) {
+    if (buf_info->frame_idx == 0 || hill_late_history(queue, buf_info->buf)) {
         mm_channel_qbuf(ch_obj, buf_info->buf);
         return 0;
     }
@@ -2443,6 +2588,7 @@ int32_t mm_channel_superbuf_comp_and_enqueue(
                     queue->attr.post_frame_skip, queue->expected_frame_id);
 
             queue->match_cnt++;
+            hill_matched(ch_obj->my_hdl, buf_info->frame_idx);
 
             /* Any older unmatched buffer need to be released */
             if ( last_buf ) {

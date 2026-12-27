@@ -9,6 +9,7 @@
 #define TALKMAN_FACE_LIMIT 7u
 #define TALKMAN_FACE_MAX_AGE_US 250000u
 #define TALKMAN_FACE_MAX_DIMENSION 8192u
+#define TALKMAN_FACE_TRACK_PROP "persist.vendor.camera.talkman.re16.facetrack"
 
 struct talkman_face_box {
  uint32_t x, y, w, h;
@@ -25,10 +26,20 @@ struct talkman_face_geometry {
  uint32_t output_w, output_h;
 };
 
-/* CProcessor_FaceTracker::CalculateFaceWeights: truncate after each bonus. */
+static inline int talkman_face_inside(const struct talkman_face_box *box,
+ const struct talkman_face_box *crop)
+{
+ return box->w && box->h && box->x >= crop->x && box->y >= crop->y &&
+        box->w <= crop->w && box->h <= crop->h &&
+        box->x - crop->x <= crop->w - box->w && box->y - crop->y <= crop->h - box->h;
+}
+
+/* LumiaDeviceMFT 0x1002ac90 retains the previous center for ranking.
+ * NOT 1:1 with Windows. Clark loss/reset events delimit tracking here.
+ * The age limit on actual metering remains independent of this bonus. */
 static inline void talkman_front_face_select(struct talkman_front_face *face,
  const struct talkman_face_box *boxes, uint32_t count,
- const struct talkman_face_geometry *geometry, uint64_t now)
+ const struct talkman_face_geometry *geometry, uint64_t now, int retain_center)
 {
  uint32_t weights[TALKMAN_FACE_LIMIT] = {0};
  if (count > TALKMAN_FACE_LIMIT ||
@@ -38,7 +49,7 @@ static inline void talkman_front_face_select(struct talkman_front_face *face,
  uint32_t previous = 0, central = 0, best = 0;
  uint32_t previous_distance = UINT32_MAX, central_distance = UINT32_MAX;
  int track = face->event_us && now >= face->event_us &&
-             now - face->event_us <= TALKMAN_FACE_MAX_AGE_US;
+             (retain_center || now - face->event_us <= TALKMAN_FACE_MAX_AGE_US);
  for (uint32_t i = 0; i < count; ++i) {
   const struct talkman_face_box *box = boxes + i;
   if (!box->w || box->x >= geometry->output_w ||

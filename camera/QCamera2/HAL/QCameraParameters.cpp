@@ -42,6 +42,7 @@
 #include "QCamera2HWI.h"
 #include "QCameraParameters.h"
 #include "QCameraTorch.h"
+#include "../util/talkman_photo.h"
 
 #define ASPECT_TOLERANCE 0.001
 
@@ -8552,7 +8553,9 @@ int32_t QCameraParameters::updateFlash(bool commitSettings)
  *==========================================================================*/
 int32_t QCameraParameters::getLedStrobeMode()
 {
-    if (!m_bLedTorchOnly ||
+    // NOT 1:1 with Windows. The tagged path also owns daemon-board mains.
+    if ((!m_bLedTorchOnly && !(m_pCapability && m_pCapability->position == CAM_POSITION_BACK &&
+            property_get_bool(TALKMAN_PHOTO_PROP, 0))) ||
             isHDREnabled() || m_bAeBracketingEnabled || m_bAFBracketingOn ||
             m_bOptiZoomOn || m_bReFocusOn) {
         return CAM_FLASH_MODE_OFF;
@@ -9238,6 +9241,11 @@ uint8_t QCameraParameters::getZSLBurstInterval()
 uint8_t QCameraParameters::getZSLQueueDepth()
 {
     int qdepth = getInt(KEY_QC_ZSL_QUEUE_DEPTH);
+    // NOT 1:1 with Windows. Keep three PIX bundles plus one callback of slack.
+    // This accessor also sizes the backing stream buffers.
+    if (qdepth < 4 && m_pCapability && m_pCapability->position == CAM_POSITION_BACK &&
+            property_get_bool(TALKMAN_PHOTO_PROP, 0))
+        return 4;
     if (qdepth < 0) {
         qdepth = 2;
     }
