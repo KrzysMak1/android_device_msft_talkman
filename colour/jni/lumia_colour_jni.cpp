@@ -55,8 +55,10 @@ void fillRow(mdp_pcc_coeff* row, const jlong* v) {
     row->rr = static_cast<uint32_t>(v[7]) & 0x0fffffff;
     row->gg = static_cast<uint32_t>(v[8]) & 0x0fffffff;
     row->bb = static_cast<uint32_t>(v[9]) & 0x0fffffff;
-    row->rgb_0 = static_cast<uint32_t>(v[10]);
-    row->rgb_1 = static_cast<uint32_t>(v[10] >> 32) & 0xff;
+    // rgb_0 is the 8 bit register with bits 39..32, rgb_1 has the low 32 bits: on the phone
+    // 0xfffffe55 written to rgb_0 reads back as 0x55. Swapped, blue goes to 0 (yellow screen).
+    row->rgb_0 = static_cast<uint32_t>(v[10] >> 32) & 0xff;
+    row->rgb_1 = static_cast<uint32_t>(v[10]);
 }
 
 // regs: 3 output channels x 11 terms; null switches the PCC off.
