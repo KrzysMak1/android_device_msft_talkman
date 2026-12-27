@@ -56,7 +56,7 @@ allow system_server sysfs_leds:file write;
 
 binder_call(system_server, hal_camera_default)
 
-# LumiaColorProfileController + WindowsHbmController: MDSS PCC and Duke fb0/hbm (opt-in)
+# LumiaColorProfileController + WindowsHbmController: MDSS PCC and Duke fb0/talkman_hbm (opt-in)
 allow system_server sysfs_livedisplay_tuneable:file rw_file_perms;
 allow system_server sysfs_graphics:dir search;
 allow system_server sysfs_graphics:lnk_file read;

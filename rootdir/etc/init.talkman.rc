@@ -150,8 +150,8 @@ on init
     chmod 0660 /sys/devices/virtual/graphics/fb0/pcc_format
 
     # Talkman Duke HBM node (off by default behind persist.sys.talkman.win_hbm)
-    chown system system /sys/devices/virtual/graphics/fb0/hbm
-    chmod 0660 /sys/devices/virtual/graphics/fb0/hbm
+    chown system system /sys/devices/virtual/graphics/fb0/talkman_hbm
+    chmod 0660 /sys/devices/virtual/graphics/fb0/talkman_hbm
 
     # Use the kernel's built-in default (LZO). This driver can accept an
     # unavailable compressor name and then fail when setting disksize.

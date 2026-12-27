@@ -90,8 +90,7 @@ genfscon sysfs /devices/pci0000:00/0000:00:00.0/0000:01:00.0/net/wlan0   u:objec
 genfscon sysfs /devices/virtual/graphics/fb0                             u:object_r:sysfs_graphics:s0
 genfscon sysfs /devices/virtual/graphics/fb0/pcc_matrix                  u:object_r:sysfs_livedisplay_tuneable:s0
 genfscon sysfs /devices/virtual/graphics/fb0/pcc_format                  u:object_r:sysfs_livedisplay_tuneable:s0
-# /devices/virtual/graphics/fb0/hbm is already labeled sysfs_livedisplay_tuneable in
-# device/lineage/sepolicy/common/dynamic/genfs_contexts (do not duplicate genfscon).
+genfscon sysfs /devices/virtual/graphics/fb0/talkman_hbm                 u:object_r:sysfs_livedisplay_tuneable:s0
 genfscon sysfs /devices/virtual/graphics/fb1                             u:object_r:sysfs_graphics:s0
 # qpnp-* suffix is an SPMI IDA id (spmi_add_device), not a DT unit address.
 # Talkman nodes: qcom,qpnp-smbcharger, qcom,qpnp-fg (mmo charger.dtsi / pmi8994).

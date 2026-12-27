@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     Copyright (C) 2026 The LineageOS Project
+     SPDX-License-Identifier: Apache-2.0
+
+     Opt-in SystemUI doze display state overlay for Lumia 950 (talkman).
+     Only included when TALKMAN_GLANCE=true. Enables STATE_DOZE (MDSS LP1)
+     and STATE_DOZE_SUSPEND (MDSS LP2 when HWC + kernel opt-in gates are on).
+     Proximity pocket-off and notification pulse remain enabled.
+-->
+<resources>
+    <bool name="doze_display_state_supported">true</bool>
+    <bool name="doze_suspend_display_state_supported">true</bool>
+    <bool name="doze_proximity_check_before_pulse">true</bool>
+    <bool name="doze_proximity_sensor_supported">true</bool>
+    <bool name="doze_pulse_on_notifications">true</bool>
+
+    <!--
+         Use the calibrated QPDS-T900 ambient light sensor (android.sensor.light)
+         for Glance brightness when persist.sys.talkman.glance=1.
+         Note: QPDS-T900 is a non-wakeup AP I2C sensor so it samples at entry and
+         on wake/minute ticks without waking the CPU during sleep (NOT 1:1 with
+         Windows continuous sleep-time polling). Ignored when persist.sys.talkman.glance=0.
+    -->
+    <string name="doze_brightness_sensor_type" translatable="false">android.sensor.light</string>
+    <!-- Knot brightness levels (0, 2, 10, 40, 100, 250, 500, 1000, 3000 lux) * 10%, floor 0x0a3d >> 8 = 10 -->
+    <integer-array name="config_doze_brightness_sensor_to_brightness">
+        <item>10</item>
+        <item>10</item>
+        <item>10</item>
+        <item>10</item>
+        <item>11</item>
+        <item>13</item>
+        <item>15</item>
+        <item>19</item>
+        <item>25</item>
+    </integer-array>
+    <integer-array name="config_doze_brightness_sensor_to_scrim_opacity">
+        <item>0</item>
+        <item>0</item>
+        <item>0</item>
+        <item>0</item>
+        <item>0</item>
+        <item>0</item>
+        <item>0</item>
+        <item>0</item>
+        <item>0</item>
+    </integer-array>
+</resources>

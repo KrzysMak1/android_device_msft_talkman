@@ -1,0 +1,939 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: KrzysMak1 <181881039+KrzysMak1@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 14:46:28 +0100
+Subject: [PATCH] SystemUI: Windows Glance screen (opt-in)
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Change-Id: I7cd82e48932976616a0de87b8db3fb6d54763cf7
+---
+ .../com/android/systemui/doze/DozeHost.java   |   6 +
+ .../android/systemui/doze/DozeMachine.java    |  39 +++
+ .../systemui/doze/DozeScreenBrightness.java   |  58 +++-
+ .../systemui/doze/DozeScreenState.java        |   4 +-
+ .../android/systemui/doze/DozeTriggers.java   |  13 +
+ .../src/com/android/systemui/doze/DozeUi.java | 172 ++++++++++
+ .../systemui/doze/TalkmanGlancePolicy.java    | 323 ++++++++++++++++++
+ .../statusbar/phone/DozeParameters.java       |   6 +-
+ .../statusbar/phone/DozeServiceHost.java      |  36 ++
+ 9 files changed, 645 insertions(+), 12 deletions(-)
+ create mode 100644 packages/SystemUI/src/com/android/systemui/doze/TalkmanGlancePolicy.java
+
+diff --git a/packages/SystemUI/src/com/android/systemui/doze/DozeHost.java b/packages/SystemUI/src/com/android/systemui/doze/DozeHost.java
+index 2beed4c6..b3780e3e 100644
+--- a/packages/SystemUI/src/com/android/systemui/doze/DozeHost.java
++++ b/packages/SystemUI/src/com/android/systemui/doze/DozeHost.java
+@@ -55,6 +55,12 @@ public interface DozeHost {
+      */
+     default void setAodDimmingScrim(float scrimOpacity) {}
+ 
++    /**
++     * Applies or clears a Glance Night Mode RGB color tint on the doze window.
++     * @param colorRgb 0 to clear tint, or 0xRRGGBB (e.g. 0xFF0000 red, 0x00FF00 green, 0x0000FF blue).
++     */
++    default void setGlanceNightColorTint(int colorRgb) {}
++
+     /**
+      * Sets the actual display brightness.
+      * @param value from 0 to 255.
+diff --git a/packages/SystemUI/src/com/android/systemui/doze/DozeMachine.java b/packages/SystemUI/src/com/android/systemui/doze/DozeMachine.java
+index 789ad622..22e81dd7 100644
+--- a/packages/SystemUI/src/com/android/systemui/doze/DozeMachine.java
++++ b/packages/SystemUI/src/com/android/systemui/doze/DozeMachine.java
+@@ -151,6 +151,8 @@ public class DozeMachine {
+     private State mState = State.UNINITIALIZED;
+     private int mPulseReason;
+     private boolean mWakeLockHeldForCurrentState = false;
++    private boolean mGlanceSuppressAod = false;
++    private Boolean mGlancePluggedIn;
+     private DockManager mDockManager;
+ 
+     @Inject
+@@ -269,6 +271,36 @@ public class DozeMachine {
+         mDozeService.requestWakeUp();
+     }
+ 
++    /**
++     * ACTION_POWER_CONNECTED/DISCONNECTED arrive before the ACTION_BATTERY_CHANGED that updates
++     * BatteryController, so the state from the broadcast wins for the rest of this doze.
++     */
++    void setGlancePluggedIn(boolean pluggedIn) {
++        mGlancePluggedIn = pluggedIn;
++    }
++
++    boolean isPluggedIn() {
++        if (mGlancePluggedIn != null) {
++            return mGlancePluggedIn;
++        }
++        return mBatteryController != null && mBatteryController.isPluggedIn();
++    }
++
++    boolean isPowerSave() {
++        return mBatteryController != null
++                && (mBatteryController.isPowerSave() || mBatteryController.isAodPowerSave());
++    }
++
++    void setGlanceSuppressAod(boolean suppress) {
++        mGlanceSuppressAod = suppress;
++    }
++
++    void notifyGlancePolicyChanged() {
++        for (Part p : mParts) {
++            p.onGlancePolicyChanged();
++        }
++    }
++
+     public boolean isExecutingTransition() {
+         return !mQueuedRequests.isEmpty();
+     }
+@@ -362,6 +394,10 @@ public class DozeMachine {
+             mDozeLog.traceDozeSuppressed(requestedState);
+             return State.DOZE;
+         }
++        if (TalkmanGlancePolicy.isEnabled() && mGlanceSuppressAod && requestedState.isAlwaysOn()) {
++            Log.i(TAG, "Talkman Glance policy suppressing state: " + requestedState);
++            return State.DOZE;
++        }
+         if ((mState == State.DOZE_AOD_PAUSED || mState == State.DOZE_AOD_PAUSING
+                 || mState == State.DOZE_AOD || mState == State.DOZE
+                 || mState == State.DOZE_AOD_DOCKED) && requestedState == State.DOZE_PULSE_DONE) {
+@@ -446,6 +482,9 @@ public class DozeMachine {
+ 
+         /** Sets the {@link DozeMachine} when this Part is associated with one. */
+         default void setDozeMachine(DozeMachine dozeMachine) {}
++
++        /** Notifies parts when charging or battery saver state changes for Talkman Glance. */
++        default void onGlancePolicyChanged() {}
+     }
+ 
+     /** A wrapper interface for {@link android.service.dreams.DreamService} */
+diff --git a/packages/SystemUI/src/com/android/systemui/doze/DozeScreenBrightness.java b/packages/SystemUI/src/com/android/systemui/doze/DozeScreenBrightness.java
+index d27c39a8..bf21b868 100644
+--- a/packages/SystemUI/src/com/android/systemui/doze/DozeScreenBrightness.java
++++ b/packages/SystemUI/src/com/android/systemui/doze/DozeScreenBrightness.java
+@@ -90,6 +90,7 @@ public class DozeScreenBrightness extends BroadcastReceiver implements DozeMachi
+     private boolean mPaused = false;
+     private boolean mScreenOff = false;
+     private int mLastSensorValue = -1;
++    private float mLastLuxValue = -1f;
+ 
+     /**
+      * Debug value used for emulating various display brightness buckets:
+@@ -153,6 +154,11 @@ public class DozeScreenBrightness extends BroadcastReceiver implements DozeMachi
+                 setLightSensorEnabled(false);
+                 resetBrightnessToDefault();
+                 break;
++            case DOZE_AOD_PAUSED:
++                if (TalkmanGlancePolicy.isEnabled()) {
++                    setLightSensorEnabled(false);
++                }
++                break;
+             case FINISH:
+                 onDestroy();
+                 break;
+@@ -174,6 +180,7 @@ public class DozeScreenBrightness extends BroadcastReceiver implements DozeMachi
+         try {
+             if (mRegistered) {
+                 mLastSensorValue = (int) event.values[0];
++                mLastLuxValue = event.values[0];
+                 updateBrightnessAndReady(false /* force */);
+             }
+         } finally {
+@@ -185,7 +192,15 @@ public class DozeScreenBrightness extends BroadcastReceiver implements DozeMachi
+         if (force || mRegistered || mDebugBrightnessBucket != -1) {
+             int sensorValue = mDebugBrightnessBucket == -1
+                     ? mLastSensorValue : mDebugBrightnessBucket;
+-            int brightness = computeBrightness(sensorValue);
++            int brightness;
++            if (mDebugBrightnessBucket == -1 && isGlanceLuxSensor()) {
++                // NOT 1:1 with Windows while CPU sleeps (non-wakeup AP I2C ALS updates on wake/tick).
++                brightness = mLastLuxValue >= 0f
++                        ? TalkmanGlancePolicy.luxToGlanceBrightness(mLastLuxValue)
++                        : mDefaultDozeBrightness;
++            } else {
++                brightness = computeBrightness(sensorValue);
++            }
+             boolean brightnessReady = brightness > 0;
+             if (brightnessReady) {
+                 mDozeService.setDozeScreenBrightness(
+@@ -193,8 +208,8 @@ public class DozeScreenBrightness extends BroadcastReceiver implements DozeMachi
+             }
+ 
+             int scrimOpacity = -1;
+-            if (!isLightSensorPresent()) {
+-                // No light sensor, scrims are always transparent.
++            if (!isLightSensorPresent() || isGlanceLuxSensor()) {
++                // No discrete bucket sensor: scrim stays transparent.
+                 scrimOpacity = 0;
+             } else if (brightnessReady) {
+                 // Only unblank scrim once brightness is ready.
+@@ -206,25 +221,46 @@ public class DozeScreenBrightness extends BroadcastReceiver implements DozeMachi
+         }
+     }
+ 
++    private boolean isGlanceLuxSensor() {
++        if (!TalkmanGlancePolicy.isEnabled()) {
++            return false;
++        }
++        Sensor s = getRawLightSensor();
++        return s != null && s.getType() == Sensor.TYPE_LIGHT;
++    }
++
++    private Sensor getRawLightSensor() {
++        if (!lightSensorSupportsCurrentPosture()) {
++            return (mLightSensorOptional != null && mLightSensorOptional.length > 0
++                    && mLightSensorOptional[0].isPresent())
++                    ? mLightSensorOptional[0].get() : null;
++        }
++        return mLightSensorOptional[mDevicePosture].isPresent()
++                ? mLightSensorOptional[mDevicePosture].get() : null;
++    }
++
+     private boolean lightSensorSupportsCurrentPosture() {
+         return mLightSensorOptional != null
+                 && mDevicePosture < mLightSensorOptional.length;
+     }
+ 
+     private boolean isLightSensorPresent() {
+-        if (!lightSensorSupportsCurrentPosture()) {
+-            return mLightSensorOptional != null && mLightSensorOptional[0].isPresent();
++        Sensor s = getRawLightSensor();
++        if (s == null) {
++            return false;
+         }
+-
+-        return mLightSensorOptional[mDevicePosture].isPresent();
++        // Keep stock AOSP behaviour when persist.sys.talkman.glance is OFF.
++        if (s.getType() == Sensor.TYPE_LIGHT && !TalkmanGlancePolicy.isEnabled()) {
++            return false;
++        }
++        return true;
+     }
+ 
+     private Sensor getLightSensor() {
+-        if (!lightSensorSupportsCurrentPosture()) {
++        if (!isLightSensorPresent()) {
+             return null;
+         }
+-
+-        return mLightSensorOptional[mDevicePosture].get();
++        return getRawLightSensor();
+     }
+ 
+     private int computeScrimOpacity(int sensorValue) {
+@@ -291,10 +327,12 @@ public class DozeScreenBrightness extends BroadcastReceiver implements DozeMachi
+             mRegistered = mSensorManager.registerListener(this, getLightSensor(),
+                     SensorManager.SENSOR_DELAY_NORMAL, mHandler);
+             mLastSensorValue = -1;
++            mLastLuxValue = -1f;
+         } else if (!enabled && mRegistered) {
+             mSensorManager.unregisterListener(this);
+             mRegistered = false;
+             mLastSensorValue = -1;
++            mLastLuxValue = -1f;
+             // Sensor is not enabled, hence we use the default brightness and are always ready.
+         }
+     }
+diff --git a/packages/SystemUI/src/com/android/systemui/doze/DozeScreenState.java b/packages/SystemUI/src/com/android/systemui/doze/DozeScreenState.java
+index 52db1bd0..6e3f053c 100644
+--- a/packages/SystemUI/src/com/android/systemui/doze/DozeScreenState.java
++++ b/packages/SystemUI/src/com/android/systemui/doze/DozeScreenState.java
+@@ -207,7 +207,9 @@ public class DozeScreenState implements DozeMachine.Part {
+         if (screenState != Display.STATE_UNKNOWN) {
+             if (DEBUG) Log.d(TAG, "setDozeScreenState(" + screenState + ")");
+             mDozeService.setDozeScreenState(screenState);
+-            if (screenState == Display.STATE_DOZE) {
++            if (screenState == Display.STATE_DOZE
++                    || (screenState == Display.STATE_DOZE_SUSPEND
++                            && TalkmanGlancePolicy.isEnabled())) {
+                 // If we're entering doze, update the doze screen brightness. We might have been
+                 // clamping it to the dim brightness during the screen off animation, and we should
+                 // now change it to the brightness we actually want according to the sensor.
+diff --git a/packages/SystemUI/src/com/android/systemui/doze/DozeTriggers.java b/packages/SystemUI/src/com/android/systemui/doze/DozeTriggers.java
+index 27526563..e3fb8787 100644
+--- a/packages/SystemUI/src/com/android/systemui/doze/DozeTriggers.java
++++ b/packages/SystemUI/src/com/android/systemui/doze/DozeTriggers.java
+@@ -605,6 +605,13 @@ public class DozeTriggers implements DozeMachine.Part {
+             if (Intent.ACTION_USER_SWITCHED.equals(intent.getAction())) {
+                 mDozeSensors.onUserSwitched();
+             }
++            if (TalkmanGlancePolicy.isEnabled()
++                    && (Intent.ACTION_POWER_CONNECTED.equals(intent.getAction())
++                            || Intent.ACTION_POWER_DISCONNECTED.equals(intent.getAction()))) {
++                mMachine.setGlancePluggedIn(
++                        Intent.ACTION_POWER_CONNECTED.equals(intent.getAction()));
++                mMachine.notifyGlancePolicyChanged();
++            }
+         }
+ 
+         public void register(BroadcastDispatcher broadcastDispatcher) {
+@@ -614,6 +621,8 @@ public class DozeTriggers implements DozeMachine.Part {
+             IntentFilter filter = new IntentFilter(PULSE_ACTION);
+             filter.addAction(UiModeManager.ACTION_ENTER_CAR_MODE);
+             filter.addAction(Intent.ACTION_USER_SWITCHED);
++            filter.addAction(Intent.ACTION_POWER_CONNECTED);
++            filter.addAction(Intent.ACTION_POWER_DISCONNECTED);
+             broadcastDispatcher.registerReceiver(this, filter);
+             mRegistered = true;
+         }
+@@ -653,6 +662,10 @@ public class DozeTriggers implements DozeMachine.Part {
+ 
+         @Override
+         public void onPowerSaveChanged(boolean active) {
++            if (TalkmanGlancePolicy.isEnabled()) {
++                mMachine.notifyGlancePolicyChanged();
++                return;
++            }
+             if (mDozeHost.isPowerSaveActive()) {
+                 mMachine.requestState(DozeMachine.State.DOZE);
+             } else if (mMachine.getState() == DozeMachine.State.DOZE
+diff --git a/packages/SystemUI/src/com/android/systemui/doze/DozeUi.java b/packages/SystemUI/src/com/android/systemui/doze/DozeUi.java
+index 5677072d..e458b91b 100644
+--- a/packages/SystemUI/src/com/android/systemui/doze/DozeUi.java
++++ b/packages/SystemUI/src/com/android/systemui/doze/DozeUi.java
+@@ -55,6 +55,11 @@ public class DozeUi implements DozeMachine.Part {
+     private final WakeLock mWakeLock;
+     private DozeMachine mMachine;
+     private final AlarmTimeout mTimeTicker;
++    private final AlarmTimeout mGlanceSwitchOffTimeout;
++    private final AlarmTimeout mGlanceNightBoundaryAlarm;
++    private boolean mGlanceTimedOut = false;
++    private long mGlanceScheduledTimeoutMs = -1L;
++    private int mLastGlanceNightTint = TalkmanGlancePolicy.NIGHT_TINT_NONE;
+     private final boolean mCanAnimateTransition;
+     private final DozeParameters mDozeParameters;
+     private final DozeLog mDozeLog;
+@@ -88,6 +93,11 @@ public class DozeUi implements DozeMachine.Part {
+         mCanAnimateTransition = !params.getDisplayNeedsBlanking();
+         mDozeParameters = params;
+         mTimeTicker = new AlarmTimeout(alarmManager, this::onTimeTick, "doze_time_tick", handler);
++        mGlanceSwitchOffTimeout = new AlarmTimeout(
++                alarmManager, this::onGlanceSwitchOffTimeout, "talkman_glance_timeout", handler);
++        mGlanceNightBoundaryAlarm = new AlarmTimeout(
++                alarmManager, this::onGlancePolicyChanged, "talkman_glance_night_boundary",
++                handler);
+         keyguardUpdateMonitor.registerCallback(mKeyguardVisibilityCallback);
+         mDozeLog = dozeLog;
+         mStatusBarStateController = statusBarStateController;
+@@ -135,6 +145,9 @@ public class DozeUi implements DozeMachine.Part {
+                     mHandler.postDelayed(mWakeLock.wrap(mHost::dozeTimeTick), 500);
+                 }
+                 scheduleTimeTick();
++                if (newState == DozeMachine.State.DOZE_AOD) {
++                    applyGlancePolicyForAod();
++                }
+                 break;
+             case DOZE_AOD_PAUSING:
+                 scheduleTimeTick();
+@@ -142,6 +155,11 @@ public class DozeUi implements DozeMachine.Part {
+             case DOZE:
+             case DOZE_AOD_PAUSED:
+                 unscheduleTimeTick();
++                clearGlanceNightTint();
++                if (newState == DOZE) {
++                    mGlanceSwitchOffTimeout.cancel();
++                    mGlanceScheduledTimeoutMs = -1L;
++                }
+                 break;
+             case DOZE_REQUEST_PULSE:
+                 scheduleTimeTick();
+@@ -149,10 +167,12 @@ public class DozeUi implements DozeMachine.Part {
+                 break;
+             case INITIALIZED:
+                 mHost.startDozing();
++                initGlancePolicy();
+                 break;
+             case FINISH:
+                 mHost.stopDozing();
+                 unscheduleTimeTick();
++                resetGlancePolicy();
+                 break;
+         }
+         updateAnimateWakeup(newState);
+@@ -219,6 +239,10 @@ public class DozeUi implements DozeMachine.Part {
+     private void onTimeTick() {
+         verifyLastTimeTick();
+ 
++        if (TalkmanGlancePolicy.isEnabled()) {
++            applyGlancePolicyForAod();
++        }
++
+         mHost.dozeTimeTick();
+ 
+         // Keep wakelock until a frame has been pushed.
+@@ -226,4 +250,152 @@ public class DozeUi implements DozeMachine.Part {
+ 
+         scheduleTimeTick();
+     }
++
++    private void initGlancePolicy() {
++        mGlanceTimedOut = false;
++        mGlanceScheduledTimeoutMs = -1L;
++        mGlanceSwitchOffTimeout.cancel();
++        mGlanceNightBoundaryAlarm.cancel();
++        clearGlanceNightTint();
++        if (!TalkmanGlancePolicy.isEnabled() || mMachine == null) {
++            if (mMachine != null) {
++                mMachine.setGlanceSuppressAod(false);
++            }
++            return;
++        }
++        TalkmanGlancePolicy.Config cfg = TalkmanGlancePolicy.Config.readFrom(mContext);
++        TalkmanGlancePolicy.Decision d = TalkmanGlancePolicy.evaluate(
++                cfg, mMachine.isPluggedIn(), mMachine.isPowerSave(),
++                TalkmanGlancePolicy.currentMinuteOfDay());
++        mMachine.setGlanceSuppressAod(!d.allowAod);
++        if (d.nightOffActive && d.millisUntilNightBoundary > 0L) {
++            mGlanceNightBoundaryAlarm.schedule(
++                    d.millisUntilNightBoundary, AlarmTimeout.MODE_RESCHEDULE_IF_SCHEDULED);
++        }
++    }
++
++    private void applyGlancePolicyForAod() {
++        if (!TalkmanGlancePolicy.isEnabled() || mMachine == null) {
++            return;
++        }
++        TalkmanGlancePolicy.Config cfg = TalkmanGlancePolicy.Config.readFrom(mContext);
++        TalkmanGlancePolicy.Decision d = TalkmanGlancePolicy.evaluate(
++                cfg, mMachine.isPluggedIn(), mMachine.isPowerSave(),
++                TalkmanGlancePolicy.currentMinuteOfDay());
++        if (!d.allowAod || mGlanceTimedOut) {
++            mMachine.setGlanceSuppressAod(true);
++            clearGlanceNightTint();
++            mGlanceSwitchOffTimeout.cancel();
++            mGlanceScheduledTimeoutMs = -1L;
++            if (d.nightOffActive && d.millisUntilNightBoundary > 0L) {
++                mGlanceNightBoundaryAlarm.schedule(
++                        d.millisUntilNightBoundary, AlarmTimeout.MODE_RESCHEDULE_IF_SCHEDULED);
++            }
++            mMachine.requestState(DOZE);
++            return;
++        }
++        mMachine.setGlanceSuppressAod(false);
++        setGlanceNightTint(d.nightTintRgb);
++        if (d.switchOffTimeoutMs < 0L) {
++            mGlanceSwitchOffTimeout.cancel();
++            mGlanceScheduledTimeoutMs = -1L;
++        } else if (d.switchOffTimeoutMs > 0L) {
++            if (!mGlanceSwitchOffTimeout.isScheduled()
++                    || mGlanceScheduledTimeoutMs != d.switchOffTimeoutMs) {
++                mGlanceScheduledTimeoutMs = d.switchOffTimeoutMs;
++                mGlanceSwitchOffTimeout.schedule(
++                        d.switchOffTimeoutMs, AlarmTimeout.MODE_RESCHEDULE_IF_SCHEDULED);
++            }
++        }
++        if (d.millisUntilNightBoundary > 0L) {
++            mGlanceNightBoundaryAlarm.schedule(
++                    d.millisUntilNightBoundary, AlarmTimeout.MODE_IGNORE_IF_SCHEDULED);
++        } else {
++            mGlanceNightBoundaryAlarm.cancel();
++        }
++    }
++
++    private void onGlanceSwitchOffTimeout() {
++        if (!TalkmanGlancePolicy.isEnabled() || mMachine == null) {
++            return;
++        }
++        mGlanceTimedOut = true;
++        mGlanceScheduledTimeoutMs = -1L;
++        mMachine.setGlanceSuppressAod(true);
++        final DozeMachine.State state = mMachine.getState();
++        if (state != DozeMachine.State.DOZE_AOD
++                && state != DozeMachine.State.DOZE_AOD_PAUSING
++                && state != DOZE_AOD_PAUSED) {
++            // Do not cut a notification pulse short: when it ends, the policy leads to DOZE.
++            return;
++        }
++        clearGlanceNightTint();
++        mMachine.requestState(DOZE);
++    }
++
++    @Override
++    public void onGlancePolicyChanged() {
++        if (!TalkmanGlancePolicy.isEnabled() || mMachine == null
++                || mMachine.isExecutingTransition()) {
++            return;
++        }
++        DozeMachine.State state = mMachine.getState();
++        if (state == DozeMachine.State.FINISH || state == DozeMachine.State.UNINITIALIZED) {
++            return;
++        }
++        TalkmanGlancePolicy.Config cfg = TalkmanGlancePolicy.Config.readFrom(mContext);
++        boolean pluggedIn = mMachine.isPluggedIn();
++        boolean powerSave = mMachine.isPowerSave();
++        TalkmanGlancePolicy.Decision d = TalkmanGlancePolicy.evaluate(
++                cfg, pluggedIn, powerSave, TalkmanGlancePolicy.currentMinuteOfDay());
++
++        if (pluggedIn && cfg.alwaysOnCharging && !powerSave) {
++            mGlanceTimedOut = false;
++        }
++        if (!d.allowAod) {
++            mMachine.setGlanceSuppressAod(true);
++            clearGlanceNightTint();
++            mGlanceSwitchOffTimeout.cancel();
++            mGlanceScheduledTimeoutMs = -1L;
++            if (d.nightOffActive && d.millisUntilNightBoundary > 0L) {
++                mGlanceNightBoundaryAlarm.schedule(
++                        d.millisUntilNightBoundary, AlarmTimeout.MODE_RESCHEDULE_IF_SCHEDULED);
++            }
++            if (state == DozeMachine.State.DOZE_AOD
++                    || state == DozeMachine.State.DOZE_AOD_PAUSING
++                    || state == DOZE_AOD_PAUSED) {
++                mMachine.requestState(DOZE);
++            }
++            return;
++        }
++
++        mMachine.setGlanceSuppressAod(mGlanceTimedOut);
++        if (state == DozeMachine.State.DOZE_AOD) {
++            applyGlancePolicyForAod();
++        } else if (state == DOZE && !mGlanceTimedOut && mDozeParameters.getAlwaysOn()) {
++            mMachine.requestState(DozeMachine.State.DOZE_AOD);
++        }
++    }
++
++    private void resetGlancePolicy() {
++        mGlanceTimedOut = false;
++        mGlanceScheduledTimeoutMs = -1L;
++        mGlanceSwitchOffTimeout.cancel();
++        mGlanceNightBoundaryAlarm.cancel();
++        clearGlanceNightTint();
++        if (mMachine != null) {
++            mMachine.setGlanceSuppressAod(false);
++        }
++    }
++
++    private void setGlanceNightTint(int rgb) {
++        if (mLastGlanceNightTint != rgb) {
++            mLastGlanceNightTint = rgb;
++            mHost.setGlanceNightColorTint(rgb);
++        }
++    }
++
++    private void clearGlanceNightTint() {
++        setGlanceNightTint(TalkmanGlancePolicy.NIGHT_TINT_NONE);
++    }
+ }
+diff --git a/packages/SystemUI/src/com/android/systemui/doze/TalkmanGlancePolicy.java b/packages/SystemUI/src/com/android/systemui/doze/TalkmanGlancePolicy.java
+new file mode 100644
+index 00000000..8892ae04
+--- /dev/null
++++ b/packages/SystemUI/src/com/android/systemui/doze/TalkmanGlancePolicy.java
+@@ -0,0 +1,323 @@
++/*
++ * Copyright (C) 2026 The LineageOS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.android.systemui.doze;
++
++import android.content.ContentResolver;
++import android.content.Context;
++import android.os.SystemProperties;
++import android.os.UserHandle;
++import android.provider.Settings;
++
++import java.util.Calendar;
++
++/**
++ * Pure policy and brightness mapping for Talkman (Lumia 950) Glance screen.
++ *
++ * Everything here is strictly OFF unless {@code persist.sys.talkman.glance} is set to true/1.
++ * When OFF, SystemUI doze runs stock AOSP behaviour without modification.
++ */
++public final class TalkmanGlancePolicy {
++    public static final String PROP_GLANCE_ENABLE = "persist.sys.talkman.glance";
++
++    // Settings.Secure keys (read only when persist.sys.talkman.glance=1).
++    public static final String KEY_TIMEOUT_SEC = "talkman_glance_timeout_sec";
++    public static final String KEY_ALWAYS_ON_CHARGING = "talkman_glance_always_on_charging";
++    public static final String KEY_BATTERY_SAVER_TIMEOUT_SEC =
++            "talkman_glance_battery_saver_timeout_sec";
++    public static final String KEY_NIGHT_MODE = "talkman_glance_night_mode";
++    public static final String KEY_NIGHT_START = "talkman_glance_night_start";
++    public static final String KEY_NIGHT_END = "talkman_glance_night_end";
++    public static final String KEY_NIGHT_COLOR = "talkman_glance_night_color";
++
++    // Documented defaults (exact Windows user-store defaults are NOT FOUND; NOT 1:1 with Windows).
++    public static final int DEFAULT_TIMEOUT_SEC = 900; // 15 minutes; -1 = always on; 0 = off unless charging
++    public static final boolean DEFAULT_ALWAYS_ON_CHARGING = true;
++    public static final int DEFAULT_BATTERY_SAVER_TIMEOUT_SEC = 30; // 0 = immediate off; -1 = no override
++    public static final boolean DEFAULT_NIGHT_MODE = false;
++    public static final String DEFAULT_NIGHT_START = "22:00";
++    public static final String DEFAULT_NIGHT_END = "07:00";
++    public static final String DEFAULT_NIGHT_COLOR = "red";
++
++    // Night mode RGB tints (1-bit-per-channel primary colors compatible with 3-bit DCS 0x39 Idle Mode).
++    public static final int NIGHT_TINT_NONE = 0;
++    public static final int NIGHT_TINT_RED = 0xFF0000;
++    public static final int NIGHT_TINT_GREEN = 0x00FF00;
++    public static final int NIGHT_TINT_BLUE = 0x0000FF;
++
++    // Windows 10 Mobile Duke (0xdd) ambient lux -> normal nit piecewise-linear curve
++    // (0:16, 2:32, 10:60, 40:90, 100:130, 250:160, 500:180, 1000:225, 3000:300 nit).
++    // Glance applies 10% scale and 16-bit floor 0x0a3d of 0xffff, mapped to 8-bit DCS 0x51 (>> 8).
++    private static final float[] LUX_KNOTS = {
++            0f, 2f, 10f, 40f, 100f, 250f, 500f, 1000f, 3000f
++    };
++    private static final float[] NIT_KNOTS = {
++            16f, 32f, 60f, 90f, 130f, 160f, 180f, 225f, 300f
++    };
++    private static final float PANEL_MAX_NITS = 300f;
++    private static final float GLANCE_SCALE = 0.10f;
++    private static final int GLANCE_FLOOR_16BIT = 0x0a3d;
++    public static final int GLANCE_MIN_BRIGHTNESS = GLANCE_FLOOR_16BIT >> 8; // 10
++    public static final int GLANCE_MAX_BRIGHTNESS = 25; // (int)(300 * 0.10 / 300 * 65535) >> 8 = 25
++
++    private static final int MINUTES_PER_DAY = 24 * 60;
++
++    private TalkmanGlancePolicy() {}
++
++    /** Returns true only when the single opt-in switch persist.sys.talkman.glance is enabled. */
++    public static boolean isEnabled() {
++        return SystemProperties.getBoolean(PROP_GLANCE_ENABLE, false);
++    }
++
++    /**
++     * Maps calibrated ambient lux to 8-bit Android/DCS 0x51 doze brightness (10..25),
++     * matching Windows' lux->nit piecewise-linear table * 10% with floor 0x0a3d of 0xffff.
++     */
++    public static int luxToGlanceBrightness(float lux) {
++        if (Float.isNaN(lux) || lux <= LUX_KNOTS[0]) {
++            return GLANCE_MIN_BRIGHTNESS;
++        }
++        float nits;
++        int last = LUX_KNOTS.length - 1;
++        if (lux >= LUX_KNOTS[last]) {
++            nits = NIT_KNOTS[last];
++        } else {
++            nits = NIT_KNOTS[0];
++            for (int i = 0; i < last; i++) {
++                if (lux <= LUX_KNOTS[i + 1]) {
++                    float t = (lux - LUX_KNOTS[i]) / (LUX_KNOTS[i + 1] - LUX_KNOTS[i]);
++                    nits = NIT_KNOTS[i] + t * (NIT_KNOTS[i + 1] - NIT_KNOTS[i]);
++                    break;
++                }
++            }
++        }
++        float glanceNits = nits * GLANCE_SCALE;
++        int br16 = Math.round((glanceNits / PANEL_MAX_NITS) * 65535f);
++        if (br16 < GLANCE_FLOOR_16BIT) {
++            br16 = GLANCE_FLOOR_16BIT;
++        }
++        if (br16 > 65535) {
++            br16 = 65535;
++        }
++        int br8 = br16 >> 8;
++        if (br8 < GLANCE_MIN_BRIGHTNESS) {
++            br8 = GLANCE_MIN_BRIGHTNESS;
++        } else if (br8 > GLANCE_MAX_BRIGHTNESS) {
++            br8 = GLANCE_MAX_BRIGHTNESS;
++        }
++        return br8;
++    }
++
++    /** Immutable snapshot of Glance settings from Settings.Secure. */
++    public static final class Config {
++        public final int timeoutSec;
++        public final boolean alwaysOnCharging;
++        public final int batterySaverTimeoutSec;
++        public final boolean nightModeEnabled;
++        public final int nightStartMinute;
++        public final int nightEndMinute;
++        public final String nightColor;
++
++        public Config(int timeoutSec, boolean alwaysOnCharging, int batterySaverTimeoutSec,
++                boolean nightModeEnabled, int nightStartMinute, int nightEndMinute,
++                String nightColor) {
++            this.timeoutSec = timeoutSec;
++            this.alwaysOnCharging = alwaysOnCharging;
++            this.batterySaverTimeoutSec = batterySaverTimeoutSec;
++            this.nightModeEnabled = nightModeEnabled;
++            this.nightStartMinute = clampMinute(nightStartMinute);
++            this.nightEndMinute = clampMinute(nightEndMinute);
++            this.nightColor = normalizeNightColor(nightColor);
++        }
++
++        public static Config readFrom(Context context) {
++            ContentResolver cr = context.getContentResolver();
++            int user = UserHandle.USER_CURRENT;
++            int timeout = Settings.Secure.getIntForUser(
++                    cr, KEY_TIMEOUT_SEC, DEFAULT_TIMEOUT_SEC, user);
++            boolean charging = Settings.Secure.getIntForUser(
++                    cr, KEY_ALWAYS_ON_CHARGING, DEFAULT_ALWAYS_ON_CHARGING ? 1 : 0, user) != 0;
++            int bsTimeout = Settings.Secure.getIntForUser(
++                    cr, KEY_BATTERY_SAVER_TIMEOUT_SEC, DEFAULT_BATTERY_SAVER_TIMEOUT_SEC, user);
++            boolean night = Settings.Secure.getIntForUser(
++                    cr, KEY_NIGHT_MODE, DEFAULT_NIGHT_MODE ? 1 : 0, user) != 0;
++            String startStr = Settings.Secure.getStringForUser(cr, KEY_NIGHT_START, user);
++            String endStr = Settings.Secure.getStringForUser(cr, KEY_NIGHT_END, user);
++            String color = Settings.Secure.getStringForUser(cr, KEY_NIGHT_COLOR, user);
++            return new Config(
++                    timeout,
++                    charging,
++                    bsTimeout,
++                    night,
++                    parseTimeMinutes(startStr, parseTimeMinutes(DEFAULT_NIGHT_START, 22 * 60)),
++                    parseTimeMinutes(endStr, parseTimeMinutes(DEFAULT_NIGHT_END, 7 * 60)),
++                    color);
++        }
++    }
++
++    /** Evaluation result for the current power, charging, and clock state. */
++    public static final class Decision {
++        /** Whether Glance AOD is allowed to display right now. */
++        public final boolean allowAod;
++        /**
++         * Milliseconds until automatic switch-off to DOZE (Display.STATE_OFF):
++         * {@code -1} = stay on indefinitely, {@code 0} = do not show (off now),
++         * {@code > 0} = schedule alarm for this duration.
++         */
++        public final long switchOffTimeoutMs;
++        /** Night mode color tint RGB (0 = none/normal white). */
++        public final int nightTintRgb;
++        /** True if night mode is active and configured to switch Glance off ("off"). */
++        public final boolean nightOffActive;
++        /** Milliseconds until next night-mode boundary (0 if night mode disabled or degenerate). */
++        public final long millisUntilNightBoundary;
++
++        public Decision(boolean allowAod, long switchOffTimeoutMs, int nightTintRgb,
++                boolean nightOffActive, long millisUntilNightBoundary) {
++            this.allowAod = allowAod;
++            this.switchOffTimeoutMs = switchOffTimeoutMs;
++            this.nightTintRgb = nightTintRgb;
++            this.nightOffActive = nightOffActive;
++            this.millisUntilNightBoundary = millisUntilNightBoundary;
++        }
++    }
++
++    public static Decision evaluate(Config cfg, boolean pluggedIn, boolean powerSave,
++            int nowMinuteOfDay) {
++        int now = clampMinute(nowMinuteOfDay);
++        boolean inNight = cfg.nightModeEnabled
++                && isInNightWindow(now, cfg.nightStartMinute, cfg.nightEndMinute);
++        boolean nightOff = inNight && "off".equals(cfg.nightColor);
++        int tint = (inNight && !nightOff) ? colorNameToRgb(cfg.nightColor) : NIGHT_TINT_NONE;
++        long boundaryMs = cfg.nightModeEnabled
++                ? millisUntilNextBoundary(now, cfg.nightStartMinute, cfg.nightEndMinute)
++                : 0L;
++
++        if (nightOff) {
++            return new Decision(false, 0L, NIGHT_TINT_NONE, true, boundaryMs);
++        }
++
++        // Battery saver separate switch-off timeout (NlpmService BatterySaverSwitchOffTimeout).
++        if (powerSave && cfg.batterySaverTimeoutSec >= 0) {
++            if (cfg.batterySaverTimeoutSec == 0) {
++                return new Decision(false, 0L, NIGHT_TINT_NONE, false, boundaryMs);
++            }
++            long bsMs = cfg.batterySaverTimeoutSec * 1000L;
++            if (!(cfg.alwaysOnCharging && pluggedIn) && cfg.timeoutSec > 0) {
++                long normalMs = cfg.timeoutSec * 1000L;
++                bsMs = Math.min(bsMs, normalMs);
++            }
++            return new Decision(true, bsMs, tint, false, boundaryMs);
++        }
++
++        // Always on when charging overrides timeout == 0 and disables switch-off timer.
++        if (cfg.alwaysOnCharging && pluggedIn) {
++            return new Decision(true, -1L, tint, false, boundaryMs);
++        }
++
++        if (cfg.timeoutSec == 0) {
++            return new Decision(false, 0L, NIGHT_TINT_NONE, false, boundaryMs);
++        }
++        if (cfg.timeoutSec < 0) {
++            return new Decision(true, -1L, tint, false, boundaryMs);
++        }
++        return new Decision(true, cfg.timeoutSec * 1000L, tint, false, boundaryMs);
++    }
++
++    public static int currentMinuteOfDay() {
++        Calendar cal = Calendar.getInstance();
++        return cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE);
++    }
++
++    public static boolean isInNightWindow(int nowMin, int startMin, int endMin) {
++        if (startMin == endMin) {
++            return false;
++        }
++        if (startMin < endMin) {
++            return nowMin >= startMin && nowMin < endMin;
++        }
++        // Wraps across midnight (e.g., 22:00 -> 07:00).
++        return nowMin >= startMin || nowMin < endMin;
++    }
++
++    public static long millisUntilNextBoundary(int nowMin, int startMin, int endMin) {
++        if (startMin == endMin) {
++            return 0L;
++        }
++        int targetMin = isInNightWindow(nowMin, startMin, endMin) ? endMin : startMin;
++        int deltaMin = targetMin - nowMin;
++        if (deltaMin <= 0) {
++            deltaMin += MINUTES_PER_DAY;
++        }
++        return deltaMin * 60L * 1000L;
++    }
++
++    public static int parseTimeMinutes(String hhmm, int fallbackMinutes) {
++        if (hhmm == null) {
++            return fallbackMinutes;
++        }
++        String trimmed = hhmm.trim();
++        int colon = trimmed.indexOf(':');
++        if (colon <= 0 || colon >= trimmed.length() - 1) {
++            return fallbackMinutes;
++        }
++        try {
++            int h = Integer.parseInt(trimmed.substring(0, colon));
++            int m = Integer.parseInt(trimmed.substring(colon + 1));
++            if (h < 0 || h > 23 || m < 0 || m > 59) {
++                return fallbackMinutes;
++            }
++            return h * 60 + m;
++        } catch (NumberFormatException e) {
++            return fallbackMinutes;
++        }
++    }
++
++    public static String normalizeNightColor(String color) {
++        if (color == null) {
++            return DEFAULT_NIGHT_COLOR;
++        }
++        String c = color.trim().toLowerCase();
++        switch (c) {
++            case "red":
++            case "green":
++            case "blue":
++            case "off":
++                return c;
++            default:
++                return DEFAULT_NIGHT_COLOR;
++        }
++    }
++
++    public static int colorNameToRgb(String color) {
++        switch (normalizeNightColor(color)) {
++            case "green":
++                return NIGHT_TINT_GREEN;
++            case "blue":
++                return NIGHT_TINT_BLUE;
++            case "off":
++                return NIGHT_TINT_NONE;
++            case "red":
++            default:
++                return NIGHT_TINT_RED;
++        }
++    }
++
++    private static int clampMinute(int min) {
++        int m = min % MINUTES_PER_DAY;
++        return m < 0 ? m + MINUTES_PER_DAY : m;
++    }
++}
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/phone/DozeParameters.java b/packages/SystemUI/src/com/android/systemui/statusbar/phone/DozeParameters.java
+index 2071391c..237324df 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/phone/DozeParameters.java
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/phone/DozeParameters.java
+@@ -37,6 +37,7 @@ import com.android.systemui.dagger.SysUISingleton;
+ import com.android.systemui.dagger.qualifiers.Main;
+ import com.android.systemui.doze.AlwaysOnDisplayPolicy;
+ import com.android.systemui.doze.DozeScreenState;
++import com.android.systemui.doze.TalkmanGlancePolicy;
+ import com.android.systemui.dump.DumpManager;
+ import com.android.systemui.flags.FeatureFlags;
+ import com.android.systemui.plugins.statusbar.StatusBarStateController;
+@@ -220,7 +221,10 @@ public class DozeParameters implements
+      * @return {@code true} if enabled and available.
+      */
+     public boolean getAlwaysOn() {
+-        return mDozeAlwaysOn && !mBatteryController.isAodPowerSave();
++        // Glance has its own battery saver timeout; without this the AOD scrim stays opaque and the
++        // panel would be lit with nothing on it.
++        return mDozeAlwaysOn
++                && (TalkmanGlancePolicy.isEnabled() || !mBatteryController.isAodPowerSave());
+     }
+ 
+     public boolean isQuickPickupEnabled() {
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/phone/DozeServiceHost.java b/packages/SystemUI/src/com/android/systemui/statusbar/phone/DozeServiceHost.java
+index a88a3b63..66051c1c 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/phone/DozeServiceHost.java
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/phone/DozeServiceHost.java
+@@ -20,6 +20,9 @@ import static com.android.systemui.keyguard.WakefulnessLifecycle.WAKEFULNESS_AWA
+ import static com.android.systemui.keyguard.WakefulnessLifecycle.WAKEFULNESS_WAKING;
+ 
+ import android.annotation.NonNull;
++import android.graphics.ColorMatrix;
++import android.graphics.ColorMatrixColorFilter;
++import android.graphics.Paint;
+ import android.os.Bundle;
+ import android.os.PowerManager;
+ import android.os.SystemClock;
+@@ -92,6 +95,7 @@ public final class DozeServiceHost implements DozeHost {
+     private View mAmbientIndicationContainer;
+     private StatusBar mStatusBar;
+     private boolean mSuppressed;
++    private int mGlanceNightColorRgb;
+ 
+     @Inject
+     public DozeServiceHost(DozeLog dozeLog, PowerManager powerManager,
+@@ -273,6 +277,7 @@ public final class DozeServiceHost implements DozeHost {
+ 
+     @Override
+     public void stopDozing() {
++        setGlanceNightColorTint(0);
+         if (mDozingRequested) {
+             mDozingRequested = false;
+             updateDozing();
+@@ -392,6 +397,37 @@ public final class DozeServiceHost implements DozeHost {
+         mScrimController.setAodFrontScrimAlpha(scrimOpacity);
+     }
+ 
++    @Override
++    public void setGlanceNightColorTint(int colorRgb) {
++        if (mGlanceNightColorRgb == colorRgb) {
++            return;
++        }
++        mGlanceNightColorRgb = colorRgb;
++        if (mNotificationShadeWindowViewController == null) {
++            return;
++        }
++        View view = mNotificationShadeWindowViewController.getView();
++        if (view == null) {
++            return;
++        }
++        if (colorRgb == 0) {
++            view.setLayerType(View.LAYER_TYPE_NONE, null);
++        } else {
++            float r = ((colorRgb >> 16) & 0xFF) / 255f;
++            float g = ((colorRgb >> 8) & 0xFF) / 255f;
++            float b = (colorRgb & 0xFF) / 255f;
++            ColorMatrix cm = new ColorMatrix(new float[] {
++                    r, 0, 0, 0, 0,
++                    0, g, 0, 0, 0,
++                    0, 0, b, 0, 0,
++                    0, 0, 0, 1, 0
++            });
++            Paint paint = new Paint();
++            paint.setColorFilter(new ColorMatrixColorFilter(cm));
++            view.setLayerType(View.LAYER_TYPE_HARDWARE, paint);
++        }
++    }
++
+     @Override
+     public void prepareForGentleSleep(Runnable onDisplayOffCallback) {
+         if (mPendingScreenOffCallback != null) {
+-- 
+2.56.1
+

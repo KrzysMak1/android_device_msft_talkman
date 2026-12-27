@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     Copyright (C) 2026 The LineageOS Project
+     SPDX-License-Identifier: Apache-2.0
+
+     Opt-in Glance (ambient display) overlay for Lumia 950 (talkman).
+     Only included when TALKMAN_GLANCE=true; even then AOD stays OFF by default
+     (config_dozeAlwaysOnEnabled=false) until explicitly enabled by the user.
+-->
+<resources>
+    <!-- Make Ambient Display / Always-On option available, but OFF by default. -->
+    <bool name="config_dozeAlwaysOnDisplayAvailable">true</bool>
+    <bool name="config_dozeAlwaysOnEnabled">false</bool>
+    <bool name="config_dozeAfterScreenOffByDefault">true</bool>
+    <bool name="config_displayBlanksAfterDoze">true</bool>
+    <bool name="config_enableBurnInProtection">true</bool>
+
+    <!--
+         Fallback doze brightness matching the Windows Glance floor
+         (0x0a3d >> 8 = 10 on the 0..255 DCS 0x51 scale) used before the first
+         ambient light reading arrives or when persist.sys.talkman.glance=0.
+    -->
+    <integer name="config_screenBrightnessDoze">10</integer>
+</resources>

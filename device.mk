@@ -39,7 +39,7 @@ WITH_DEXPREOPT := true
 
 # Permissions
 # NOT 1:1 with Windows. Only for builds provisioned for UC120 host mode (3/4).
-ifeq ($(TALKMAN_USBC),true)
+ifeq ($(TALKMAN_USB_HOST),true)
 PRODUCT_COPY_FILES += \
     frameworks/native/data/etc/android.hardware.usb.host.xml:$(TARGET_COPY_OUT_SYSTEM)/etc/permissions/android.hardware.usb.host.xml
 endif
@@ -434,6 +434,10 @@ PRODUCT_COPY_FILES += \
 # 26.11.2026 and is archived in android-19-port/xphone-archive-20261126.
 DEVICE_PACKAGE_OVERLAYS += $(LOCAL_PATH)/overlay
 PRODUCT_ENFORCE_RRO_EXCLUDED_OVERLAYS += $(LOCAL_PATH)/overlay
+ifeq ($(TALKMAN_GLANCE),true)
+DEVICE_PACKAGE_OVERLAYS += $(LOCAL_PATH)/overlay-glance
+PRODUCT_ENFORCE_RRO_EXCLUDED_OVERLAYS += $(LOCAL_PATH)/overlay-glance
+endif
 
 # Adreno 418: no SurfaceFlinger window blur, HWUI on Skia GLES (no Vulkan).
 PRODUCT_SYSTEM_PROPERTIES += \

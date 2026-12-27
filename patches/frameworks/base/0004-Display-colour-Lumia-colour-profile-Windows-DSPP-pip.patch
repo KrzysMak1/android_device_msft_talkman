@@ -2100,7 +2100,7 @@ index 0000000..4b926ac
 + *   Windows runs HBM and AD simultaneously (oempanel.c:2923-3192): HBM owns panel luminance
 + *   (DCS 0x55/0x53/0x51 up to 400/550 nits), while AD runs downstream on MDP5 in
 + *   MDSS_AD_MODE_AUTO_STR with MDSS_AD_BL_CTRL_MODE_DIS (never modifying backlight). When HBM
-+ *   is active (fb0/hbm = 1 or 2), normalized luminance exceeds 0x9999 (330.6 nits) and Windows
++ *   is active (fb0/talkman_hbm = 1 or 2), normalized luminance exceeds 0x9999 (330.6 nits) and Windows
 + *   adds up to +5 PA saturation boost (FUN_00406b18).
 + */
 +package com.android.server.display.color;
@@ -2127,7 +2127,7 @@ index 0000000..4b926ac
 +    private static final String PROP_STARTS = "persist.sys.talkman.win_sunlight_starts";
 +    private static final int MAX_STARTS = 3;
 +    private static final long STABLE_MS = 120_000;
-+    private static final String HBM_NODE = "/sys/class/graphics/fb0/hbm";
++    private static final String HBM_NODE = "/sys/class/graphics/fb0/talkman_hbm";
 +
 +    // NOT 1:1 with Windows: Windows oempanel.sys had no software lux cut-off before enabling AD
 +    // (it kept AD armed indoors and relied on hardware AD_AL_MIN=14). Here we gate AD off at low

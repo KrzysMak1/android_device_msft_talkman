@@ -1,0 +1,3517 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: KrzysMak1 <181881039+KrzysMak1@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 14:46:27 +0100
+Subject: [PATCH] Display: Windows brightness slider, automatic brightness and high brightness (opt-in)
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Change-Id: I2156c63dc9bf7f1be0112f989e1f6ae465021a53
+---
+ .../hardware/display/DisplayManager.java      |  22 +
+ .../display/DisplayManagerGlobal.java         |  26 +
+ .../hardware/display/IDisplayManager.aidl     |   6 +
+ core/java/android/provider/Settings.java      |   9 +
+ core/res/res/values/config.xml                |   5 +
+ core/res/res/values/symbols.xml               |   1 +
+ .../settingslib/display/BrightnessUtils.java  | 104 +++
+ .../brightness/BrightnessController.java      | 130 +++-
+ .../AutomaticBrightnessController.java        | 257 ++++++-
+ .../display/BrightnessMappingStrategy.java    | 242 +++++++
+ .../server/display/DisplayManagerService.java |  31 +
+ .../display/DisplayPowerController.java       | 668 ++++++++++++++++--
+ .../android/server/display/RampAnimator.java  | 322 ++++++++-
+ .../display/WindowsAutoBrightnessFilter.java  | 451 ++++++++++++
+ .../server/display/WindowsHbmController.java  | 580 +++++++++++++++
+ 15 files changed, 2794 insertions(+), 60 deletions(-)
+ create mode 100644 services/core/java/com/android/server/display/WindowsAutoBrightnessFilter.java
+ create mode 100644 services/core/java/com/android/server/display/WindowsHbmController.java
+
+diff --git a/core/java/android/hardware/display/DisplayManager.java b/core/java/android/hardware/display/DisplayManager.java
+index d8f20391..9362c357 100644
+--- a/core/java/android/hardware/display/DisplayManager.java
++++ b/core/java/android/hardware/display/DisplayManager.java
+@@ -1096,6 +1096,28 @@ public final class DisplayManager {
+         mGlobal.setTemporaryAutoBrightnessAdjustment(adjustment);
+     }
+ 
++    /**
++     * Returns whether the Windows-style brightness slider is enabled for the specified display.
++     *
++     * @hide
++     */
++    public boolean isWindowsBrightnessSliderEnabled(int displayId) {
++        return mGlobal.isWindowsBrightnessSliderEnabled(displayId);
++    }
++
++    /**
++     * Temporarily previews a Windows-style auto-brightness slider position (0..100, or <0 to clear).
++     * <p>
++     * Requires the {@link android.Manifest.permission#CONTROL_DISPLAY_BRIGHTNESS} permission.
++     * </p>
++     *
++     * @hide Requires signature permission.
++     */
++    @RequiresPermission(Manifest.permission.CONTROL_DISPLAY_BRIGHTNESS)
++    public void setTemporaryWindowsAutoBrightnessSliderPosition(int displayId, int position) {
++        mGlobal.setTemporaryWindowsAutoBrightnessSliderPosition(displayId, position);
++    }
++
+     /**
+      * Returns the minimum brightness curve, which guarantess that any brightness curve that dips
+      * below it is rejected by the system.
+diff --git a/core/java/android/hardware/display/DisplayManagerGlobal.java b/core/java/android/hardware/display/DisplayManagerGlobal.java
+index 1fec3c9f..4a1ed28b 100644
+--- a/core/java/android/hardware/display/DisplayManagerGlobal.java
++++ b/core/java/android/hardware/display/DisplayManagerGlobal.java
+@@ -843,6 +843,32 @@ public final class DisplayManagerGlobal {
+         }
+     }
+ 
++    /**
++     * Returns whether the Windows-style brightness slider is active for the specified display.
++     *
++     * @hide
++     */
++    public boolean isWindowsBrightnessSliderEnabled(int displayId) {
++        try {
++            return mDm.isWindowsBrightnessSliderEnabled(displayId);
++        } catch (RemoteException ex) {
++            throw ex.rethrowFromSystemServer();
++        }
++    }
++
++    /**
++     * Temporarily previews a Windows-style auto-brightness slider position (0..100, or <0 to clear).
++     *
++     * @hide
++     */
++    public void setTemporaryWindowsAutoBrightnessSliderPosition(int displayId, int position) {
++        try {
++            mDm.setTemporaryWindowsAutoBrightnessSliderPosition(displayId, position);
++        } catch (RemoteException ex) {
++            throw ex.rethrowFromSystemServer();
++        }
++    }
++
+     /**
+      * Returns the minimum brightness curve, which guarantess that any brightness curve that dips
+      * below it is rejected by the system.
+diff --git a/core/java/android/hardware/display/IDisplayManager.aidl b/core/java/android/hardware/display/IDisplayManager.aidl
+index 11621462..48ac7dfe 100644
+--- a/core/java/android/hardware/display/IDisplayManager.aidl
++++ b/core/java/android/hardware/display/IDisplayManager.aidl
+@@ -173,4 +173,10 @@ interface IDisplayManager {
+ 
+     // Returns the refresh rate switching type.
+     int getRefreshRateSwitchingType();
++
++    // Returns whether the Windows-style brightness slider is enabled at boot for this display.
++    boolean isWindowsBrightnessSliderEnabled(int displayId);
++
++    // Temporarily previews a Windows-style auto-brightness slider position (0..100, or <0 to clear).
++    void setTemporaryWindowsAutoBrightnessSliderPosition(int displayId, int position);
+ }
+diff --git a/core/java/android/provider/Settings.java b/core/java/android/provider/Settings.java
+index 62805ae6..20e8ab9c 100644
+--- a/core/java/android/provider/Settings.java
++++ b/core/java/android/provider/Settings.java
+@@ -8572,6 +8572,15 @@ public final class Settings {
+         @Readable
+         public static final String DOZE_ENABLED = "doze_enabled";
+ 
++        /**
++         * Windows-style auto-brightness slider position in [0, 100], default 50.
++         * Only used when the Windows brightness slider switch is enabled at boot.
++         * @hide
++         */
++        @Readable
++        public static final String SCREEN_AUTO_BRIGHTNESS_SLIDER_POSITION =
++                "screen_auto_brightness_slider_position";
++
+         /**
+          * Indicates whether doze should be always on.
+          * <p>
+diff --git a/core/res/res/values/config.xml b/core/res/res/values/config.xml
+index 7e82ac24..e7597c8c 100644
+--- a/core/res/res/values/config.xml
++++ b/core/res/res/values/config.xml
+@@ -492,6 +492,11 @@
+          Software implementation will be used if config_hardware_auto_brightness_available is not set -->
+     <bool name="config_automatic_brightness_available">false</bool>
+ 
++    <!-- Whether this device supports the Windows-style brightness slider (auto-mode percent
++         multiplier before panel clamp and power-1.6 manual curve). Off by default; runtime
++         activation also requires persist.sys.talkman.win_brightness=1 at boot. -->
++    <bool name="config_windowsBrightnessSlider">false</bool>
++
+     <!-- Flag indicating whether we should enable the adaptive sleep.-->
+     <bool name="config_adaptive_sleep_available">false</bool>
+ 
+diff --git a/core/res/res/values/symbols.xml b/core/res/res/values/symbols.xml
+index f14c9577..f34c456c 100644
+--- a/core/res/res/values/symbols.xml
++++ b/core/res/res/values/symbols.xml
+@@ -1928,6 +1928,7 @@
+   <java-symbol type="bool" name="config_camera_autorotate"/>
+   <java-symbol type="bool" name="config_animateScreenLights" />
+   <java-symbol type="bool" name="config_automatic_brightness_available" />
++  <java-symbol type="bool" name="config_windowsBrightnessSlider" />
+   <java-symbol type="bool" name="config_smart_battery_available" />
+   <java-symbol type="bool" name="config_autoBrightnessResetAmbientLuxAfterWarmUp" />
+   <java-symbol type="bool" name="config_notificationHeaderClickableForExpand" />
+diff --git a/packages/SettingsLib/src/com/android/settingslib/display/BrightnessUtils.java b/packages/SettingsLib/src/com/android/settingslib/display/BrightnessUtils.java
+index 4f86afaa..042db8e8 100644
+--- a/packages/SettingsLib/src/com/android/settingslib/display/BrightnessUtils.java
++++ b/packages/SettingsLib/src/com/android/settingslib/display/BrightnessUtils.java
+@@ -23,6 +23,17 @@ public class BrightnessUtils {
+     public static final int GAMMA_SPACE_MIN = 0;
+     public static final int GAMMA_SPACE_MAX = 65535;
+ 
++    /** Windows-style brightness slider bounds (integer 0..100, default 50). */
++    public static final int WINDOWS_SLIDER_MIN = 0;
++    public static final int WINDOWS_SLIDER_MAX = 100;
++    public static final int WINDOWS_SLIDER_DEFAULT = 50;
++
++    // Duke panel manual minimum and PWM16 floor 0x0b00 >> 8 (oempanel.sys FUN_0041a194).
++    private static final float WINDOWS_MANUAL_MIN_NITS = 15.0f;
++    private static final int WINDOWS_MIN_BACKLIGHT = 11;
++    private static final float WINDOWS_MAX_NITS = 300.0f;
++    private static final double WINDOWS_MANUAL_GAMMA = 1.6;
++
+     // Hybrid Log Gamma constant values
+     private static final float R = 0.5f;
+     private static final float A = 0.17883277f;
+@@ -138,4 +149,97 @@ public class BrightnessUtils {
+ 
+         return Math.round(MathUtils.lerp(GAMMA_SPACE_MIN, GAMMA_SPACE_MAX, ret));
+     }
++
++    /**
++     * Converts a SeekBar value in [GAMMA_SPACE_MIN, GAMMA_SPACE_MAX] to a Windows slider
++     * position in [0, 100].
++     */
++    public static int convertSliderToWindowsPosition(int sliderVal) {
++        final int clamped = MathUtils.constrain(sliderVal, GAMMA_SPACE_MIN, GAMMA_SPACE_MAX);
++        return MathUtils.constrain(
++                Math.round((float) clamped * WINDOWS_SLIDER_MAX / GAMMA_SPACE_MAX),
++                WINDOWS_SLIDER_MIN, WINDOWS_SLIDER_MAX);
++    }
++
++    /**
++     * Converts a Windows slider position in [0, 100] to a SeekBar value in
++     * [GAMMA_SPACE_MIN, GAMMA_SPACE_MAX].
++     */
++    public static int convertWindowsPositionToSlider(int position) {
++        final int clamped = MathUtils.constrain(position, WINDOWS_SLIDER_MIN, WINDOWS_SLIDER_MAX);
++        return Math.round(clamped * (float) GAMMA_SPACE_MAX / WINDOWS_SLIDER_MAX);
++    }
++
++    /**
++     * Windows manual brightness curve:
++     * x = trunc(p * 100 / 102 + 2), nits = min + (max - min) * (x / 100)^1.6.
++     */
++    public static float convertWindowsManualPositionToNits(int position) {
++        final int p = MathUtils.constrain(position, WINDOWS_SLIDER_MIN, WINDOWS_SLIDER_MAX);
++        final int x = (p * 100) / 102 + 2;
++        // Truncated to whole nits as in oempanel.sys FUN_004038dc.
++        return (float) (int) (WINDOWS_MANUAL_MIN_NITS
++                + (WINDOWS_MAX_NITS - WINDOWS_MANUAL_MIN_NITS)
++                * Math.pow(x / 100.0, WINDOWS_MANUAL_GAMMA));
++    }
++
++    /**
++     * Maps panel nits [0, 300] to 8-bit DCS 0x51 backlight [11, 255] derived from talkman's
++     * config_autoBrightnessLcdBacklightValues: (nit * 65535 / 300) / 256.
++     */
++    public static int convertWindowsNitsToBacklight(float nits) {
++        final float clamped = MathUtils.constrain(nits, 0.0f, WINDOWS_MAX_NITS);
++        final int backlight = (int) (((double) clamped * 65535.0 / WINDOWS_MAX_NITS) / 256.0);
++        return MathUtils.constrain(backlight, WINDOWS_MIN_BACKLIGHT, 255);
++    }
++
++    /**
++     * Converts a Windows manual slider position [0, 100] to normalized linear brightness
++     * in [min, max], aligned to 1..255 backlight steps (matching BrightnessSynchronizer).
++     */
++    public static float convertWindowsManualPositionToLinearFloat(int position, float min,
++            float max) {
++        final float nits = convertWindowsManualPositionToNits(position);
++        final int backlight = convertWindowsNitsToBacklight(nits);
++        final float normalized = (backlight - 1) / 254.0f;
++        return MathUtils.constrain(normalized, min, max);
++    }
++
++    /**
++     * Converts a SeekBar value [GAMMA_SPACE_MIN, GAMMA_SPACE_MAX] through the Windows manual 1.6
++     * curve to normalized linear brightness in [min, max].
++     */
++    public static float convertWindowsManualToLinearFloat(int sliderVal, float min, float max) {
++        return convertWindowsManualPositionToLinearFloat(
++                convertSliderToWindowsPosition(sliderVal), min, max);
++    }
++
++    /**
++     * Inverts the Windows manual 1.6 curve: returns the slider position [0, 100] whose mapped
++     * linear brightness is closest to {@code brightness}.
++     */
++    public static int convertLinearFloatToWindowsManualPosition(float brightness, float min,
++            float max) {
++        final float target = MathUtils.constrain(brightness, min, max);
++        int bestPos = WINDOWS_SLIDER_MIN;
++        float bestErr = Float.MAX_VALUE;
++        for (int p = WINDOWS_SLIDER_MIN; p <= WINDOWS_SLIDER_MAX; p++) {
++            final float candidate = convertWindowsManualPositionToLinearFloat(p, min, max);
++            final float err = Math.abs(candidate - target);
++            if (err < bestErr) {
++                bestErr = err;
++                bestPos = p;
++            }
++        }
++        return bestPos;
++    }
++
++    /**
++     * Inverts the Windows manual 1.6 curve to a SeekBar value in [GAMMA_SPACE_MIN, GAMMA_SPACE_MAX].
++     */
++    public static int convertLinearFloatToWindowsManualSlider(float brightness, float min,
++            float max) {
++        return convertWindowsPositionToSlider(
++                convertLinearFloatToWindowsManualPosition(brightness, min, max));
++    }
+ }
+diff --git a/packages/SystemUI/src/com/android/systemui/settings/brightness/BrightnessController.java b/packages/SystemUI/src/com/android/systemui/settings/brightness/BrightnessController.java
+index ae81fbc6..ecf96de4 100644
+--- a/packages/SystemUI/src/com/android/systemui/settings/brightness/BrightnessController.java
++++ b/packages/SystemUI/src/com/android/systemui/settings/brightness/BrightnessController.java
+@@ -17,8 +17,15 @@
+ package com.android.systemui.settings.brightness;
+ 
+ import static com.android.settingslib.display.BrightnessUtils.GAMMA_SPACE_MAX;
++import static com.android.settingslib.display.BrightnessUtils.WINDOWS_SLIDER_DEFAULT;
++import static com.android.settingslib.display.BrightnessUtils.WINDOWS_SLIDER_MAX;
++import static com.android.settingslib.display.BrightnessUtils.WINDOWS_SLIDER_MIN;
+ import static com.android.settingslib.display.BrightnessUtils.convertGammaToLinearFloat;
++import static com.android.settingslib.display.BrightnessUtils.convertLinearFloatToWindowsManualSlider;
+ import static com.android.settingslib.display.BrightnessUtils.convertLinearToGammaFloat;
++import static com.android.settingslib.display.BrightnessUtils.convertSliderToWindowsPosition;
++import static com.android.settingslib.display.BrightnessUtils.convertWindowsManualToLinearFloat;
++import static com.android.settingslib.display.BrightnessUtils.convertWindowsPositionToSlider;
+ 
+ import android.animation.ValueAnimator;
+ import android.content.ContentResolver;
+@@ -63,11 +70,14 @@ public class BrightnessController implements ToggleSlider.Listener, MirroredBrig
+     private static final int MSG_ATTACH_LISTENER = 2;
+     private static final int MSG_DETACH_LISTENER = 3;
+     private static final int MSG_VR_MODE_CHANGED = 4;
++    private static final int MSG_UPDATE_WINDOWS_AUTO_SLIDER = 5;
+ 
+     private static final Uri BRIGHTNESS_MODE_URI =
+             Settings.System.getUriFor(Settings.System.SCREEN_BRIGHTNESS_MODE);
+     private static final Uri BRIGHTNESS_FOR_VR_FLOAT_URI =
+             Settings.System.getUriFor(Settings.System.SCREEN_BRIGHTNESS_FOR_VR_FLOAT);
++    private static final Uri WINDOWS_AUTO_SLIDER_URI =
++            Settings.Secure.getUriFor(Settings.Secure.SCREEN_AUTO_BRIGHTNESS_SLIDER_POSITION);
+ 
+     private final float mMinimumBacklightForVr;
+     private final float mMaximumBacklightForVr;
+@@ -98,6 +108,9 @@ public class BrightnessController implements ToggleSlider.Listener, MirroredBrig
+ 
+     private volatile boolean mAutomatic;  // Brightness adjusted automatically using ambient light.
+     private volatile boolean mIsVrModeEnabled;
++    private final boolean mWindowsBrightnessSliderEnabled;
++    private boolean mWindowsAutoPreviewActive;
++    private boolean mManualPreviewActive;
+     private boolean mListening;
+     private boolean mExternalChange;
+     private boolean mControlValueInitialized;
+@@ -127,6 +140,8 @@ public class BrightnessController implements ToggleSlider.Listener, MirroredBrig
+                 mBackgroundHandler.post(mUpdateSliderRunnable);
+             } else if (BRIGHTNESS_FOR_VR_FLOAT_URI.equals(uri)) {
+                 mBackgroundHandler.post(mUpdateSliderRunnable);
++            } else if (mWindowsBrightnessSliderEnabled && WINDOWS_AUTO_SLIDER_URI.equals(uri)) {
++                mBackgroundHandler.post(mUpdateSliderRunnable);
+             } else {
+                 mBackgroundHandler.post(mUpdateModeRunnable);
+                 mBackgroundHandler.post(mUpdateSliderRunnable);
+@@ -142,6 +157,11 @@ public class BrightnessController implements ToggleSlider.Listener, MirroredBrig
+             cr.registerContentObserver(
+                     BRIGHTNESS_FOR_VR_FLOAT_URI,
+                     false, this, UserHandle.USER_ALL);
++            if (mWindowsBrightnessSliderEnabled) {
++                cr.registerContentObserver(
++                        WINDOWS_AUTO_SLIDER_URI,
++                        false, this, UserHandle.USER_ALL);
++            }
+             mDisplayManager.registerDisplayListener(mDisplayListener, mHandler,
+                     DisplayManager.EVENT_FLAG_DISPLAY_BRIGHTNESS);
+         }
+@@ -202,6 +222,19 @@ public class BrightnessController implements ToggleSlider.Listener, MirroredBrig
+             mBrightnessObserver.stopObserving();
+             mUserTracker.stopTracking();
+ 
++            if (mWindowsBrightnessSliderEnabled) {
++                if (mWindowsAutoPreviewActive) {
++                    mWindowsAutoPreviewActive = false;
++                    mDisplayManager.setTemporaryWindowsAutoBrightnessSliderPosition(
++                            mDisplayId, -1);
++                }
++                if (mManualPreviewActive) {
++                    mManualPreviewActive = false;
++                    mDisplayManager.setTemporaryBrightness(
++                            mDisplayId, PowerManager.BRIGHTNESS_INVALID_FLOAT);
++                }
++            }
++
+             mHandler.sendEmptyMessage(MSG_DETACH_LISTENER);
+         }
+     };
+@@ -237,6 +270,15 @@ public class BrightnessController implements ToggleSlider.Listener, MirroredBrig
+             }
+             mBrightnessMax = info.brightnessMaximum;
+             mBrightnessMin = info.brightnessMinimum;
++            if (mWindowsBrightnessSliderEnabled && !inVrMode && mAutomatic) {
++                final int pos = MathUtils.constrain(
++                        Settings.Secure.getIntForUser(mContext.getContentResolver(),
++                                Settings.Secure.SCREEN_AUTO_BRIGHTNESS_SLIDER_POSITION,
++                                WINDOWS_SLIDER_DEFAULT, UserHandle.USER_CURRENT),
++                        WINDOWS_SLIDER_MIN, WINDOWS_SLIDER_MAX);
++                mHandler.obtainMessage(MSG_UPDATE_WINDOWS_AUTO_SLIDER, pos, 0).sendToTarget();
++                return;
++            }
+             // Value is passed as intbits, since this is what the message takes.
+             final int valueAsIntBits = Float.floatToIntBits(info.brightness);
+             mHandler.obtainMessage(MSG_UPDATE_SLIDER, valueAsIntBits,
+@@ -273,6 +315,9 @@ public class BrightnessController implements ToggleSlider.Listener, MirroredBrig
+                     case MSG_VR_MODE_CHANGED:
+                         updateVrMode(msg.arg1 != 0);
+                         break;
++                    case MSG_UPDATE_WINDOWS_AUTO_SLIDER:
++                        updateWindowsAutoSlider(msg.arg1);
++                        break;
+                     default:
+                         super.handleMessage(msg);
+                 }
+@@ -308,15 +353,20 @@ public class BrightnessController implements ToggleSlider.Listener, MirroredBrig
+                 PowerManager.BRIGHTNESS_CONSTRAINT_TYPE_MAXIMUM_VR);
+ 
+         mDisplayManager = context.getSystemService(DisplayManager.class);
++        mWindowsBrightnessSliderEnabled =
++                mDisplayManager.isWindowsBrightnessSliderEnabled(mDisplayId);
+         mVrManager = IVrManager.Stub.asInterface(ServiceManager.getService(
+                 Context.VR_SERVICE));
+ 
+         mIcon = control.getIcon();
+-        mIcon.setOnClickListener(v -> Settings.System.putIntForUser(mContext.getContentResolver(),
+-                Settings.System.SCREEN_BRIGHTNESS_MODE, mAutomatic ?
+-                    Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL :
+-                    Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC,
+-                UserHandle.USER_CURRENT));
++        if (mIcon != null) {
++            mIcon.setOnClickListener(v -> Settings.System.putIntForUser(
++                    mContext.getContentResolver(),
++                    Settings.System.SCREEN_BRIGHTNESS_MODE, mAutomatic ?
++                        Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL :
++                        Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC,
++                    UserHandle.USER_CURRENT));
++        }
+     }
+ 
+     public void registerCallbacks() {
+@@ -338,6 +388,51 @@ public class BrightnessController implements ToggleSlider.Listener, MirroredBrig
+             mSliderAnimator.cancel();
+         }
+ 
++        if (mWindowsBrightnessSliderEnabled && !mIsVrModeEnabled) {
++            if (mAutomatic) {
++                final int pos = convertSliderToWindowsPosition(value);
++                if (tracking) {
++                    mWindowsAutoPreviewActive = true;
++                    mDisplayManager.setTemporaryWindowsAutoBrightnessSliderPosition(
++                            mDisplayId, pos);
++                } else {
++                    mWindowsAutoPreviewActive = false;
++                    if (stopTracking) {
++                        MetricsLogger.action(mContext, MetricsEvent.ACTION_BRIGHTNESS_AUTO, pos);
++                    }
++                    mDisplayManager.setTemporaryWindowsAutoBrightnessSliderPosition(
++                            mDisplayId, pos);
++                    AsyncTask.execute(() -> {
++                        Settings.Secure.putIntForUser(mContext.getContentResolver(),
++                                Settings.Secure.SCREEN_AUTO_BRIGHTNESS_SLIDER_POSITION,
++                                pos, UserHandle.USER_CURRENT);
++                        mDisplayManager.setTemporaryWindowsAutoBrightnessSliderPosition(
++                                mDisplayId, -1);
++                    });
++                }
++                return;
++            }
++            mManualPreviewActive = tracking;
++            final float minBacklight = mBrightnessMin;
++            final float maxBacklight = mBrightnessMax;
++            final float valFloat = MathUtils.min(
++                    convertWindowsManualToLinearFloat(value, minBacklight, maxBacklight),
++                    maxBacklight);
++            if (stopTracking) {
++                MetricsLogger.action(mContext, MetricsEvent.ACTION_BRIGHTNESS,
++                        BrightnessSynchronizer.brightnessFloatToInt(valFloat));
++            }
++            setBrightness(valFloat);
++            if (!tracking) {
++                AsyncTask.execute(new Runnable() {
++                    public void run() {
++                        mDisplayManager.setBrightness(mDisplayId, valFloat);
++                    }
++                });
++            }
++            return;
++        }
++
+         final float minBacklight;
+         final float maxBacklight;
+         final int metric;
+@@ -411,6 +506,18 @@ public class BrightnessController implements ToggleSlider.Listener, MirroredBrig
+         }
+     }
+ 
++    private void updateWindowsAutoSlider(int position) {
++        if (mWindowsAutoPreviewActive) {
++            return;
++        }
++        final int pos = MathUtils.constrain(position, WINDOWS_SLIDER_MIN, WINDOWS_SLIDER_MAX);
++        if (mControlValueInitialized
++                && convertSliderToWindowsPosition(mControl.getValue()) == pos) {
++            return;
++        }
++        animateSliderTo(convertWindowsPositionToSlider(pos));
++    }
++
+     private void updateSlider(float brightnessValue, boolean inVrMode) {
+         final float min;
+         final float max;
+@@ -421,6 +528,19 @@ public class BrightnessController implements ToggleSlider.Listener, MirroredBrig
+             min = mBrightnessMin;
+             max = mBrightnessMax;
+         }
++        if (mWindowsBrightnessSliderEnabled && !inVrMode) {
++            if (mManualPreviewActive) {
++                return;
++            }
++            if (mControlValueInitialized && BrightnessSynchronizer.floatEquals(brightnessValue,
++                    convertWindowsManualToLinearFloat(mControl.getValue(), min, max))) {
++                return;
++            }
++            final int sliderVal = convertLinearFloatToWindowsManualSlider(
++                    brightnessValue, min, max);
++            animateSliderTo(sliderVal);
++            return;
++        }
+         // convertGammaToLinearFloat returns 0-1
+         if (BrightnessSynchronizer.floatEquals(brightnessValue,
+                 convertGammaToLinearFloat(mControl.getValue(), min, max))) {
+diff --git a/services/core/java/com/android/server/display/AutomaticBrightnessController.java b/services/core/java/com/android/server/display/AutomaticBrightnessController.java
+index 1fc4d6b9..7756f81e 100644
+--- a/services/core/java/com/android/server/display/AutomaticBrightnessController.java
++++ b/services/core/java/com/android/server/display/AutomaticBrightnessController.java
+@@ -216,6 +216,17 @@ class AutomaticBrightnessController {
+ 
+     private boolean mAutoBrightnessOneShot;
+ 
++    // Monotonic count of post-initial ambient lux changes (used by Windows mode-switch hold).
++    private int mAmbientLuxChangeCount;
++
++    // Windows 10 Mobile auto-brightness filter (OFF by default; enabled only behind
++    // persist.sys.talkman.win_brightness on DEFAULT_DISPLAY).
++    private boolean mWindowsAutoBrightnessEnabled;
++    private boolean mWindowsHbmEnabled;
++    private WindowsAutoBrightnessFilter mWindowsFilter;
++    private boolean mWindowsInitialJumpPending;
++    private int mScreenAutoBrightnessNits = -1;
++
+     AutomaticBrightnessController(Callbacks callbacks, Looper looper,
+             SensorManager sensorManager, Sensor lightSensor, BrightnessMappingStrategy mapper,
+             int lightSensorWarmUpTime, float brightnessMin, float brightnessMax,
+@@ -318,6 +329,76 @@ class AutomaticBrightnessController {
+         return mAmbientLuxValid ? mAmbientLux : -1f;
+     }
+ 
++    public int getAmbientLuxChangeCount() {
++        return mAmbientLuxChangeCount;
++    }
++
++    void setWindowsAutoBrightnessEnabled(boolean enabled) {
++        mWindowsAutoBrightnessEnabled = enabled;
++        if (enabled && mWindowsFilter == null) {
++            mWindowsFilter = new WindowsAutoBrightnessFilter();
++        } else if (!enabled) {
++            mWindowsFilter = null;
++            mWindowsInitialJumpPending = false;
++            mWindowsHbmEnabled = false;
++            mScreenAutoBrightnessNits = -1;
++        }
++    }
++
++    void setWindowsHbmEnabled(boolean enabled) {
++        mWindowsHbmEnabled = mWindowsAutoBrightnessEnabled && enabled;
++        mBrightnessMapper.setWindowsHbmEnabled(mWindowsHbmEnabled);
++        if (mWindowsFilter != null) {
++            mWindowsFilter.setHbmEnabled(mWindowsHbmEnabled);
++        }
++    }
++
++    boolean isWindowsHbmEnabled() {
++        return mWindowsHbmEnabled;
++    }
++
++    int getAutomaticScreenBrightnessNits() {
++        if (!mWindowsAutoBrightnessEnabled || !mAmbientLuxValid) {
++            return -1;
++        }
++        return mScreenAutoBrightnessNits;
++    }
++
++    /** HBM ended without a request: the panel is at its normal maximum from now on. */
++    void onWindowsHbmDropped() {
++        mScreenAutoBrightnessNits = Math.min(mScreenAutoBrightnessNits,
++                BrightnessMappingStrategy.WindowsMappingStrategy.PANEL_MAX_NITS);
++    }
++
++    /**
++     * Runs the latest light sample through the normal Windows filter again, now that nits above
++     * 300 are reachable. The usual 500 / 8000 ms delays apply, so ambient lux, brightness and
++     * nits always change together.
++     */
++    void reevaluateWindowsLatestSample() {
++        if (!mWindowsAutoBrightnessEnabled || !mLightSensorEnabled || mWindowsFilter == null
++                || !mWindowsFilter.hasValidSample()) {
++            return;
++        }
++        mHandler.removeMessages(MSG_UPDATE_AMBIENT_LUX);
++        handleWindowsLightSensorEvent(SystemClock.uptimeMillis(),
++                mWindowsFilter.getLastRoundedLux());
++    }
++
++    boolean isWindowsAutoBrightnessEnabled() {
++        return mWindowsAutoBrightnessEnabled;
++    }
++
++    boolean consumeWindowsInitialAutoBrightnessJump() {
++        final boolean pending = mWindowsInitialJumpPending;
++        mWindowsInitialJumpPending = false;
++        return pending;
++    }
++
++    WindowsAutoBrightnessFilter getWindowsFilterForTesting() {
++        return mWindowsFilter;
++    }
++
+     public float getAutomaticScreenBrightnessAdjustment() {
+         return mBrightnessMapper.getAutoBrightnessAdjustment();
+     }
+@@ -326,6 +407,16 @@ class AutomaticBrightnessController {
+             float brightness, boolean userChangedBrightness, float adjustment,
+             boolean userChangedAutoBrightnessAdjustment, int displayPolicy,
+             boolean autoBrightnessOneShot) {
++        configure(enable, configuration, brightness, userChangedBrightness, adjustment,
++                userChangedAutoBrightnessAdjustment, displayPolicy, autoBrightnessOneShot,
++                -1 /* windowsSliderPosition */, false /* userChangedWindowsSlider */);
++    }
++
++    public void configure(boolean enable, @Nullable BrightnessConfiguration configuration,
++            float brightness, boolean userChangedBrightness, float adjustment,
++            boolean userChangedAutoBrightnessAdjustment, int displayPolicy,
++            boolean autoBrightnessOneShot, int windowsSliderPosition,
++            boolean userChangedWindowsSlider) {
+         mHbmController.setAutoBrightnessEnabled(enable);
+         // While dozing, the application processor may be suspended which will prevent us from
+         // receiving new information from the light sensor. On some devices, we may be able to
+@@ -335,6 +426,26 @@ class AutomaticBrightnessController {
+         boolean dozing = (displayPolicy == DisplayPowerRequest.POLICY_DOZE);
+         boolean changed = setBrightnessConfiguration(configuration);
+         changed |= setDisplayPolicy(displayPolicy);
++        boolean windowsSliderUpdated = false;
++        if (windowsSliderPosition >= 0) {
++            windowsSliderUpdated = mBrightnessMapper.setWindowsSliderPosition(
++                    windowsSliderPosition);
++            changed |= windowsSliderUpdated;
++        }
++        if (mWindowsAutoBrightnessEnabled && mWindowsFilter != null
++                && (windowsSliderUpdated || userChangedWindowsSlider)) {
++            mWindowsFilter.cancelPendingDelay();
++            mHandler.removeMessages(MSG_UPDATE_AMBIENT_LUX);
++            // oempanel.sys FUN_00403084 recomputes from the latest sample. The light sensor is
++            // on-change, so no other sample may follow to correct a stale value.
++            if (mWindowsFilter.hasValidSample()) {
++                final int latestLux = mWindowsFilter.getLastRoundedLux();
++                if (latestLux != (int) mAmbientLux) {
++                    setAmbientLux(latestLux);
++                    changed = true;
++                }
++            }
++        }
+         if (userChangedAutoBrightnessAdjustment) {
+             changed |= setAutoBrightnessAdjustment(adjustment);
+         }
+@@ -344,7 +455,8 @@ class AutomaticBrightnessController {
+             changed |= setScreenBrightnessByUser(brightness);
+         }
+         final boolean userInitiatedChange =
+-                userChangedBrightness || userChangedAutoBrightnessAdjustment;
++                userChangedBrightness || userChangedAutoBrightnessAdjustment
++                        || userChangedWindowsSlider || windowsSliderUpdated;
+         if (userInitiatedChange && enable && !dozing) {
+             prepareBrightnessAdjustmentSample();
+         }
+@@ -515,10 +627,16 @@ class AutomaticBrightnessController {
+             }
+         } else if (mLightSensorEnabled) {
+             mLightSensorEnabled = false;
+-            mAmbientLuxValid = !mResetAmbientLuxAfterWarmUpConfig;
++            mAmbientLuxValid = mWindowsAutoBrightnessEnabled
++                    ? false : !mResetAmbientLuxAfterWarmUpConfig;
+             mScreenAutoBrightness = PowerManager.BRIGHTNESS_INVALID_FLOAT;
+             mRecentLightSamples = 0;
+             mAmbientLightRingBuffer.clear();
++            if (mWindowsFilter != null) {
++                mWindowsFilter.reset();
++            }
++            mWindowsInitialJumpPending = false;
++            mScreenAutoBrightnessNits = -1;
+             mCurrentLightSensorRate = -1;
+             mHandler.removeMessages(MSG_UPDATE_AMBIENT_LUX);
+             unregisterForegroundAppUpdater();
+@@ -531,6 +649,11 @@ class AutomaticBrightnessController {
+         Trace.traceCounter(Trace.TRACE_TAG_POWER, "ALS", (int) lux);
+         mHandler.removeMessages(MSG_UPDATE_AMBIENT_LUX);
+ 
++        if (mWindowsAutoBrightnessEnabled && mWindowsFilter != null) {
++            handleWindowsLightSensorEvent(time, lux);
++            return;
++        }
++
+         if (mAmbientLightRingBuffer.size() == 0) {
+             // switch to using the steady-state sample rate after grabbing the initial light sample
+             adjustLightSensorRate(mNormalLightSensorRate);
+@@ -539,6 +662,86 @@ class AutomaticBrightnessController {
+         updateAmbientLux(time);
+     }
+ 
++    private void handleWindowsLightSensorEvent(long time, float lux) {
++        if (mRecentLightSamples == 0) {
++            adjustLightSensorRate(mNormalLightSensorRate);
++        }
++        mRecentLightSamples++;
++        mLastObservedLux = lux;
++        mLastObservedLuxTime = time;
++
++        final int currentNits = getCurrentDisplayNitsForWindowsFilter();
++        final int sliderPos = mBrightnessMapper.getWindowsSliderPosition();
++        final int rampDir = mCallbacks.getWindowsRampDirection();
++        final boolean isRamping = rampDir != WindowsAutoBrightnessFilter.DIR_NONE;
++        final boolean hbmAvail = mWindowsHbmEnabled && mCallbacks.isWindowsHbmAvailable();
++
++        final WindowsAutoBrightnessFilter.EvaluationResult res = mWindowsFilter.onLightSample(
++                time, lux, currentNits, sliderPos, isRamping, rampDir, hbmAvail);
++        applyWindowsFilterResult(res);
++    }
++
++    private void updateWindowsAmbientLux(long time) {
++        if (mWindowsFilter == null) {
++            return;
++        }
++        final int currentNits = getCurrentDisplayNitsForWindowsFilter();
++        final int sliderPos = mBrightnessMapper.getWindowsSliderPosition();
++        final int rampDir = mCallbacks.getWindowsRampDirection();
++        final boolean isRamping = rampDir != WindowsAutoBrightnessFilter.DIR_NONE;
++        final boolean hbmAvail = mWindowsHbmEnabled && mCallbacks.isWindowsHbmAvailable();
++
++        final WindowsAutoBrightnessFilter.EvaluationResult res = mWindowsFilter.onTick(
++                time, currentNits, sliderPos, isRamping, rampDir, hbmAvail);
++        applyWindowsFilterResult(res);
++    }
++
++    private int getCurrentDisplayNitsForWindowsFilter() {
++        final int cbNits = mCallbacks.getWindowsCurrentDisplayNits();
++        if (cbNits >= 0) {
++            return cbNits;
++        }
++        if (mAmbientLuxValid) {
++            final boolean hbmAvail = mWindowsHbmEnabled && mCallbacks.isWindowsHbmAvailable();
++            return BrightnessMappingStrategy.WindowsMappingStrategy.computeTargetNits(
++                    mAmbientLux, mBrightnessMapper.getWindowsSliderPosition(), hbmAvail);
++        }
++        return WindowsAutoBrightnessFilter.PRE_SAMPLE_NITS;
++    }
++
++    private void applyWindowsFilterResult(WindowsAutoBrightnessFilter.EvaluationResult res) {
++        if (res.freezeRamp) {
++            final float frozenBrightness = mCallbacks.freezeWindowsBrightnessRamp();
++            if (!Float.isNaN(frozenBrightness)) {
++                mScreenAutoBrightness = clampScreenBrightness(frozenBrightness);
++            }
++            if (mWindowsHbmEnabled) {
++                final int frozenNits = mCallbacks.getWindowsCurrentDisplayNits();
++                if (frozenNits >= 0) {
++                    mScreenAutoBrightnessNits = frozenNits;
++                }
++            }
++        }
++        if (res.emit) {
++            final boolean wasValid = mAmbientLuxValid;
++            setAmbientLux(res.roundedLux);
++            mAmbientLuxValid = true;
++            if (res.immediateJump) {
++                mWindowsInitialJumpPending = true;
++            } else {
++                mWindowsInitialJumpPending = false;
++                if (wasValid) {
++                    mAmbientLuxChangeCount++;
++                }
++            }
++            updateAutoBrightness(true /* sendUpdate */, false /* isManuallySet */,
++                    true /* forceSendUpdate */);
++        }
++        if (res.nextWakeTimeMs != Long.MAX_VALUE) {
++            mHandler.sendEmptyMessageAtTime(MSG_UPDATE_AMBIENT_LUX, res.nextWakeTimeMs);
++        }
++    }
++
+     private void applyLightSensorMeasurement(long time, float lux) {
+         mRecentLightSamples++;
+         mAmbientLightRingBuffer.prune(time - mAmbientLightHorizon);
+@@ -682,6 +885,10 @@ class AutomaticBrightnessController {
+ 
+     private void updateAmbientLux() {
+         long time = SystemClock.uptimeMillis();
++        if (mWindowsAutoBrightnessEnabled && mWindowsFilter != null) {
++            updateWindowsAmbientLux(time);
++            return;
++        }
+         mAmbientLightRingBuffer.prune(time - mAmbientLightHorizon);
+         updateAmbientLux(time);
+     }
+@@ -732,6 +939,7 @@ class AutomaticBrightnessController {
+                         && fastAmbientLux <= mAmbientDarkeningThreshold
+                         && nextDarkenTransition <= time)) {
+             setAmbientLux(fastAmbientLux);
++            mAmbientLuxChangeCount++;
+             if (mLoggingEnabled) {
+                 Slog.d(TAG, "updateAmbientLux: "
+                         + ((fastAmbientLux > mAmbientLux) ? "Brightened" : "Darkened") + ": "
+@@ -760,6 +968,11 @@ class AutomaticBrightnessController {
+     }
+ 
+     private void updateAutoBrightness(boolean sendUpdate, boolean isManuallySet) {
++        updateAutoBrightness(sendUpdate, isManuallySet, false /* forceSendUpdate */);
++    }
++
++    private void updateAutoBrightness(boolean sendUpdate, boolean isManuallySet,
++            boolean forceSendUpdate) {
+         if (!mAmbientLuxValid) {
+             return;
+         }
+@@ -774,8 +987,9 @@ class AutomaticBrightnessController {
+                 mScreenAutoBrightness, clampScreenBrightness(mScreenAutoBrightness));
+         // If screenAutoBrightness is set, we should have screen{Brightening,Darkening}Threshold,
+         // in which case we ignore the new screen brightness if it doesn't differ enough from the
+-        // previous one.
+-        if (!Float.isNaN(mScreenAutoBrightness)
++        // previous one. Windows oempanel.sys has no screen-level hysteresis.
++        if (!mWindowsAutoBrightnessEnabled
++                && !Float.isNaN(mScreenAutoBrightness)
+                 && !isManuallySet
+                 && newScreenAutoBrightness > mScreenDarkeningThreshold
+                 && newScreenAutoBrightness < mScreenBrighteningThreshold
+@@ -787,14 +1001,29 @@ class AutomaticBrightnessController {
+             }
+             return;
+         }
+-        if (!BrightnessSynchronizer.floatEquals(mScreenAutoBrightness,
+-                newScreenAutoBrightness)) {
++        final int newScreenAutoBrightnessNits;
++        if (mWindowsAutoBrightnessEnabled) {
++            final boolean hbmAvail = mWindowsHbmEnabled && mCallbacks.isWindowsHbmAvailable();
++            newScreenAutoBrightnessNits = BrightnessMappingStrategy.WindowsMappingStrategy
++                    .computeTargetNits(mAmbientLux, mBrightnessMapper.getWindowsSliderPosition(),
++                            hbmAvail);
++        } else {
++            newScreenAutoBrightnessNits = -1;
++        }
++        final boolean windowsNitsChanged = mWindowsHbmEnabled
++                && newScreenAutoBrightnessNits != mScreenAutoBrightnessNits;
++        if (forceSendUpdate || windowsNitsChanged
++                || !BrightnessSynchronizer.floatEquals(mScreenAutoBrightness,
++                        newScreenAutoBrightness)) {
+             if (mLoggingEnabled) {
+                 Slog.d(TAG, "updateAutoBrightness: "
+                         + "mScreenAutoBrightness=" + mScreenAutoBrightness + ", "
+                         + "newScreenAutoBrightness=" + newScreenAutoBrightness);
+             }
+             mScreenAutoBrightness = newScreenAutoBrightness;
++            if (mWindowsAutoBrightnessEnabled) {
++                mScreenAutoBrightnessNits = newScreenAutoBrightnessNits;
++            }
+             mScreenBrighteningThreshold = clampScreenBrightness(
+                     mScreenBrightnessThresholds.getBrighteningThreshold(newScreenAutoBrightness));
+             mScreenDarkeningThreshold = clampScreenBrightness(
+@@ -996,6 +1225,22 @@ class AutomaticBrightnessController {
+     /** Callbacks to request updates to the display's power state. */
+     interface Callbacks {
+         void updateBrightness();
++
++        default int getWindowsCurrentDisplayNits() {
++            return -1;
++        }
++
++        default int getWindowsRampDirection() {
++            return WindowsAutoBrightnessFilter.DIR_NONE;
++        }
++
++        default float freezeWindowsBrightnessRamp() {
++            return PowerManager.BRIGHTNESS_INVALID_FLOAT;
++        }
++
++        default boolean isWindowsHbmAvailable() {
++            return false;
++        }
+     }
+ 
+     /**
+diff --git a/services/core/java/com/android/server/display/BrightnessMappingStrategy.java b/services/core/java/com/android/server/display/BrightnessMappingStrategy.java
+index 74a21a73..07d967f4 100644
+--- a/services/core/java/com/android/server/display/BrightnessMappingStrategy.java
++++ b/services/core/java/com/android/server/display/BrightnessMappingStrategy.java
+@@ -99,6 +99,14 @@ public abstract class BrightnessMappingStrategy {
+         }
+     }
+ 
++    @Nullable
++    public static BrightnessMappingStrategy createWindows(Resources resources,
++            DisplayDeviceConfig displayDeviceConfig) {
++        long shortTermModelTimeout = resources.getInteger(
++                com.android.internal.R.integer.config_autoBrightnessShortTermModelTimeout);
++        return new WindowsMappingStrategy(shortTermModelTimeout);
++    }
++
+     private static float[] getLuxLevels(int[] lux) {
+         // The first control point is implicit and always at 0 lux.
+         float[] levels = new float[lux.length + 1];
+@@ -307,6 +315,35 @@ public abstract class BrightnessMappingStrategy {
+      */
+     public abstract long getShortTermModelTimeout();
+ 
++    /**
++     * Sets the Windows-style auto-brightness slider position in [0, 100].
++     * Only used by {@link WindowsMappingStrategy}.
++     */
++    public boolean setWindowsSliderPosition(int position) {
++        return false;
++    }
++
++    /**
++     * Returns the Windows-style auto-brightness slider position in [0, 100], or -1 if unsupported.
++     */
++    public int getWindowsSliderPosition() {
++        return -1;
++    }
++
++    /**
++     * Enables or disables Windows High Brightness Mode (up to 551 nits) in
++     * {@link WindowsMappingStrategy}. Off by default.
++     */
++    public void setWindowsHbmEnabled(boolean enabled) {
++    }
++
++    /**
++     * Returns true when Windows High Brightness Mode is enabled in this strategy.
++     */
++    public boolean isWindowsHbmEnabled() {
++        return false;
++    }
++
+     public abstract void dump(PrintWriter pw);
+ 
+     /**
+@@ -934,4 +971,209 @@ public abstract class BrightnessMappingStrategy {
+             return brightness;
+         }
+     }
++
++    /**
++     * A {@link BrightnessMappingStrategy} implementing the Windows 10 Mobile auto-brightness curve
++     * for talkman: piecewise-linear integer lux-to-nits interpolation multiplied by the slider
++     * percent [30%, 200%] BEFORE clamping to the 300 nit panel cap (no HBM), then mapped to the
++     * 8-bit DCS 0x51 backlight register derived from the talkman overlay table.
++     */
++    @VisibleForTesting
++    static class WindowsMappingStrategy extends BrightnessMappingStrategy {
++        static final int SLIDER_MIN = 0;
++        static final int SLIDER_MAX = 100;
++        static final int SLIDER_DEFAULT = 50;
++        static final int PANEL_MAX_NITS = 300;
++        /** Duke HBM thresholds and max auto clamp proven from oempanel.sys FUN_00402910/FUN_00403cec. */
++        static final int HBM_LOW_THRESHOLD_NITS = 400;
++        static final int HBM_HIGH_THRESHOLD_NITS = 550;
++        static final int HBM_MAX_NITS = 551;
++        /** Duke panel floor: PWM16 0x0b00 >> 8 (oempanel.sys FUN_0041a194, FUN_00403b5c). */
++        static final int PANEL_MIN_BACKLIGHT = 11;
++
++        static final int[] AMBIENT_LUX = {
++                0, 2, 10, 40, 100, 250, 500, 1000, 3000, 12000, 20000, 50000
++        };
++        static final int[] AMBIENT_NITS = {
++                16, 32, 60, 90, 130, 160, 180, 225, 300, 400, 500, 750
++        };
++
++        private final long mShortTermModelTimeout;
++        private int mSliderPosition = SLIDER_DEFAULT;
++        private boolean mHbmEnabled;
++
++        WindowsMappingStrategy(long shortTermModelTimeout) {
++            mShortTermModelTimeout = shortTermModelTimeout;
++        }
++
++        static int sliderPositionToPercent(int position) {
++            final int p = MathUtils.constrain(position, SLIDER_MIN, SLIDER_MAX);
++            return p < 50 ? 30 + (70 * p) / 50 : 100 + 2 * (p - 50);
++        }
++
++        static int interpolateAmbientNits(float lux) {
++            if (Float.isNaN(lux) || lux <= AMBIENT_LUX[0]) {
++                return AMBIENT_NITS[0];
++            }
++            final int last = AMBIENT_LUX.length - 1;
++            if (lux >= AMBIENT_LUX[last]) {
++                return AMBIENT_NITS[last];
++            }
++            final int luxInt = (int) lux;
++            for (int i = 0; i < last; i++) {
++                if (luxInt <= AMBIENT_LUX[i + 1]) {
++                    final int x0 = AMBIENT_LUX[i];
++                    final int x1 = AMBIENT_LUX[i + 1];
++                    final int y0 = AMBIENT_NITS[i];
++                    final int y1 = AMBIENT_NITS[i + 1];
++                    return y0 + (int) (((long) (y1 - y0) * (luxInt - x0)) / (x1 - x0));
++                }
++            }
++            return AMBIENT_NITS[last];
++        }
++
++        static int computeTargetNits(float lux, int sliderPosition) {
++            return computeTargetNits(lux, sliderPosition, false /* hbmEnabled */);
++        }
++
++        static int computeTargetNits(float lux, int sliderPosition, boolean hbmEnabled) {
++            final int baseNits = interpolateAmbientNits(lux);
++            final int percent = sliderPositionToPercent(sliderPosition);
++            // Multiply ambient target nits by slider percent BEFORE clamping (300 normal / 551 HBM).
++            // Integer truncation as in oempanel.sys FUN_004030b4.
++            final int scaledNits = (int) (((long) baseNits * percent) / 100L);
++            final int maxNits = hbmEnabled ? HBM_MAX_NITS : PANEL_MAX_NITS;
++            return Math.min(scaledNits, maxNits);
++        }
++
++        /**
++         * Maps ramped panel nits to Duke HBM mode matching oempanel.sys FUN_00403cec:
++         * <= 400 -> 0 (normal), (400..550] -> 1 (400-nit HBM1), > 550 -> 2 (550-nit HBM2).
++         */
++        static int nitsToHbmMode(float nits) {
++            if (Float.isNaN(nits) || nits <= HBM_LOW_THRESHOLD_NITS) {
++                return WindowsHbmController.MODE_OFF;
++            }
++            if (nits <= HBM_HIGH_THRESHOLD_NITS) {
++                return WindowsHbmController.MODE_LOW;
++            }
++            return WindowsHbmController.MODE_HIGH;
++        }
++
++        static int nitsToBacklight(int nits) {
++            final int clampedNits = MathUtils.constrain(nits, 0, PANEL_MAX_NITS);
++            // Derived from device/overlay config_autoBrightnessLcdBacklightValues:
++            // DCS 0x51 = (nit * 65535 / 300) / 256 (exact match on all 20 overlay points).
++            final int backlight = (int) (((long) clampedNits * 65535L / PANEL_MAX_NITS) / 256L);
++            return MathUtils.constrain(backlight, PANEL_MIN_BACKLIGHT,
++                    PowerManager.BRIGHTNESS_ON);
++        }
++
++        @Override
++        public boolean setWindowsSliderPosition(int position) {
++            final int clamped = MathUtils.constrain(position, SLIDER_MIN, SLIDER_MAX);
++            if (clamped == mSliderPosition) {
++                return false;
++            }
++            if (mLoggingEnabled) {
++                Slog.d(TAG, "setWindowsSliderPosition: " + mSliderPosition + " => " + clamped
++                        + " (" + sliderPositionToPercent(clamped) + "%)");
++            }
++            mSliderPosition = clamped;
++            return true;
++        }
++
++        @Override
++        public int getWindowsSliderPosition() {
++            return mSliderPosition;
++        }
++
++        @Override
++        public void setWindowsHbmEnabled(boolean enabled) {
++            mHbmEnabled = enabled;
++        }
++
++        @Override
++        public boolean isWindowsHbmEnabled() {
++            return mHbmEnabled;
++        }
++
++        @Override
++        public long getShortTermModelTimeout() {
++            return mShortTermModelTimeout;
++        }
++
++        @Override
++        public boolean setBrightnessConfiguration(@Nullable BrightnessConfiguration config) {
++            return false;
++        }
++
++        @Override
++        public BrightnessConfiguration getBrightnessConfiguration() {
++            return null;
++        }
++
++        @Override
++        public float getBrightness(float lux, String packageName,
++                @ApplicationInfo.Category int category) {
++            final int targetNits = computeTargetNits(lux, mSliderPosition);
++            final int backlight = nitsToBacklight(targetNits);
++            return normalizeAbsoluteBrightness(backlight);
++        }
++
++        @Override
++        public float getAutoBrightnessAdjustment() {
++            return 0.0f;
++        }
++
++        @Override
++        public boolean setAutoBrightnessAdjustment(float adjustment) {
++            return false;
++        }
++
++        @Override
++        public float convertToNits(float brightness) {
++            return -1.0f;
++        }
++
++        @Override
++        public void addUserDataPoint(float lux, float brightness) {
++            // Windows auto slider scales the ambient curve; never create short-term model points.
++        }
++
++        @Override
++        public void clearUserDataPoints() {
++            // No short-term model points are kept.
++        }
++
++        @Override
++        public boolean hasUserDataPoints() {
++            return false;
++        }
++
++        @Override
++        public boolean isDefaultConfig() {
++            return true;
++        }
++
++        @Override
++        public BrightnessConfiguration getDefaultConfig() {
++            return null;
++        }
++
++        @Override
++        public void recalculateSplines(boolean applyAdjustment, float[] adjustment) {
++            // Do nothing; Reduce Bright Colors operates via ColorDisplayService GPU matrix.
++        }
++
++        @Override
++        public void dump(PrintWriter pw) {
++            pw.println("WindowsMappingStrategy");
++            pw.println("  mSliderPosition=" + mSliderPosition);
++            pw.println("  percent=" + sliderPositionToPercent(mSliderPosition));
++            pw.println("  panelMaxNits=" + PANEL_MAX_NITS);
++            pw.println("  mHbmEnabled=" + mHbmEnabled);
++            pw.println("  effectiveMaxNits=" + (mHbmEnabled ? HBM_MAX_NITS : PANEL_MAX_NITS));
++        }
++    }
+ }
+diff --git a/services/core/java/com/android/server/display/DisplayManagerService.java b/services/core/java/com/android/server/display/DisplayManagerService.java
+index b394d6b4..4cd4c094 100644
+--- a/services/core/java/com/android/server/display/DisplayManagerService.java
++++ b/services/core/java/com/android/server/display/DisplayManagerService.java
+@@ -3058,6 +3058,37 @@ public final class DisplayManagerService extends SystemService {
+             }
+         }
+ 
++        @Override // Binder call
++        public boolean isWindowsBrightnessSliderEnabled(int displayId) {
++            final long token = Binder.clearCallingIdentity();
++            try {
++                synchronized (mSyncRoot) {
++                    DisplayPowerController dpc = mDisplayPowerControllers.get(displayId);
++                    return dpc != null && dpc.isWindowsBrightnessSliderEnabled();
++                }
++            } finally {
++                Binder.restoreCallingIdentity(token);
++            }
++        }
++
++        @Override // Binder call
++        public void setTemporaryWindowsAutoBrightnessSliderPosition(int displayId, int position) {
++            mContext.enforceCallingOrSelfPermission(
++                    Manifest.permission.CONTROL_DISPLAY_BRIGHTNESS,
++                    "Permission required to set the display's auto brightness slider position");
++            final long token = Binder.clearCallingIdentity();
++            try {
++                synchronized (mSyncRoot) {
++                    DisplayPowerController dpc = mDisplayPowerControllers.get(displayId);
++                    if (dpc != null) {
++                        dpc.setTemporaryWindowsAutoBrightnessSliderPosition(position);
++                    }
++                }
++            } finally {
++                Binder.restoreCallingIdentity(token);
++            }
++        }
++
+         @Override // Binder call
+         public void onShellCommand(FileDescriptor in, FileDescriptor out,
+                 FileDescriptor err, String[] args, ShellCallback callback,
+diff --git a/services/core/java/com/android/server/display/DisplayPowerController.java b/services/core/java/com/android/server/display/DisplayPowerController.java
+index ce9c2e49..5456afa8 100644
+--- a/services/core/java/com/android/server/display/DisplayPowerController.java
++++ b/services/core/java/com/android/server/display/DisplayPowerController.java
+@@ -128,6 +128,13 @@ final class DisplayPowerController implements AutomaticBrightnessController.Call
+     private static final int MSG_STOP = 9;
+     private static final int MSG_UPDATE_BRIGHTNESS = 10;
+     private static final int MSG_UPDATE_RBC = 11;
++    private static final int MSG_SET_TEMPORARY_WINDOWS_AUTO_SLIDER = 12;
++
++    static final String PROP_WINDOWS_BRIGHTNESS_SLIDER = "persist.sys.talkman.win_brightness";
++    static final String PROP_WINDOWS_HBM = "persist.sys.talkman.win_hbm";
++
++    // Package-private test hook for injecting a deterministic WindowsHbmController (null in prod).
++    static WindowsHbmController.Factory sWindowsHbmControllerFactoryForTesting;
+ 
+     private static final int PROXIMITY_UNKNOWN = -1;
+     private static final int PROXIMITY_NEGATIVE = 0;
+@@ -436,6 +443,24 @@ final class DisplayPowerController implements AutomaticBrightnessController.Call
+     // Whether auto brightness is applied one shot when screen is turned on
+     private boolean mAutoBrightnessOneShot;
+ 
++    // Windows-style brightness slider state (gated once at boot; unused when false).
++    private final boolean mWindowsBrightnessSliderEnabled;
++    private final boolean mWindowsHbmEnabled;
++    private final WindowsHbmController mWindowsHbmController;
++    private boolean mWindowsHbmPolicyAllowed;
++    private int mLastWindowsOutputNits = -1;
++    private int mWindowsAutoSliderPosition =
++            BrightnessMappingStrategy.WindowsMappingStrategy.SLIDER_DEFAULT;
++    private int mPendingWindowsAutoSliderPosition = -1;
++    private int mTemporaryWindowsAutoSliderPosition = -1;
++    private boolean mAppliedTemporaryWindowsAutoSlider;
++    private int mWindowsBrightnessMode = Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL;
++    private boolean mWindowsModeSwitchHoldActive;
++    private boolean mWindowsModeSwitchHoldForAuto;
++    private float mWindowsModeSwitchHoldBrightness = PowerManager.BRIGHTNESS_INVALID_FLOAT;
++    private int mWindowsModeSwitchHoldLuxChangeCount;
++    private float mLastWindowsOutputBrightness = PowerManager.BRIGHTNESS_INVALID_FLOAT;
++
+     // Animators.
+     private ObjectAnimator mColorFadeOnAnimator;
+     private ObjectAnimator mColorFadeOffAnimator;
+@@ -526,6 +551,21 @@ final class DisplayPowerController implements AutomaticBrightnessController.Call
+ 
+         mHbmController = createHbmControllerLocked();
+ 
++        mWindowsBrightnessSliderEnabled = isWindowsBrightnessSliderEnabled(resources, mDisplayId);
++        mWindowsHbmEnabled = isWindowsHbmEnabled(resources, mDisplayId);
++        if (mWindowsBrightnessSliderEnabled) {
++            mWindowsAutoSliderPosition = getWindowsAutoSliderPositionSetting();
++            mWindowsBrightnessMode = getScreenBrightnessModeSetting();
++        }
++        if (mWindowsHbmEnabled) {
++            final WindowsHbmController.Factory factory = sWindowsHbmControllerFactoryForTesting;
++            mWindowsHbmController = (factory != null)
++                    ? factory.create(mHandler, mWindowsHbmCallback)
++                    : new WindowsHbmController(mHandler, mWindowsHbmCallback);
++        } else {
++            mWindowsHbmController = null;
++        }
++
+         // Seed the cached brightness
+         saveBrightnessInfo(getScreenBrightnessSetting());
+ 
+@@ -836,6 +876,9 @@ final class DisplayPowerController implements AutomaticBrightnessController.Call
+                 DisplayPowerState.SCREEN_BRIGHTNESS_FLOAT,
+                 DisplayPowerState.SCREEN_SDR_BRIGHTNESS_FLOAT);
+         mScreenBrightnessRampAnimator.setListener(mRampAnimatorListener);
++        if (mWindowsHbmEnabled) {
++            mScreenBrightnessRampAnimator.setWindowsNitsListener(this::onWindowsRampedNitsChanged);
++        }
+ 
+         noteScreenState(mPowerState.getScreenState());
+         noteScreenBrightness(mPowerState.getScreenBrightness());
+@@ -860,6 +903,15 @@ final class DisplayPowerController implements AutomaticBrightnessController.Call
+         mContext.getContentResolver().registerContentObserver(
+                 LineageSettings.System.getUriFor(LineageSettings.System.AUTO_BRIGHTNESS_ONE_SHOT),
+                 false /*notifyForDescendants*/, mSettingsObserver, UserHandle.USER_ALL);
++        if (mWindowsBrightnessSliderEnabled) {
++            mContext.getContentResolver().registerContentObserver(
++                    Settings.Secure.getUriFor(
++                            Settings.Secure.SCREEN_AUTO_BRIGHTNESS_SLIDER_POSITION),
++                    false /*notifyForDescendants*/, mSettingsObserver, UserHandle.USER_ALL);
++            mContext.getContentResolver().registerContentObserver(
++                    Settings.System.getUriFor(Settings.System.SCREEN_BRIGHTNESS_MODE),
++                    false /*notifyForDescendants*/, mSettingsObserver, UserHandle.USER_ALL);
++        }
+     }
+ 
+     private void setUpAutoBrightness(Resources resources, Handler handler) {
+@@ -867,7 +919,15 @@ final class DisplayPowerController implements AutomaticBrightnessController.Call
+             return;
+         }
+ 
+-        mBrightnessMapper = BrightnessMappingStrategy.create(resources, mDisplayDeviceConfig);
++        if (mWindowsBrightnessSliderEnabled) {
++            mBrightnessMapper = BrightnessMappingStrategy.createWindows(
++                    resources, mDisplayDeviceConfig);
++            if (mBrightnessMapper != null) {
++                mBrightnessMapper.setWindowsSliderPosition(mWindowsAutoSliderPosition);
++            }
++        } else {
++            mBrightnessMapper = BrightnessMappingStrategy.create(resources, mDisplayDeviceConfig);
++        }
+ 
+         if (mBrightnessMapper != null) {
+             final float dozeScaleFactor = resources.getFraction(
+@@ -939,6 +999,12 @@ final class DisplayPowerController implements AutomaticBrightnessController.Call
+                     initialLightSensorRate, brighteningLightDebounce, darkeningLightDebounce,
+                     autoBrightnessResetAmbientLuxAfterWarmUp, ambientBrightnessThresholds,
+                     screenBrightnessThresholds, mLogicalDisplay, mContext, mHbmController);
++            if (mWindowsBrightnessSliderEnabled) {
++                mAutomaticBrightnessController.setWindowsAutoBrightnessEnabled(true);
++                if (mWindowsHbmEnabled) {
++                    mAutomaticBrightnessController.setWindowsHbmEnabled(true);
++                }
++            }
+         } else {
+             mUseSoftwareAutoBrightnessConfig = false;
+         }
+@@ -987,6 +1053,9 @@ final class DisplayPowerController implements AutomaticBrightnessController.Call
+ 
+     /** Clean up all resources that are accessed via the {@link #mHandler} thread. */
+     private void cleanupHandlerThreadAfterStop() {
++        if (mWindowsHbmController != null) {
++            mWindowsHbmController.stop();
++        }
+         setProximitySensorEnabled(false);
+         mHbmController.stop();
+         mHandler.removeCallbacksAndMessages(null);
+@@ -1125,6 +1194,25 @@ final class DisplayPowerController implements AutomaticBrightnessController.Call
+             initialize(state);
+         }
+ 
++        // Leave Windows HBM BEFORE entering any disallowed display state or power policy
++        // (screen off, proximity off, doze/Glance, VR, dim, manual, override, boost, low power).
++        if (mWindowsHbmEnabled && mWindowsHbmController != null) {
++            final boolean upcomingAllowsHbm = (state == Display.STATE_ON)
++                    && (mPowerRequest.policy == DisplayPowerRequest.POLICY_BRIGHT)
++                    && mPowerRequest.useAutoBrightness
++                    && !isValidBrightnessValue(mPowerRequest.screenBrightnessOverride)
++                    && !isValidBrightnessValue(mTemporaryScreenBrightness)
++                    && !mPowerRequest.boostScreenBrightness
++                    && !mPowerRequest.lowPowerMode;
++            if (!upcomingAllowsHbm) {
++                mWindowsHbmPolicyAllowed = false;
++                mWindowsHbmController.setDesiredMode(WindowsHbmController.MODE_OFF);
++                if (mScreenBrightnessRampAnimator != null) {
++                    mScreenBrightnessRampAnimator.clampWindowsNitsToNormalMax();
++                }
++            }
++        }
++
+         // Animate the screen state change unless already animating.
+         // The transition may be deferred, so after this point we will use the
+         // actual state instead of the desired one.
+@@ -1135,6 +1223,10 @@ final class DisplayPowerController implements AutomaticBrightnessController.Call
+         if (state == Display.STATE_OFF) {
+             brightnessState = PowerManager.BRIGHTNESS_OFF_FLOAT;
+             mBrightnessReasonTemp.setReason(BrightnessReason.REASON_SCREEN_OFF);
++            if (mWindowsBrightnessSliderEnabled
++                    && mWindowsModeSwitchHoldActive && mWindowsModeSwitchHoldForAuto) {
++                clearWindowsModeSwitchHold();
++            }
+             LogicalLight buttonsLight = mLights.getLight(LightsManager.LIGHT_ID_BUTTONS);
+             if (buttonsLight != null) {
+                 buttonsLight.setBrightness(brightnessState);
+@@ -1172,6 +1264,16 @@ final class DisplayPowerController implements AutomaticBrightnessController.Call
+             mAppliedScreenBrightnessOverride = false;
+         }
+ 
++        if (mWindowsBrightnessSliderEnabled
++                && state == Display.STATE_ON && Float.isNaN(brightnessState)) {
++            final int requestMode = mPowerRequest.useAutoBrightness
++                    ? Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC
++                    : Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL;
++            if (requestMode != mWindowsBrightnessMode) {
++                onWindowsBrightnessModeChanged(requestMode);
++            }
++        }
++
+         final boolean autoBrightnessEnabledInDoze =
+                 mAllowAutoBrightnessWhileDozingConfig && Display.isDozeState(state);
+         final boolean autoBrightnessEnabled = mPowerRequest.useAutoBrightness
+@@ -1191,6 +1293,33 @@ final class DisplayPowerController implements AutomaticBrightnessController.Call
+             mAppliedTemporaryBrightness = false;
+         }
+ 
++        if (mWindowsBrightnessSliderEnabled
++                && mWindowsModeSwitchHoldActive && !mWindowsModeSwitchHoldForAuto
++                && (mAppliedTemporaryBrightness || userSetBrightnessChanged)) {
++            clearWindowsModeSwitchHold();
++        }
++
++        final boolean wasTemporaryWindowsAutoSlider = mAppliedTemporaryWindowsAutoSlider;
++        final boolean windowsAutoSliderChanged;
++        final int effectiveWindowsAutoSlider;
++        if (mWindowsBrightnessSliderEnabled) {
++            windowsAutoSliderChanged = updateWindowsAutoSliderPosition();
++            if (windowsAutoSliderChanged) {
++                mTemporaryWindowsAutoSliderPosition = -1;
++            }
++            if (mTemporaryWindowsAutoSliderPosition >= 0) {
++                effectiveWindowsAutoSlider = mTemporaryWindowsAutoSliderPosition;
++                mAppliedTemporaryWindowsAutoSlider = true;
++            } else {
++                effectiveWindowsAutoSlider = mWindowsAutoSliderPosition;
++                mAppliedTemporaryWindowsAutoSlider = false;
++            }
++        } else {
++            windowsAutoSliderChanged = false;
++            effectiveWindowsAutoSlider = -1;
++            mAppliedTemporaryWindowsAutoSlider = false;
++        }
++
+         final boolean autoBrightnessAdjustmentChanged = updateAutoBrightnessAdjustment();
+         if (autoBrightnessAdjustmentChanged) {
+             mTemporaryAutoBrightnessAdjustment = Float.NaN;
+@@ -1223,17 +1352,31 @@ final class DisplayPowerController implements AutomaticBrightnessController.Call
+         // If the brightness is already set then it's been overridden by something other than the
+         // user, or is a temporary adjustment.
+         boolean userInitiatedChange = (Float.isNaN(brightnessState))
+-                && (autoBrightnessAdjustmentChanged || userSetBrightnessChanged);
++                && (autoBrightnessAdjustmentChanged || userSetBrightnessChanged
++                        || windowsAutoSliderChanged);
+         boolean hadUserBrightnessPoint = false;
+         // Configure auto-brightness.
+         if (mAutomaticBrightnessController != null) {
+             hadUserBrightnessPoint = mAutomaticBrightnessController.hasUserDataPoints();
+-            mAutomaticBrightnessController.configure(autoBrightnessEnabled,
+-                    mBrightnessConfiguration,
+-                    mLastUserSetScreenBrightness,
+-                    userSetBrightnessChanged, autoBrightnessAdjustment,
+-                    autoBrightnessAdjustmentChanged, mPowerRequest.policy,
+-                    mAutoBrightnessOneShot);
++            if (mWindowsBrightnessSliderEnabled) {
++                mAutomaticBrightnessController.configure(autoBrightnessEnabled,
++                        mBrightnessConfiguration,
++                        PowerManager.BRIGHTNESS_INVALID_FLOAT,
++                        false /* userChangedBrightness */,
++                        0.0f /* adjustment */,
++                        false /* userChangedAutoBrightnessAdjustment */,
++                        mPowerRequest.policy,
++                        mAutoBrightnessOneShot,
++                        effectiveWindowsAutoSlider,
++                        windowsAutoSliderChanged || mAppliedTemporaryWindowsAutoSlider);
++            } else {
++                mAutomaticBrightnessController.configure(autoBrightnessEnabled,
++                        mBrightnessConfiguration,
++                        mLastUserSetScreenBrightness,
++                        userSetBrightnessChanged, autoBrightnessAdjustment,
++                        autoBrightnessAdjustmentChanged, mPowerRequest.policy,
++                        mAutoBrightnessOneShot);
++            }
+         }
+ 
+         if (mBrightnessTracker != null) {
+@@ -1244,33 +1387,99 @@ final class DisplayPowerController implements AutomaticBrightnessController.Call
+ 
+         // Apply auto-brightness.
+         boolean slowChange = false;
++        boolean windowsImmediateJump = false;
++        boolean windowsUseNitRamp = false;
++        int windowsTargetNits = -1;
+         if (Float.isNaN(brightnessState)) {
+-            float newAutoBrightnessAdjustment = autoBrightnessAdjustment;
+-            if (autoBrightnessEnabled) {
+-                brightnessState = mAutomaticBrightnessController.getAutomaticScreenBrightness();
+-                newAutoBrightnessAdjustment =
+-                        mAutomaticBrightnessController.getAutomaticScreenBrightnessAdjustment();
+-            }
+-            if (isValidBrightnessValue(brightnessState)
+-                    || brightnessState == PowerManager.BRIGHTNESS_OFF_FLOAT) {
+-                // Use current auto-brightness value and slowly adjust to changes.
+-                brightnessState = clampScreenBrightness(brightnessState);
+-                if (mAppliedAutoBrightness && !autoBrightnessAdjustmentChanged) {
+-                    slowChange = true; // slowly adapt to auto-brightness
++            if (mWindowsBrightnessSliderEnabled) {
++                if (autoBrightnessEnabled) {
++                    if (mWindowsModeSwitchHoldActive && mWindowsModeSwitchHoldForAuto) {
++                        final boolean ambientChanged =
++                                mAutomaticBrightnessController.getAmbientLuxChangeCount()
++                                        != mWindowsModeSwitchHoldLuxChangeCount;
++                        if (windowsAutoSliderChanged || mAppliedTemporaryWindowsAutoSlider
++                                || ambientChanged) {
++                            clearWindowsModeSwitchHold();
++                        }
++                    }
++                    final boolean initialAutoJump =
++                            mAutomaticBrightnessController.consumeWindowsInitialAutoBrightnessJump();
++                    if (mWindowsModeSwitchHoldActive && mWindowsModeSwitchHoldForAuto) {
++                        brightnessState = clampScreenBrightness(mWindowsModeSwitchHoldBrightness);
++                        mAppliedAutoBrightness = true;
++                        mBrightnessReasonTemp.setReason(BrightnessReason.REASON_AUTOMATIC);
++                    } else {
++                        brightnessState =
++                                mAutomaticBrightnessController.getAutomaticScreenBrightness();
++                        if (isValidBrightnessValue(brightnessState)
++                                || brightnessState == PowerManager.BRIGHTNESS_OFF_FLOAT) {
++                            brightnessState = clampScreenBrightness(brightnessState);
++                            if (mWindowsHbmEnabled) {
++                                windowsTargetNits = mAutomaticBrightnessController
++                                        .getAutomaticScreenBrightnessNits();
++                            }
++                            if (windowsAutoSliderChanged || mAppliedTemporaryWindowsAutoSlider
++                                    || wasTemporaryWindowsAutoSlider || initialAutoJump
++                                    || !mAppliedAutoBrightness) {
++                                // Windows oempanel.sys jumps immediately on slider changes
++                                // (FUN_00403084) and on the first valid ALS sample after screen-on
++                                // (FUN_004030b4: sampleCount < 2 -> no ramp).
++                                windowsImmediateJump = true;
++                            } else {
++                                slowChange = true;
++                                windowsUseNitRamp = true;
++                            }
++                            mAppliedAutoBrightness = true;
++                            mBrightnessReasonTemp.setReason(BrightnessReason.REASON_AUTOMATIC);
++                        } else {
++                            // Before the first valid ALS sample after screen-on: hold the
++                            // oempanel.sys pre-sample level (50 nits, FUN_00404708 0x32) rather
++                            // than falling through to a stale manual brightness setting.
++                            // NOT 1:1 with Windows: oempanel.sys FUN_00404644 can keep 0 nits
++                            // until the first sample when the ALS listener is registered; Android
++                            // cannot blank-hold the display here so 50 nits is used instead.
++                            brightnessState = clampScreenBrightness(
++                                    WindowsAutoBrightnessFilter.getPreSampleBrightness());
++                            if (mWindowsHbmEnabled) {
++                                windowsTargetNits = WindowsAutoBrightnessFilter.PRE_SAMPLE_NITS;
++                            }
++                            windowsImmediateJump = true;
++                            mAppliedAutoBrightness = false;
++                            mBrightnessReasonTemp.setReason(BrightnessReason.REASON_AUTOMATIC);
++                        }
++                    }
++                } else {
++                    mAppliedAutoBrightness = false;
+                 }
+-                updateScreenBrightnessSetting = true;
+-                mAppliedAutoBrightness = true;
+-                mBrightnessReasonTemp.setReason(BrightnessReason.REASON_AUTOMATIC);
+-            } else {
+-                mAppliedAutoBrightness = false;
+-            }
+-            if (autoBrightnessAdjustment != newAutoBrightnessAdjustment) {
+-                // If the autobrightness controller has decided to change the adjustment value
+-                // used, make sure that's reflected in settings.
+-                putAutoBrightnessAdjustmentSetting(newAutoBrightnessAdjustment);
+-            } else {
+-                // Adjustment values resulted in no change
+                 brightnessAdjustmentFlags = 0;
++            } else {
++                float newAutoBrightnessAdjustment = autoBrightnessAdjustment;
++                if (autoBrightnessEnabled) {
++                    brightnessState = mAutomaticBrightnessController.getAutomaticScreenBrightness();
++                    newAutoBrightnessAdjustment =
++                            mAutomaticBrightnessController.getAutomaticScreenBrightnessAdjustment();
++                }
++                if (isValidBrightnessValue(brightnessState)
++                        || brightnessState == PowerManager.BRIGHTNESS_OFF_FLOAT) {
++                    // Use current auto-brightness value and slowly adjust to changes.
++                    brightnessState = clampScreenBrightness(brightnessState);
++                    if (mAppliedAutoBrightness && !autoBrightnessAdjustmentChanged) {
++                        slowChange = true; // slowly adapt to auto-brightness
++                    }
++                    updateScreenBrightnessSetting = true;
++                    mAppliedAutoBrightness = true;
++                    mBrightnessReasonTemp.setReason(BrightnessReason.REASON_AUTOMATIC);
++                } else {
++                    mAppliedAutoBrightness = false;
++                }
++                if (autoBrightnessAdjustment != newAutoBrightnessAdjustment) {
++                    // If the autobrightness controller has decided to change the adjustment value
++                    // used, make sure that's reflected in settings.
++                    putAutoBrightnessAdjustmentSetting(newAutoBrightnessAdjustment);
++                } else {
++                    // Adjustment values resulted in no change
++                    brightnessAdjustmentFlags = 0;
++                }
+             }
+         } else {
+             // Any non-auto-brightness values such as override or temporary should still be subject
+@@ -1290,16 +1499,47 @@ final class DisplayPowerController implements AutomaticBrightnessController.Call
+ 
+         // Apply manual brightness.
+         if (Float.isNaN(brightnessState)) {
+-            brightnessState = clampScreenBrightness(mCurrentScreenBrightnessSetting);
+-            if (brightnessState != mCurrentScreenBrightnessSetting) {
+-                // The manually chosen screen brightness is outside of the currently allowed
+-                // range (i.e., high-brightness-mode), make sure we tell the rest of the system
+-                // by updating the setting.
+-                updateScreenBrightnessSetting = true;
++            if (mWindowsBrightnessSliderEnabled
++                    && mWindowsModeSwitchHoldActive && !mWindowsModeSwitchHoldForAuto) {
++                brightnessState = clampScreenBrightness(mWindowsModeSwitchHoldBrightness);
++            } else {
++                brightnessState = clampScreenBrightness(mCurrentScreenBrightnessSetting);
++                if (brightnessState != mCurrentScreenBrightnessSetting) {
++                    // The manually chosen screen brightness is outside of the currently allowed
++                    // range (i.e., high-brightness-mode), make sure we tell the rest of the system
++                    // by updating the setting.
++                    updateScreenBrightnessSetting = true;
++                }
++                if (mWindowsBrightnessSliderEnabled && userSetBrightnessChanged) {
++                    // Windows oempanel.sys FUN_004030b4 sets should_ramp = 0 in manual mode.
++                    windowsImmediateJump = true;
++                }
+             }
+             mBrightnessReasonTemp.setReason(BrightnessReason.REASON_MANUAL);
+         }
+ 
++        final float preModifierBrightness = brightnessState;
++        if (mWindowsBrightnessSliderEnabled
++                && state == Display.STATE_ON
++                && !mAppliedScreenBrightnessOverride
++                && !mAppliedBrightnessBoost
++                && isValidBrightnessValue(preModifierBrightness)) {
++            mLastWindowsOutputBrightness = preModifierBrightness;
++            if (mWindowsHbmEnabled) {
++                if (windowsTargetNits >= 0) {
++                    final int maxNits = (mWindowsHbmController != null
++                            && mWindowsHbmController.isHbmAvailable())
++                            ? BrightnessMappingStrategy.WindowsMappingStrategy.HBM_MAX_NITS
++                            : BrightnessMappingStrategy.WindowsMappingStrategy.PANEL_MAX_NITS;
++                    mLastWindowsOutputNits = Math.min(windowsTargetNits, maxNits);
++                } else {
++                    mLastWindowsOutputNits = Math.round(
++                            WindowsAutoBrightnessFilter.linearBrightnessToNits(
++                                    preModifierBrightness));
++                }
++            }
++        }
++
+         // The current brightness to use has been calculated at this point (minus the adjustments
+         // like low-power and dim), and HbmController should be notified so that it can accurately
+         // calculate HDR or HBM levels. We specifically do it here instead of having HbmController
+@@ -1354,6 +1594,28 @@ final class DisplayPowerController implements AutomaticBrightnessController.Call
+             mAppliedLowPower = false;
+         }
+ 
++        // Final HBM policy gate right before brightness animation: leave HBM BEFORE
++        // manual mode, override, doze, screen off, low power, dim, boost, or VR take effect.
++        final boolean windowsHbmPolicyAllowed = mWindowsHbmEnabled
++                && mWindowsHbmController != null
++                && !mPendingScreenOff
++                && state == Display.STATE_ON
++                && mPowerRequest.policy == DisplayPowerRequest.POLICY_BRIGHT
++                && autoBrightnessEnabled
++                && mAppliedAutoBrightness
++                && !mAppliedScreenBrightnessOverride
++                && !mAppliedTemporaryBrightness
++                && !mAppliedBrightnessBoost
++                && !mAppliedLowPower
++                && !mAppliedDimming;
++        mWindowsHbmPolicyAllowed = windowsHbmPolicyAllowed;
++        if (mWindowsHbmEnabled && mWindowsHbmController != null && !windowsHbmPolicyAllowed) {
++            mWindowsHbmController.setDesiredMode(WindowsHbmController.MODE_OFF);
++            if (mScreenBrightnessRampAnimator != null) {
++                mScreenBrightnessRampAnimator.clampWindowsNitsToNormalMax();
++            }
++        }
++
+         // Animate the screen brightness when the screen is on or dozing.
+         // Skip the animation when the screen is off or suspended or transition to/from VR.
+         if (!mPendingScreenOff) {
+@@ -1389,7 +1651,8 @@ final class DisplayPowerController implements AutomaticBrightnessController.Call
+             final boolean isDisplayContentVisible =
+                     mColorFadeEnabled && mPowerState.getColorFadeLevel() == 1.0f;
+             final boolean brightnessIsTemporary =
+-                    mAppliedTemporaryBrightness || mAppliedTemporaryAutoBrightnessAdjustment;
++                    mAppliedTemporaryBrightness || mAppliedTemporaryAutoBrightnessAdjustment
++                            || mAppliedTemporaryWindowsAutoSlider;
+             // We only want to animate the brightness if it is between 0.0f and 1.0f.
+             // brightnessState can contain the values -1.0f and NaN, which we do not want to
+             // animate to. To avoid this, we check the value first.
+@@ -1413,13 +1676,41 @@ final class DisplayPowerController implements AutomaticBrightnessController.Call
+ 
+             final float currentBrightness = mPowerState.getScreenBrightness();
+             final float currentSdrBrightness = mPowerState.getSdrScreenBrightness();
++            final boolean windowsHbmCanRamp = windowsHbmPolicyAllowed
++                    && mWindowsHbmController.isHbmAvailable()
++                    && windowsTargetNits >= 0;
++            final boolean windowsNitsDiffers = windowsHbmCanRamp
++                    && Math.abs(windowsTargetNits - mScreenBrightnessRampAnimator.getCurrentNits())
++                            >= 0.5f;
+             if (isValidBrightnessValue(animateValue)
+                     && (animateValue != currentBrightness
+-                    || sdrAnimateValue != currentSdrBrightness)) {
++                    || sdrAnimateValue != currentSdrBrightness
++                    || windowsNitsDiffers)) {
+                 if (initialRampSkip || hasBrightnessBuckets
+-                        || wasOrWillBeInVr || !isDisplayContentVisible || brightnessIsTemporary) {
+-                    animateScreenBrightness(animateValue, sdrAnimateValue,
+-                            SCREEN_ANIMATION_RATE_MINIMUM);
++                        || wasOrWillBeInVr || !isDisplayContentVisible || brightnessIsTemporary
++                        || (mWindowsBrightnessSliderEnabled && windowsImmediateJump
++                                && !mAppliedDimming && !mAppliedLowPower
++                                && !mAppliedScreenBrightnessOverride)) {
++                    if (windowsHbmCanRamp) {
++                        if (BrightnessMappingStrategy.WindowsMappingStrategy.nitsToHbmMode(
++                                windowsTargetNits) == WindowsHbmController.MODE_OFF) {
++                            mWindowsHbmController.setDesiredMode(WindowsHbmController.MODE_OFF);
++                        }
++                        animateScreenBrightnessWindowsAutoImmediate(
++                                animateValue, sdrAnimateValue, windowsTargetNits);
++                    } else {
++                        animateScreenBrightness(animateValue, sdrAnimateValue,
++                                SCREEN_ANIMATION_RATE_MINIMUM);
++                    }
++                } else if (mWindowsBrightnessSliderEnabled && windowsUseNitRamp
++                        && slowChange && !mAppliedDimming && !mAppliedLowPower
++                        && !mAppliedScreenBrightnessOverride) {
++                    if (windowsHbmCanRamp) {
++                        animateScreenBrightnessWindowsAuto(
++                                animateValue, sdrAnimateValue, windowsTargetNits);
++                    } else {
++                        animateScreenBrightnessWindowsAuto(animateValue, sdrAnimateValue);
++                    }
+                 } else {
+                     boolean isIncreasing = animateValue > currentBrightness;
+                     final float rampSpeed;
+@@ -1449,7 +1740,17 @@ final class DisplayPowerController implements AutomaticBrightnessController.Call
+ 
+             // We save the brightness info *after* the brightness setting has been changed and
+             // adjustments made so that the brightness info reflects the latest value.
+-            saveBrightnessInfo(getScreenBrightnessSetting(), animateValue);
++            if (mWindowsBrightnessSliderEnabled) {
++                final float infoBrightness = isValidBrightnessValue(preModifierBrightness)
++                        ? clampScreenBrightness(preModifierBrightness)
++                        : getScreenBrightnessSetting();
++                final boolean infoChanged = saveBrightnessInfo(infoBrightness, animateValue);
++                if (infoChanged && !updateScreenBrightnessSetting) {
++                    mHandler.post(mOnBrightnessChangeRunnable);
++                }
++            } else {
++                saveBrightnessInfo(getScreenBrightnessSetting(), animateValue);
++            }
+         } else {
+             saveBrightnessInfo(getScreenBrightnessSetting());
+         }
+@@ -1574,6 +1875,39 @@ final class DisplayPowerController implements AutomaticBrightnessController.Call
+         msg.sendToTarget();
+     }
+ 
++    public boolean isWindowsBrightnessSliderEnabled() {
++        return mWindowsBrightnessSliderEnabled;
++    }
++
++    public void setTemporaryWindowsAutoBrightnessSliderPosition(int position) {
++        if (!mWindowsBrightnessSliderEnabled) {
++            return;
++        }
++        Message msg = mHandler.obtainMessage(MSG_SET_TEMPORARY_WINDOWS_AUTO_SLIDER,
++                position, 0 /*unused*/);
++        msg.sendToTarget();
++    }
++
++    static boolean isWindowsBrightnessSliderEnabled(Resources resources, int displayId) {
++        return displayId == Display.DEFAULT_DISPLAY
++                && resources.getBoolean(
++                        com.android.internal.R.bool.config_windowsBrightnessSlider)
++                && SystemProperties.getInt(PROP_WINDOWS_BRIGHTNESS_SLIDER, 0) == 1;
++    }
++
++    static boolean isWindowsHbmEnabled(Resources resources, int displayId) {
++        return isWindowsBrightnessSliderEnabled(resources, displayId)
++                && SystemProperties.getInt(PROP_WINDOWS_HBM, 0) == 1;
++    }
++
++    boolean isWindowsHbmEnabled() {
++        return mWindowsHbmEnabled;
++    }
++
++    WindowsHbmController getWindowsHbmControllerForTesting() {
++        return mWindowsHbmController;
++    }
++
+     public BrightnessInfo getBrightnessInfo() {
+         synchronized (mCachedBrightnessInfo) {
+             return new BrightnessInfo(
+@@ -1586,12 +1920,16 @@ final class DisplayPowerController implements AutomaticBrightnessController.Call
+         }
+     }
+ 
+-    private void saveBrightnessInfo(float brightness) {
+-        saveBrightnessInfo(brightness, brightness);
++    private boolean saveBrightnessInfo(float brightness) {
++        return saveBrightnessInfo(brightness, brightness);
+     }
+ 
+-    private void saveBrightnessInfo(float brightness, float adjustedBrightness) {
++    private boolean saveBrightnessInfo(float brightness, float adjustedBrightness) {
+         synchronized (mCachedBrightnessInfo) {
++            final boolean changed =
++                    !BrightnessSynchronizer.floatEquals(mCachedBrightnessInfo.brightness, brightness)
++                    || !BrightnessSynchronizer.floatEquals(
++                            mCachedBrightnessInfo.adjustedBrightness, adjustedBrightness);
+             mCachedBrightnessInfo.brightness = brightness;
+             mCachedBrightnessInfo.adjustedBrightness = adjustedBrightness;
+             mCachedBrightnessInfo.brightnessMin = mHbmController.getCurrentBrightnessMin();
+@@ -1599,6 +1937,7 @@ final class DisplayPowerController implements AutomaticBrightnessController.Call
+             mCachedBrightnessInfo.hbmMode = mHbmController.getHighBrightnessMode();
+             mCachedBrightnessInfo.highBrightnessTransitionPoint =
+                 mHbmController.getTransitionPoint();
++            return changed;
+         }
+     }
+ 
+@@ -1790,6 +2129,134 @@ final class DisplayPowerController implements AutomaticBrightnessController.Call
+         }
+     }
+ 
++    private void animateScreenBrightnessWindowsAuto(float target, float sdrTarget) {
++        if (DEBUG) {
++            Slog.d(TAG, "Animating Windows auto brightness: target=" + target
++                    + ", sdrTarget=" + sdrTarget);
++        }
++        if (mScreenBrightnessRampAnimator.animateToWindowsNits(target, sdrTarget)) {
++            Trace.traceCounter(Trace.TRACE_TAG_POWER, "TargetScreenBrightness", (int) target);
++            SystemProperties.set("debug.tracing.screen_brightness", String.valueOf(target));
++            noteScreenBrightness(target);
++        }
++    }
++
++    private void animateScreenBrightnessWindowsAuto(float target, float sdrTarget,
++            float targetNits) {
++        if (DEBUG) {
++            Slog.d(TAG, "Animating Windows auto brightness: target=" + target
++                    + ", sdrTarget=" + sdrTarget + ", targetNits=" + targetNits);
++        }
++        if (mScreenBrightnessRampAnimator.animateToWindowsNits(target, sdrTarget, targetNits)) {
++            Trace.traceCounter(Trace.TRACE_TAG_POWER, "TargetScreenBrightness", (int) target);
++            SystemProperties.set("debug.tracing.screen_brightness", String.valueOf(target));
++            noteScreenBrightness(target);
++        }
++    }
++
++    private void animateScreenBrightnessWindowsAutoImmediate(float target, float sdrTarget,
++            float targetNits) {
++        if (DEBUG) {
++            Slog.d(TAG, "Immediate Windows auto brightness: target=" + target
++                    + ", sdrTarget=" + sdrTarget + ", targetNits=" + targetNits);
++        }
++        if (mScreenBrightnessRampAnimator.setWindowsNitsImmediate(target, sdrTarget, targetNits)) {
++            Trace.traceCounter(Trace.TRACE_TAG_POWER, "TargetScreenBrightness", (int) target);
++            SystemProperties.set("debug.tracing.screen_brightness", String.valueOf(target));
++            noteScreenBrightness(target);
++        }
++    }
++
++    private void onWindowsRampedNitsChanged(float currentNits) {
++        if (!mWindowsHbmEnabled || mWindowsHbmController == null) {
++            return;
++        }
++        if (!mWindowsHbmPolicyAllowed || !mWindowsHbmController.isHbmAvailable()) {
++            mWindowsHbmController.setDesiredMode(WindowsHbmController.MODE_OFF);
++            return;
++        }
++        final int mode = BrightnessMappingStrategy.WindowsMappingStrategy
++                .nitsToHbmMode(currentNits);
++        mWindowsHbmController.setDesiredMode(mode);
++    }
++
++    private final WindowsHbmController.Callback mWindowsHbmCallback =
++            new WindowsHbmController.Callback() {
++                @Override
++                public void onHbmDroppedToZero() {
++                    if (mAutomaticBrightnessController != null) {
++                        mAutomaticBrightnessController.onWindowsHbmDropped();
++                    }
++                    if (mScreenBrightnessRampAnimator != null) {
++                        mScreenBrightnessRampAnimator.clampWindowsNitsToNormalMax();
++                    }
++                    if (mLastWindowsOutputNits
++                            > BrightnessMappingStrategy.WindowsMappingStrategy.PANEL_MAX_NITS) {
++                        mLastWindowsOutputNits =
++                                BrightnessMappingStrategy.WindowsMappingStrategy.PANEL_MAX_NITS;
++                    }
++                }
++
++                @Override
++                public void onHbmBackoffExpired() {
++                    if (mAutomaticBrightnessController != null) {
++                        mAutomaticBrightnessController.reevaluateWindowsLatestSample();
++                    }
++                    updatePowerState();
++                }
++            };
++
++    @Override
++    public int getWindowsCurrentDisplayNits() {
++        // The filter's targets do not include low power or dim, so compare with the level before
++        // those reductions; otherwise every darkening would look like a brightening.
++        if ((mAppliedLowPower || mAppliedDimming)
++                && isValidBrightnessValue(mLastWindowsOutputBrightness)) {
++            if (mWindowsHbmEnabled && mLastWindowsOutputNits >= 0) {
++                return Math.min(mLastWindowsOutputNits,
++                        BrightnessMappingStrategy.WindowsMappingStrategy.PANEL_MAX_NITS);
++            }
++            return Math.round(WindowsAutoBrightnessFilter.linearBrightnessToNits(
++                    mLastWindowsOutputBrightness));
++        }
++        if (mScreenBrightnessRampAnimator != null
++                && (mScreenBrightnessRampAnimator.isAnimating()
++                        || (mWindowsHbmEnabled
++                                && mScreenBrightnessRampAnimator.isWindowsNitRampActive()))) {
++            return Math.round(mScreenBrightnessRampAnimator.getCurrentNits());
++        }
++        if (mPowerState != null) {
++            final float cur = mPowerState.getScreenBrightness();
++            if (isValidBrightnessValue(cur)) {
++                return Math.round(WindowsAutoBrightnessFilter.linearBrightnessToNits(cur));
++            }
++        }
++        return -1;
++    }
++
++    @Override
++    public boolean isWindowsHbmAvailable() {
++        return mWindowsHbmEnabled
++                && mWindowsHbmController != null
++                && mWindowsHbmController.isHbmAvailable();
++    }
++
++    @Override
++    public int getWindowsRampDirection() {
++        return mScreenBrightnessRampAnimator != null
++                ? mScreenBrightnessRampAnimator.getWindowsRampDirection()
++                : WindowsAutoBrightnessFilter.DIR_NONE;
++    }
++
++    @Override
++    public float freezeWindowsBrightnessRamp() {
++        if (mScreenBrightnessRampAnimator != null) {
++            mScreenBrightnessRampAnimator.freezeAtCurrent();
++        }
++        return mPowerState != null ? mPowerState.getScreenBrightness()
++                : PowerManager.BRIGHTNESS_INVALID_FLOAT;
++    }
++
+     private void animateScreenStateChange(int target, boolean performScreenOffTransition) {
+         // If there is already an animation in progress, don't interfere with it.
+         if (mColorFadeEnabled &&
+@@ -2076,9 +2543,85 @@ final class DisplayPowerController implements AutomaticBrightnessController.Call
+         // immediately adapt to it.
+         mScreenBrightnessForVr = getScreenBrightnessForVrSetting();
+         mAutoBrightnessOneShot = getAutoBrightnessOneShotSetting();
++        if (mWindowsBrightnessSliderEnabled) {
++            final int sliderPos = getWindowsAutoSliderPositionSetting();
++            final int newMode = getScreenBrightnessModeSetting();
++            if (userSwitch) {
++                mWindowsAutoSliderPosition = sliderPos;
++                mPendingWindowsAutoSliderPosition = -1;
++                mTemporaryWindowsAutoSliderPosition = -1;
++                mWindowsBrightnessMode = newMode;
++                clearWindowsModeSwitchHold();
++                mLastWindowsOutputBrightness = PowerManager.BRIGHTNESS_INVALID_FLOAT;
++            } else {
++                mPendingWindowsAutoSliderPosition = sliderPos;
++                if (newMode != mWindowsBrightnessMode) {
++                    onWindowsBrightnessModeChanged(newMode);
++                }
++            }
++        }
+         sendUpdatePowerState();
+     }
+ 
++    private int getWindowsAutoSliderPositionSetting() {
++        final int pos = Settings.Secure.getIntForUser(
++                mContext.getContentResolver(),
++                Settings.Secure.SCREEN_AUTO_BRIGHTNESS_SLIDER_POSITION,
++                BrightnessMappingStrategy.WindowsMappingStrategy.SLIDER_DEFAULT,
++                UserHandle.USER_CURRENT);
++        return MathUtils.constrain(pos,
++                BrightnessMappingStrategy.WindowsMappingStrategy.SLIDER_MIN,
++                BrightnessMappingStrategy.WindowsMappingStrategy.SLIDER_MAX);
++    }
++
++    private int getScreenBrightnessModeSetting() {
++        return Settings.System.getIntForUser(
++                mContext.getContentResolver(),
++                Settings.System.SCREEN_BRIGHTNESS_MODE,
++                Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL,
++                UserHandle.USER_CURRENT);
++    }
++
++    private void onWindowsBrightnessModeChanged(int newMode) {
++        final boolean wasAuto = mWindowsBrightnessMode
++                == Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC;
++        final boolean isAuto = newMode == Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC;
++        mWindowsBrightnessMode = newMode;
++        if (wasAuto == isAuto) {
++            return;
++        }
++        if (mPowerState != null
++                && mPowerState.getScreenState() == Display.STATE_ON
++                && !mAppliedScreenBrightnessOverride
++                && !mAppliedBrightnessBoost
++                && isValidBrightnessValue(mLastWindowsOutputBrightness)) {
++            mWindowsModeSwitchHoldActive = true;
++            mWindowsModeSwitchHoldForAuto = isAuto;
++            mWindowsModeSwitchHoldBrightness = mLastWindowsOutputBrightness;
++            mWindowsModeSwitchHoldLuxChangeCount = mAutomaticBrightnessController != null
++                    ? mAutomaticBrightnessController.getAmbientLuxChangeCount() : 0;
++        }
++    }
++
++    private void clearWindowsModeSwitchHold() {
++        mWindowsModeSwitchHoldActive = false;
++        mWindowsModeSwitchHoldForAuto = false;
++        mWindowsModeSwitchHoldBrightness = PowerManager.BRIGHTNESS_INVALID_FLOAT;
++    }
++
++    private boolean updateWindowsAutoSliderPosition() {
++        if (mPendingWindowsAutoSliderPosition < 0) {
++            return false;
++        }
++        if (mWindowsAutoSliderPosition == mPendingWindowsAutoSliderPosition) {
++            mPendingWindowsAutoSliderPosition = -1;
++            return false;
++        }
++        mWindowsAutoSliderPosition = mPendingWindowsAutoSliderPosition;
++        mPendingWindowsAutoSliderPosition = -1;
++        return true;
++    }
++
+     private boolean getAutoBrightnessOneShotSetting() {
+         return LineageSettings.System.getIntForUser(
+                 mContext.getContentResolver(), LineageSettings.System.AUTO_BRIGHTNESS_ONE_SHOT,
+@@ -2274,6 +2817,8 @@ final class DisplayPowerController implements AutomaticBrightnessController.Call
+         pw.println("  mScreenBrightnessForVrRangeMaximum=" + mScreenBrightnessForVrRangeMaximum);
+         pw.println("  mScreenBrightnessForVrDefault=" + mScreenBrightnessForVrDefault);
+         pw.println("  mUseSoftwareAutoBrightnessConfig=" + mUseSoftwareAutoBrightnessConfig);
++        pw.println("  mWindowsBrightnessSliderEnabled=" + mWindowsBrightnessSliderEnabled);
++        pw.println("  mWindowsHbmEnabled=" + mWindowsHbmEnabled);
+         pw.println("  mAllowAutoBrightnessWhileDozingConfig=" +
+                 mAllowAutoBrightnessWhileDozingConfig);
+         pw.println("  mSkipScreenOnBrightnessRamp=" + mSkipScreenOnBrightnessRamp);
+@@ -2324,6 +2869,20 @@ final class DisplayPowerController implements AutomaticBrightnessController.Call
+         pw.println("  mBrightnessReason=" + mBrightnessReason);
+         pw.println("  mTemporaryAutoBrightnessAdjustment=" + mTemporaryAutoBrightnessAdjustment);
+         pw.println("  mPendingAutoBrightnessAdjustment=" + mPendingAutoBrightnessAdjustment);
++        if (mWindowsBrightnessSliderEnabled) {
++            pw.println("  mWindowsAutoSliderPosition=" + mWindowsAutoSliderPosition);
++            pw.println("  mTemporaryWindowsAutoSliderPosition="
++                    + mTemporaryWindowsAutoSliderPosition);
++            pw.println("  mWindowsModeSwitchHoldActive=" + mWindowsModeSwitchHoldActive);
++            pw.println("  mWindowsModeSwitchHoldBrightness=" + mWindowsModeSwitchHoldBrightness);
++            if (mWindowsHbmEnabled) {
++                pw.println("  mWindowsHbmPolicyAllowed=" + mWindowsHbmPolicyAllowed);
++                pw.println("  mLastWindowsOutputNits=" + mLastWindowsOutputNits);
++                if (mWindowsHbmController != null) {
++                    mWindowsHbmController.dump(pw);
++                }
++            }
++        }
+         pw.println("  mScreenBrightnessForVrFloat=" + mScreenBrightnessForVr);
+         pw.println("  mAppliedAutoBrightness=" + mAppliedAutoBrightness);
+         pw.println("  mAppliedDimming=" + mAppliedDimming);
+@@ -2506,6 +3065,21 @@ final class DisplayPowerController implements AutomaticBrightnessController.Call
+                 case MSG_UPDATE_RBC:
+                     handleRbcChanged();
+                     break;
++
++                case MSG_SET_TEMPORARY_WINDOWS_AUTO_SLIDER:
++                    if (mWindowsBrightnessSliderEnabled) {
++                        if (msg.arg1 < 0) {
++                            mTemporaryWindowsAutoSliderPosition = -1;
++                            mPendingWindowsAutoSliderPosition =
++                                    getWindowsAutoSliderPositionSetting();
++                        } else {
++                            mTemporaryWindowsAutoSliderPosition = MathUtils.constrain(msg.arg1,
++                                    BrightnessMappingStrategy.WindowsMappingStrategy.SLIDER_MIN,
++                                    BrightnessMappingStrategy.WindowsMappingStrategy.SLIDER_MAX);
++                        }
++                        updatePowerState();
++                    }
++                    break;
+             }
+         }
+     }
+diff --git a/services/core/java/com/android/server/display/RampAnimator.java b/services/core/java/com/android/server/display/RampAnimator.java
+index d8672fc0..6b7eb368 100644
+--- a/services/core/java/com/android/server/display/RampAnimator.java
++++ b/services/core/java/com/android/server/display/RampAnimator.java
+@@ -39,9 +39,25 @@ class RampAnimator<T> {
+     private float mAnimatedValue; // higher precision copy of mCurrentValue
+     private long mLastFrameTimeNanos;
+ 
++    // Package-private test hook for deterministic simulated clock (null in production).
++    static java.util.function.LongSupplier sNanoTimeOverride;
++
++    private static long nanoTime() {
++        return sNanoTimeOverride != null ? sNanoTimeOverride.getAsLong() : System.nanoTime();
++    }
++
+     private boolean mFirstTime = true;
+ 
++    // Windows 10 Mobile nit-space auto-brightness ramp mode (only active when explicitly
++    // invoked via animateToWindowsNits, behind persist.sys.talkman.win_brightness).
++    private boolean mWindowsNitRamp;
++    private float mAnimatedNits;
++    private float mTargetNits;
++    private float mTargetLinear;
++    private float mCurrentLinear;
++
+     private Listener mListener;
++    private WindowsNitsListener mWindowsNitsListener;
+ 
+     public RampAnimator(T object, FloatProperty<T> property) {
+         mObject = object;
+@@ -60,6 +76,7 @@ class RampAnimator<T> {
+      * @return True if the target differs from the previous target.
+      */
+     public boolean animateTo(float targetLinear, float rate) {
++        mWindowsNitRamp = false;
+         // Convert the target from the linear into the HLG space.
+         final float target = BrightnessUtils.convertLinearToGamma(targetLinear);
+ 
+@@ -70,6 +87,11 @@ class RampAnimator<T> {
+                 mRate = 0;
+                 mTargetValue = target;
+                 mCurrentValue = target;
++                mTargetLinear = targetLinear;
++                mCurrentLinear = targetLinear;
++                mAnimatedNits = WindowsAutoBrightnessFilter.linearBrightnessToNits(targetLinear);
++                mTargetNits = mAnimatedNits;
++                notifyWindowsNits(mAnimatedNits);
+                 setPropertyValue(target);
+                 if (mAnimating) {
+                     mAnimating = false;
+@@ -99,18 +121,203 @@ class RampAnimator<T> {
+ 
+         final boolean changed = (mTargetValue != target);
+         mTargetValue = target;
++        mTargetLinear = targetLinear;
+ 
+         // Start animating.
+         if (!mAnimating && target != mCurrentValue) {
+             mAnimating = true;
+             mAnimatedValue = mCurrentValue;
+-            mLastFrameTimeNanos = System.nanoTime();
++            mLastFrameTimeNanos = nanoTime();
+             postAnimationCallback();
+         }
+ 
+         return changed;
+     }
+ 
++    /**
++     * Animates towards {@code targetLinear} in linear panel nit space using the Windows 10 Mobile
++     * oempanel.sys speed tables (UP selected by target nits; DOWN selected by live current nits).
++     */
++    public boolean animateToWindowsNits(float targetLinear) {
++        return animateToWindowsNits(targetLinear,
++                WindowsAutoBrightnessFilter.linearBrightnessToNits(targetLinear));
++    }
++
++    /**
++     * Animates towards {@code targetNits} (0..300 normal, or 0..551 with HBM) in linear panel
++     * nit space using the Windows 10 Mobile oempanel.sys speed tables while keeping the display
++     * backlight linear output {@code targetLinear} clamped to [0..1].
++     */
++    public boolean animateToWindowsNits(float targetLinear, float targetNits) {
++        final float targetGamma = BrightnessUtils.convertLinearToGamma(targetLinear);
++
++        if (mFirstTime) {
++            mFirstTime = false;
++            mWindowsNitRamp = targetNits > WindowsAutoBrightnessFilter.PANEL_MAX_NITS;
++            mRate = 0;
++            mTargetValue = targetGamma;
++            mCurrentValue = targetGamma;
++            mTargetLinear = targetLinear;
++            mCurrentLinear = targetLinear;
++            mAnimatedNits = targetNits;
++            mTargetNits = targetNits;
++            mProperty.setValue(mObject, targetLinear);
++            notifyWindowsNits(mAnimatedNits);
++            if (mAnimating) {
++                mAnimating = false;
++                cancelAnimationCallback();
++            }
++            if (mListener != null) {
++                mListener.onAnimationEnd();
++            }
++            return true;
++        }
++
++        // A running regular ramp does not maintain mAnimatedNits, so always resync from it.
++        if (!mWindowsNitRamp) {
++            mAnimatedNits = WindowsAutoBrightnessFilter.linearBrightnessToNits(
++                    BrightnessUtils.convertGammaToLinear(mCurrentValue));
++        }
++
++        if (!mAnimating && Math.abs(targetLinear - mCurrentLinear) < 1e-4f
++                && Math.abs(targetNits - mAnimatedNits) < 1e-3f) {
++            mCurrentLinear = targetLinear;
++            mAnimatedNits = targetNits;
++            mTargetNits = targetNits;
++            mTargetLinear = targetLinear;
++            mCurrentValue = targetGamma;
++            mTargetValue = targetGamma;
++            return false;
++        }
++
++        final boolean changed = (mTargetLinear != targetLinear)
++                || (Math.abs(mTargetNits - targetNits) >= 1e-3f)
++                || !mWindowsNitRamp;
++        mWindowsNitRamp = true;
++        mTargetValue = targetGamma;
++        mTargetLinear = targetLinear;
++        mTargetNits = targetNits;
++
++        if (!mAnimating && (targetLinear != mCurrentLinear
++                || Math.abs(targetNits - mAnimatedNits) >= 1e-3f)) {
++            mAnimating = true;
++            mAnimatedValue = mCurrentValue;
++            mLastFrameTimeNanos = nanoTime();
++            postAnimationCallback();
++        }
++        return changed;
++    }
++
++    /**
++     * Immediately jumps to {@code targetLinear} / {@code targetNits} (including HBM > 300 nits)
++     * with no ramp, matching oempanel.sys immediate jumps on first ALS sample and slider moves.
++     */
++    public boolean setWindowsNitsImmediate(float targetLinear, float targetNits) {
++        final float targetGamma = BrightnessUtils.convertLinearToGamma(targetLinear);
++        final boolean changed = mFirstTime
++                || Math.abs(targetLinear - mCurrentLinear) >= 1e-4f
++                || Math.abs(targetNits - mAnimatedNits) >= 1e-3f
++                || mAnimating;
++        if (!changed) {
++            mWindowsNitRamp = targetNits > WindowsAutoBrightnessFilter.PANEL_MAX_NITS;
++            mTargetValue = targetGamma;
++            mTargetLinear = targetLinear;
++            mTargetNits = targetNits;
++            return false;
++        }
++        final boolean decreasing = !mFirstTime && targetNits < mAnimatedNits;
++        mFirstTime = false;
++        mWindowsNitRamp = true;
++        mRate = 0;
++        mTargetValue = targetGamma;
++        mCurrentValue = targetGamma;
++        mAnimatedValue = targetGamma;
++        mTargetLinear = targetLinear;
++        mCurrentLinear = targetLinear;
++        mAnimatedNits = targetNits;
++        mTargetNits = targetNits;
++        if (mAnimating) {
++            mAnimating = false;
++            cancelAnimationCallback();
++        }
++        if (decreasing) {
++            notifyWindowsNits(mAnimatedNits);
++            mProperty.setValue(mObject, targetLinear);
++        } else {
++            mProperty.setValue(mObject, targetLinear);
++            notifyWindowsNits(mAnimatedNits);
++        }
++        if (mListener != null) {
++            mListener.onAnimationEnd();
++        }
++        return true;
++    }
++
++    /**
++     * Clamps tracked Windows nits to the 300-nit normal maximum (e.g. when kernel drops HBM
++     * to 0 or HBM becomes disallowed).
++     */
++    public void clampWindowsNitsToNormalMax() {
++        final float normalMax = WindowsAutoBrightnessFilter.PANEL_MAX_NITS;
++        if (mAnimatedNits > normalMax) {
++            mAnimatedNits = normalMax;
++        }
++        if (mTargetNits > normalMax) {
++            mTargetNits = normalMax;
++        }
++        if (mAnimating && mWindowsNitRamp && Math.abs(mAnimatedNits - mTargetNits) < 1e-3f) {
++            mAnimating = false;
++            cancelAnimationCallback();
++            if (mListener != null) {
++                mListener.onAnimationEnd();
++            }
++        }
++    }
++
++    public boolean isWindowsNitRampActive() {
++        return mWindowsNitRamp;
++    }
++
++    /**
++     * Stops an in-progress ramp immediately at its current brightness without jumping to target.
++     * Mirrors oempanel.sys FUN_00403308 when a new target arrives in the opposite direction.
++     */
++    public void freezeAtCurrent() {
++        if (!mAnimating) {
++            return;
++        }
++        mAnimating = false;
++        cancelAnimationCallback();
++        mTargetValue = mCurrentValue;
++        mTargetLinear = mCurrentLinear;
++        mTargetNits = mAnimatedNits;
++        mRate = 0;
++        if (mListener != null) {
++            mListener.onAnimationEnd();
++        }
++    }
++
++    public int getWindowsRampDirection() {
++        if (!mAnimating || !mWindowsNitRamp) {
++            return WindowsAutoBrightnessFilter.DIR_NONE;
++        }
++        if (mTargetNits > mAnimatedNits) {
++            return WindowsAutoBrightnessFilter.DIR_UP;
++        }
++        if (mTargetNits < mAnimatedNits) {
++            return WindowsAutoBrightnessFilter.DIR_DOWN;
++        }
++        return WindowsAutoBrightnessFilter.DIR_NONE;
++    }
++
++    public float getCurrentNits() {
++        if (mWindowsNitRamp) {
++            return mAnimatedNits;
++        }
++        return WindowsAutoBrightnessFilter.linearBrightnessToNits(
++                BrightnessUtils.convertGammaToLinear(mCurrentValue));
++    }
++
+     /**
+      * Returns true if the animation is running.
+      */
+@@ -125,12 +332,23 @@ class RampAnimator<T> {
+         mListener = listener;
+     }
+ 
++    public void setWindowsNitsListener(WindowsNitsListener listener) {
++        mWindowsNitsListener = listener;
++    }
++
++    private void notifyWindowsNits(float nits) {
++        if (mWindowsNitsListener != null) {
++            mWindowsNitsListener.onWindowsNitsChanged(nits);
++        }
++    }
++
+     /**
+      * Sets the brightness property by converting the given value from HLG space
+      * into linear space.
+      */
+     private void setPropertyValue(float val) {
+         final float linearVal = BrightnessUtils.convertGammaToLinear(val);
++        mCurrentLinear = linearVal;
+         mProperty.setValue(mObject, linearVal);
+     }
+ 
+@@ -150,11 +368,58 @@ class RampAnimator<T> {
+                     * 0.000000001f;
+             mLastFrameTimeNanos = frameTimeNanos;
+ 
++            final float scale = ValueAnimator.getDurationScale();
++            if (mWindowsNitRamp) {
++                final float prevNits = mAnimatedNits;
++                if (scale == 0 || mAnimatedNits == mTargetNits) {
++                    mAnimatedNits = mTargetNits;
++                } else {
++                    final boolean increasing = mTargetNits > mAnimatedNits;
++                    final int keyNits = Math.round(increasing ? mTargetNits : mAnimatedNits);
++                    final float rateNitsPerSec = WindowsAutoBrightnessFilter
++                            .computeEffectiveRampRateNitsPerSec(keyNits, increasing);
++                    final float amountNits = Math.max(0.0f, timeDelta) * rateNitsPerSec / scale;
++                    if (increasing) {
++                        mAnimatedNits = Math.min(mAnimatedNits + amountNits, mTargetNits);
++                    } else {
++                        mAnimatedNits = Math.max(mAnimatedNits - amountNits, mTargetNits);
++                    }
++                }
++                final float linearOut = (mAnimatedNits == mTargetNits)
++                        ? mTargetLinear
++                        : WindowsAutoBrightnessFilter.nitsToLinearBrightness(mAnimatedNits);
++                final float oldLinear = mCurrentLinear;
++                mCurrentLinear = linearOut;
++                mCurrentValue = BrightnessUtils.convertLinearToGamma(linearOut);
++                mAnimatedValue = mCurrentValue;
++                if (mAnimatedNits < prevNits) {
++                    notifyWindowsNits(mAnimatedNits);
++                    if (oldLinear != linearOut) {
++                        mProperty.setValue(mObject, linearOut);
++                    }
++                } else {
++                    if (oldLinear != linearOut) {
++                        mProperty.setValue(mObject, linearOut);
++                    }
++                    if (mAnimatedNits != prevNits) {
++                        notifyWindowsNits(mAnimatedNits);
++                    }
++                }
++                if (mAnimatedNits != mTargetNits) {
++                    postAnimationCallback();
++                } else {
++                    mAnimating = false;
++                    if (mListener != null) {
++                        mListener.onAnimationEnd();
++                    }
++                }
++                return;
++            }
++
+             // Advance the animated value towards the target at the specified rate
+             // and clamp to the target. This gives us the new current value but
+             // we keep the animated value around to allow for fractional increments
+             // towards the target.
+-            final float scale = ValueAnimator.getDurationScale();
+             if (scale == 0) {
+                 // Animation off.
+                 mAnimatedValue = mTargetValue;
+@@ -186,6 +451,10 @@ class RampAnimator<T> {
+         void onAnimationEnd();
+     }
+ 
++    public interface WindowsNitsListener {
++        void onWindowsNitsChanged(float currentNits);
++    }
++
+     static class DualRampAnimator<T> {
+         private final RampAnimator<T> mFirst;
+         private final RampAnimator<T> mSecond;
+@@ -225,6 +494,55 @@ class RampAnimator<T> {
+             return firstRetval && secondRetval;
+         }
+ 
++        public boolean animateToWindowsNits(float linearFirstTarget, float linearSecondTarget) {
++            final boolean firstRetval = mFirst.animateToWindowsNits(linearFirstTarget);
++            final boolean secondRetval = mSecond.animateToWindowsNits(linearSecondTarget);
++            return firstRetval && secondRetval;
++        }
++
++        public boolean animateToWindowsNits(float linearFirstTarget, float linearSecondTarget,
++                float targetNits) {
++            final boolean firstRetval = mFirst.animateToWindowsNits(linearFirstTarget, targetNits);
++            final boolean secondRetval = mSecond.animateToWindowsNits(
++                    linearSecondTarget, targetNits);
++            return firstRetval && secondRetval;
++        }
++
++        public boolean setWindowsNitsImmediate(float linearFirstTarget, float linearSecondTarget,
++                float targetNits) {
++            final boolean firstRetval = mFirst.setWindowsNitsImmediate(
++                    linearFirstTarget, targetNits);
++            final boolean secondRetval = mSecond.setWindowsNitsImmediate(
++                    linearSecondTarget, targetNits);
++            return firstRetval && secondRetval;
++        }
++
++        public void clampWindowsNitsToNormalMax() {
++            mFirst.clampWindowsNitsToNormalMax();
++            mSecond.clampWindowsNitsToNormalMax();
++        }
++
++        public boolean isWindowsNitRampActive() {
++            return mFirst.isWindowsNitRampActive();
++        }
++
++        public void setWindowsNitsListener(WindowsNitsListener listener) {
++            mFirst.setWindowsNitsListener(listener);
++        }
++
++        public void freezeAtCurrent() {
++            mFirst.freezeAtCurrent();
++            mSecond.freezeAtCurrent();
++        }
++
++        public int getWindowsRampDirection() {
++            return mFirst.getWindowsRampDirection();
++        }
++
++        public float getCurrentNits() {
++            return mFirst.getCurrentNits();
++        }
++
+         public void setListener(Listener listener) {
+             mListener = listener;
+         }
+diff --git a/services/core/java/com/android/server/display/WindowsAutoBrightnessFilter.java b/services/core/java/com/android/server/display/WindowsAutoBrightnessFilter.java
+new file mode 100644
+index 00000000..aefd422a
+--- /dev/null
++++ b/services/core/java/com/android/server/display/WindowsAutoBrightnessFilter.java
+@@ -0,0 +1,451 @@
++/*
++ * Copyright (C) 2026 The LineageOS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.android.server.display;
++
++import android.os.PowerManager;
++import android.util.MathUtils;
++
++import com.android.internal.annotations.VisibleForTesting;
++
++/**
++ * Windows 10 Mobile (Lumia 950 / talkman) automatic brightness filter, non-restarting
++ * brightening/darkening delay state machine, and nit-space ramp rate tables matching
++ * oempanel.sys (with the 100,000 lx saturation guard from SensorService.dll).
++ *
++ * Used only when persist.sys.talkman.win_brightness=1 on the built-in display.
++ */
++@VisibleForTesting
++class WindowsAutoBrightnessFilter {
++    static final int PANEL_MAX_NITS = BrightnessMappingStrategy.WindowsMappingStrategy.PANEL_MAX_NITS;
++
++    /** Pre-sample fallback brightness in nits on screen-on (oempanel.sys FUN_00404708 sets 0x32). */
++    static final int PRE_SAMPLE_NITS = 50;
++
++    /** Brightening and darkening delays in ms (oempanel.sys FUN_004023cc). */
++    static final long BRIGHTENING_DELAY_MS = 500L;
++    static final long DARKENING_DELAY_MS = 8000L;
++
++    /** Maximum lux accepted by oempanel.sys FUN_00402f10. */
++    static final int MAX_LUX = 2_000_000;
++
++    /**
++     * SensorService.dll FUN_10043720 replaces readings >= 100,000 lx with the highest
++     * prior reading below 100,000 lx (initialized to 50,000 lx in the constructor).
++     */
++    static final long SATURATED_MLUX_THRESHOLD = 100_000_000L;
++    static final long INITIAL_MAX_VALID_MLUX = 50_000_000L;
++
++    /**
++     * Brightening ramp table {level_nits, rate_nits_per_sec, period_ms} from oempanel.sys
++     * FUN_004023cc, indexed by TARGET nits.
++     */
++    static final int[][] UP_RAMP_TABLE = {
++            { 0, 10, 150 },
++            { 40, 20, 150 },
++            { 120, 100, 500 },
++            { 450, 300, 500 },
++            { 1000, 1000, 500 },
++    };
++
++    /**
++     * Darkening ramp table {level_nits, rate_nits_per_sec, period_ms} from oempanel.sys
++     * FUN_004023cc, indexed by CURRENT nits.
++     */
++    static final int[][] DOWN_RAMP_TABLE = {
++            { 0, 50, 150 },
++            { 60, 50, 250 },
++            { 80, 80, 250 },
++            { 100, 80, 250 },
++            { 500, 80, 250 },
++    };
++
++    static final int DIR_NONE = 0;
++    static final int DIR_UP = 1;
++    static final int DIR_DOWN = -1;
++
++    static final class EvaluationResult {
++        /** True when a new ambient lux target should be applied to AutomaticBrightnessController. */
++        boolean emit;
++        /** True for the first valid sample after screen-on (jump immediately, no ramp). */
++        boolean immediateJump;
++        /**
++         * True when a new target arrived in the opposite direction of an in-progress ramp;
++         * the ramp must freeze at its current level while the opposite-direction delay runs.
++         */
++        boolean freezeRamp;
++        /** Rounded whole lux to pass to WindowsMappingStrategy (valid when emit == true). */
++        int roundedLux;
++        /** Next uptime ms at which onTick() must be called, or Long.MAX_VALUE if idle. */
++        long nextWakeTimeMs = Long.MAX_VALUE;
++    }
++
++    private long mMaxValidMlux = INITIAL_MAX_VALID_MLUX;
++    private int mValidSampleCount;
++    private int mLastRoundedLux = -1;
++
++    // Non-restarting delay state matching oempanel.sys FUN_00403308 / FUN_0040337c / FUN_0043e000.
++    private boolean mDelayActive;
++    private int mDelayDir = DIR_NONE;
++    private long mDelayDeadlineMs;
++    private int mPendingRoundedLux;
++
++    // Small flicker guard state (see NOT 1:1 comment below).
++    private boolean mNoiseGuardEnabled = true;
++    private boolean mHbmEnabled;
++
++    WindowsAutoBrightnessFilter() {
++    }
++
++    void setNoiseGuardEnabled(boolean enabled) {
++        mNoiseGuardEnabled = enabled;
++    }
++
++    void setHbmEnabled(boolean enabled) {
++        mHbmEnabled = enabled;
++    }
++
++    boolean isHbmEnabled() {
++        return mHbmEnabled;
++    }
++
++    /**
++     * Resets per-wake state when the light sensor is disabled (screen off / doze).
++     * Mirrors oempanel.sys FUN_00404708 clearing sample count and pending timers.
++     */
++    void reset() {
++        mValidSampleCount = 0;
++        mLastRoundedLux = -1;
++        mDelayActive = false;
++        mDelayDir = DIR_NONE;
++        mDelayDeadlineMs = 0L;
++        mPendingRoundedLux = 0;
++    }
++
++    void cancelPendingDelay() {
++        mDelayActive = false;
++        mDelayDir = DIR_NONE;
++        mDelayDeadlineMs = 0L;
++    }
++
++    boolean hasValidSample() {
++        return mValidSampleCount > 0;
++    }
++
++    int getLastRoundedLux() {
++        return mLastRoundedLux;
++    }
++
++    int getValidSampleCount() {
++        return mValidSampleCount;
++    }
++
++    boolean isDelayActive() {
++        return mDelayActive;
++    }
++
++    int getDelayDirection() {
++        return mDelayDir;
++    }
++
++    long getDelayDeadlineMs() {
++        return mDelayDeadlineMs;
++    }
++
++    /**
++     * Rounds float lux to millilux, applies the SensorService.dll >= 100,000 lx guard,
++     * and rounds to whole lux as oempanel.sys FUN_00402f10 does: (mlux + 500) / 1000.
++     */
++    int sanitizeAndRoundLux(float rawLux) {
++        if (Float.isNaN(rawLux) || rawLux <= 0.0f) {
++            return 0;
++        }
++        long mlux = Math.round((double) rawLux * 1000.0);
++        if (mlux < 0L) {
++            mlux = 0L;
++        }
++        if (mlux < SATURATED_MLUX_THRESHOLD) {
++            if (mlux > mMaxValidMlux) {
++                mMaxValidMlux = mlux;
++            }
++        } else {
++            mlux = mMaxValidMlux;
++        }
++        long wholeLux = (mlux + 500L) / 1000L;
++        if (wholeLux > MAX_LUX) {
++            wholeLux = MAX_LUX;
++        }
++        return (int) wholeLux;
++    }
++
++    /**
++     * Processes a new ambient light sensor sample.
++     *
++     * @param nowMs current uptime ms
++     * @param rawLux sensor reading in lux
++     * @param currentDisplayedNits current live display brightness in nits [0..300]
++     * @param sliderPosition Windows auto slider position [0..100]
++     * @param isRamping true if the display is currently ramping
++     * @param rampDir DIR_UP, DIR_DOWN, or DIR_NONE
++     */
++    EvaluationResult onLightSample(long nowMs, float rawLux, int currentDisplayedNits,
++            int sliderPosition, boolean isRamping, int rampDir) {
++        return onLightSample(nowMs, rawLux, currentDisplayedNits, sliderPosition,
++                isRamping, rampDir, mHbmEnabled);
++    }
++
++    EvaluationResult onLightSample(long nowMs, float rawLux, int currentDisplayedNits,
++            int sliderPosition, boolean isRamping, int rampDir, boolean hbmAvailable) {
++        final int roundedLux = sanitizeAndRoundLux(rawLux);
++        mValidSampleCount++;
++        mLastRoundedLux = roundedLux;
++
++        final EvaluationResult res = new EvaluationResult();
++        if (mValidSampleCount == 1) {
++            // oempanel.sys FUN_004030b4: first valid sample after screen-on jumps immediately
++            // with no 500/8000 ms delay and no ramp.
++            cancelPendingDelay();
++            res.emit = true;
++            res.immediateJump = true;
++            res.roundedLux = roundedLux;
++            res.nextWakeTimeMs = Long.MAX_VALUE;
++            return res;
++        }
++
++        evaluateTarget(nowMs, roundedLux, currentDisplayedNits, sliderPosition,
++                isRamping, rampDir, hbmAvailable, res);
++        return res;
++    }
++
++    /**
++     * Re-evaluates a pending brightening/darkening delay timer at nowMs.
++     */
++    EvaluationResult onTick(long nowMs, int currentDisplayedNits, int sliderPosition,
++            boolean isRamping, int rampDir) {
++        return onTick(nowMs, currentDisplayedNits, sliderPosition,
++                isRamping, rampDir, mHbmEnabled);
++    }
++
++    EvaluationResult onTick(long nowMs, int currentDisplayedNits, int sliderPosition,
++            boolean isRamping, int rampDir, boolean hbmAvailable) {
++        final EvaluationResult res = new EvaluationResult();
++        if (!mDelayActive || mLastRoundedLux < 0) {
++            return res;
++        }
++        evaluateTarget(nowMs, mPendingRoundedLux, currentDisplayedNits, sliderPosition,
++                isRamping, rampDir, hbmAvailable, res);
++        return res;
++    }
++
++    private void evaluateTarget(long nowMs, int roundedLux, int currentDisplayedNits,
++            int sliderPosition, boolean isRamping, int rampDir, boolean hbmAvailable,
++            EvaluationResult res) {
++        final int candidateNits = BrightnessMappingStrategy.WindowsMappingStrategy
++                .computeTargetNits(roundedLux, sliderPosition, hbmAvailable);
++        final int candidateBacklight = BrightnessMappingStrategy.WindowsMappingStrategy
++                .nitsToBacklight(candidateNits);
++        final int currentBacklight = BrightnessMappingStrategy.WindowsMappingStrategy
++                .nitsToBacklight(currentDisplayedNits);
++
++        int dir;
++        if (candidateNits > currentDisplayedNits) {
++            dir = DIR_UP;
++        } else if (candidateNits < currentDisplayedNits) {
++            dir = DIR_DOWN;
++        } else {
++            dir = DIR_NONE;
++        }
++
++        // NOT 1:1 with Windows: smallest flicker guard for noisy constant light in normal mode.
++        // Without this guard, continuous sensor noise that does not cross back below the mean
++        // within 500 ms (or hovers on a 1-DCS boundary) can oscillate by +-1..2 DCS steps over
++        // a 60-second window. When steady (not ramping) and both current and candidate are in
++        // normal mode (<= 300 nits), require at least a 2-DCS (~2.4 nit) backlight change before
++        // arming a new delay. Above 300 nits (HBM range), DCS is fixed at 255 and no extra lux
++        // hysteresis or dwell is used (Windows 500 ms / 8000 ms delays apply directly).
++        if (mNoiseGuardEnabled && !isRamping && dir != DIR_NONE
++                && candidateNits <= PANEL_MAX_NITS && currentDisplayedNits <= PANEL_MAX_NITS) {
++            if (Math.abs(candidateBacklight - currentBacklight) < 2) {
++                dir = DIR_NONE;
++            }
++        }
++
++        if (dir == DIR_NONE) {
++            // Light returned to the current brightness level: cancel any pending delay.
++            cancelPendingDelay();
++            res.nextWakeTimeMs = Long.MAX_VALUE;
++            return;
++        }
++
++        if (isRamping && dir == rampDir) {
++            // oempanel.sys FUN_0043e000: already ramping in the same direction -> delay = 0.
++            cancelPendingDelay();
++            res.emit = true;
++            res.immediateJump = false;
++            res.roundedLux = roundedLux;
++            res.nextWakeTimeMs = Long.MAX_VALUE;
++            return;
++        }
++
++        if (mDelayActive && dir == mDelayDir) {
++            // oempanel.sys FUN_0043e000: still waiting in delay in the same direction ->
++            // preserve the remaining time (DO NOT restart the 500 / 8000 ms timer).
++            mPendingRoundedLux = roundedLux;
++            if (nowMs >= mDelayDeadlineMs) {
++                cancelPendingDelay();
++                res.emit = true;
++                res.immediateJump = false;
++                res.roundedLux = roundedLux;
++                res.nextWakeTimeMs = Long.MAX_VALUE;
++            } else {
++                res.nextWakeTimeMs = mDelayDeadlineMs;
++            }
++            return;
++        }
++
++        // Either idle or direction reversed.
++        if (isRamping && dir != rampDir) {
++            // oempanel.sys FUN_00403308 + FUN_0043e000: cancel in-progress ramp immediately
++            // at current nits and start a fresh delay for the new direction.
++            res.freezeRamp = true;
++        }
++        final long delayMs = (dir == DIR_UP) ? BRIGHTENING_DELAY_MS : DARKENING_DELAY_MS;
++        mDelayActive = true;
++        mDelayDir = dir;
++        mDelayDeadlineMs = nowMs + delayMs;
++        mPendingRoundedLux = roundedLux;
++        res.nextWakeTimeMs = mDelayDeadlineMs;
++    }
++
++    /**
++     * Exact piecewise-linear integer lookup from oempanel.sys FUN_0043e11c.
++     *
++     * @param levelNits target nits (when increasing) or current nits (when decreasing)
++     * @param increasing true for brightening table, false for darkening table
++     * @param outRatePeriod length-2 array receiving [rateNitsPerSec, periodMs]
++     */
++    static void lookupRampRateAndPeriod(int levelNits, boolean increasing, int[] outRatePeriod) {
++        final int[][] table = increasing ? UP_RAMP_TABLE : DOWN_RAMP_TABLE;
++        int rate;
++        int periodMs;
++        if (levelNits <= table[0][0]) {
++            final int x0 = table[0][0];
++            final int y0 = table[0][1];
++            final int x1 = table[1][0];
++            final int y1 = table[1][1];
++            final int dx = (x1 - x0) == 0 ? 1 : (x1 - x0);
++            rate = y0 + (int) (((long) (levelNits - x0) * (y1 - y0)) / dx);
++            periodMs = table[0][2];
++        } else {
++            boolean matched = false;
++            rate = table[table.length - 1][1];
++            periodMs = table[table.length - 1][2];
++            for (int i = 0; i < table.length - 1; i++) {
++                final int x0 = table[i][0];
++                final int x1 = table[i + 1][0];
++                final int lo = Math.min(x0, x1);
++                final int hi = Math.max(x0, x1);
++                if (levelNits >= lo && levelNits <= hi) {
++                    final int y0 = table[i][1];
++                    final int y1 = table[i + 1][1];
++                    final int dx = (x1 - x0) == 0 ? 1 : (x1 - x0);
++                    rate = y0 + (int) (((long) (levelNits - x0) * (y1 - y0)) / dx);
++                    periodMs = table[i][2];
++                    matched = true;
++                    break;
++                }
++            }
++            if (!matched) {
++                final int last = table.length - 1;
++                final int x0 = table[last - 1][0];
++                final int y0 = table[last - 1][1];
++                final int x1 = table[last][0];
++                final int y1 = table[last][1];
++                final int dx = (x1 - x0) == 0 ? 1 : (x1 - x0);
++                rate = y0 + (int) (((long) (levelNits - x0) * (y1 - y0)) / dx);
++                periodMs = table[last][2];
++            }
++        }
++        if (rate < 1) {
++            rate = 1;
++        }
++        outRatePeriod[0] = rate;
++        outRatePeriod[1] = periodMs;
++    }
++
++    /**
++     * Exact integer step size in nits per period from oempanel.sys FUN_004036b4:
++     * step = max(1, (((periodMs << 7) / 1000) * rate) / 128).
++     */
++    static int computeRampStepNits(int rateNitsPerSec, int periodMs) {
++        final int scaled = ((periodMs << 7) / 1000) * rateNitsPerSec;
++        int step = scaled / 128;
++        if (step < 1) {
++            step = 1;
++        }
++        return step;
++    }
++
++    /**
++     * Effective continuous ramp rate in nits per second corresponding to oempanel.sys
++     * FUN_0043e11c + FUN_004036b4.
++     *
++     * NOT 1:1 with Windows: Android RampAnimator advances smoothly every display vsync at
++     * this exact effective nit/s speed instead of applying discrete 150/250/500 ms steps
++     * smoothed by panel hardware DCS 0x53 DD dimming.
++     */
++    static float computeEffectiveRampRateNitsPerSec(int keyNits, boolean increasing) {
++        final int[] rp = new int[2];
++        lookupRampRateAndPeriod(keyNits, increasing, rp);
++        final int step = computeRampStepNits(rp[0], rp[1]);
++        return (step * 1000.0f) / rp[1];
++    }
++
++    /**
++     * Converts normalized linear display brightness [0..1] to panel nits [0..300] using
++     * the talkman Duke DCS 0x51 linear scale (DCS 255 = 300 nits).
++     */
++    static float linearBrightnessToNits(float brightness) {
++        if (Float.isNaN(brightness) || brightness <= PowerManager.BRIGHTNESS_MIN) {
++            return 0.0f;
++        }
++        final float clamped = MathUtils.constrain(brightness,
++                PowerManager.BRIGHTNESS_MIN, PowerManager.BRIGHTNESS_MAX);
++        final float dcs = clamped * 254.0f + 1.0f;
++        return MathUtils.constrain((dcs * PANEL_MAX_NITS) / 255.0f,
++                0.0f, (float) PANEL_MAX_NITS);
++    }
++
++    /**
++     * Converts panel nits [0..300] to normalized linear display brightness [0..1] matching
++     * talkman Duke DCS 0x51 (300 nits = DCS 255 = 1.0f).
++     */
++    static float nitsToLinearBrightness(float nits) {
++        if (Float.isNaN(nits) || nits <= 0.0f) {
++            return PowerManager.BRIGHTNESS_MIN;
++        }
++        final float clamped = MathUtils.constrain(nits, 0.0f, (float) PANEL_MAX_NITS);
++        final float dcs = (clamped * 255.0f) / PANEL_MAX_NITS;
++        return MathUtils.constrain((dcs - 1.0f) / 254.0f,
++                PowerManager.BRIGHTNESS_MIN, PowerManager.BRIGHTNESS_MAX);
++    }
++
++    static float getPreSampleBrightness() {
++        final int backlight = BrightnessMappingStrategy.WindowsMappingStrategy
++                .nitsToBacklight(PRE_SAMPLE_NITS);
++        return BrightnessMappingStrategy.normalizeAbsoluteBrightness(backlight);
++    }
++}
+diff --git a/services/core/java/com/android/server/display/WindowsHbmController.java b/services/core/java/com/android/server/display/WindowsHbmController.java
+new file mode 100644
+index 00000000..78c0b147
+--- /dev/null
++++ b/services/core/java/com/android/server/display/WindowsHbmController.java
+@@ -0,0 +1,580 @@
++/*
++ * Copyright (C) 2026 The LineageOS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.android.server.display;
++
++import android.annotation.Nullable;
++import android.os.Handler;
++import android.os.HandlerThread;
++import android.os.Looper;
++import android.os.Message;
++import android.os.Process;
++import android.os.SystemClock;
++import android.system.ErrnoException;
++import android.system.Os;
++import android.system.OsConstants;
++import android.system.StructPollfd;
++import android.util.MathUtils;
++import android.util.Slog;
++
++import com.android.internal.annotations.GuardedBy;
++import com.android.internal.annotations.VisibleForTesting;
++
++import java.io.FileDescriptor;
++import java.io.InterruptedIOException;
++import java.io.PrintWriter;
++import java.nio.charset.StandardCharsets;
++
++/**
++ * Single userspace writer for Lumia 950 ("talkman" / Duke panel) High Brightness Mode
++ * ({@code /sys/class/graphics/fb0/talkman_hbm}: 0 = normal, 1 = 400 nit, 2 = 550 nit).
++ *
++ * Only instantiated when both {@code persist.sys.talkman.win_brightness=1} and
++ * {@code persist.sys.talkman.win_hbm=1} on {@code DEFAULT_DISPLAY}. Writes run on a dedicated
++ * handler thread, coalesced, and never block the display thread.
++ *
++ * Error / kernel-drop policy:
++ * - {@code -EPERM}, {@code -ENOENT}, or {@code -EOPNOTSUPP}: disabled until reboot.
++ * - Any other write error or kernel {@code sysfs_notify} drop to 0: treat as 300 nits and do
++ *   not retry sooner than 30 s.
++ */
++@VisibleForTesting
++class WindowsHbmController {
++    private static final String TAG = "WindowsHbmController";
++
++    static final String SYSFS_HBM_PATH = "/sys/class/graphics/fb0/talkman_hbm";
++
++    static final int MODE_OFF = 0;
++    static final int MODE_LOW = 1;
++    static final int MODE_HIGH = 2;
++
++    static final long RETRY_BACKOFF_MS = 30_000L;
++
++    // Right after screen on the kernel refuses HBM with -EBUSY until the first backlight write.
++    // Retry a few times before the long backoff. NOT 1:1 with Windows.
++    static final long ENTER_BUSY_RETRY_MS = 300L;
++    static final int ENTER_BUSY_RETRIES = 4;
++
++    private static final int MSG_WRITE = 1;
++    private static final int MSG_KERNEL_NOTIFY = 2;
++    private static final int MSG_BACKOFF_EXPIRED = 3;
++    private static final int MSG_STOP = 4;
++
++    interface Callback {
++        /** Called on display handler when HBM falls back to 0 (treat display as 300 nits). */
++        void onHbmDroppedToZero();
++        /** Called on display handler when the 30 s retry backoff expires. */
++        void onHbmBackoffExpired();
++    }
++
++    interface Clock {
++        long uptimeMillis();
++    }
++
++    interface SysfsBackend {
++        /** Writes {@code mode} (0/1/2) to sysfs; returns 0 on success or {@code -errno}. */
++        int writeMode(int mode);
++        /** Reads current sysfs mode (0/1/2); returns mode >= 0 on success or {@code -errno}. */
++        int readMode();
++        /** Starts watching {@code sysfs_notify} (POLLPRI | POLLERR); idempotent. */
++        void startWatcher(Runnable onNotify);
++        /** Stops the watcher and closes any open fds. */
++        void stopWatcher();
++    }
++
++    interface Factory {
++        WindowsHbmController create(Handler displayHandler, Callback callback);
++    }
++
++    private final Object mLock = new Object();
++    private final Handler mDisplayHandler;
++    private final Callback mCallback;
++    private final SysfsBackend mBackend;
++    private final Clock mClock;
++    @Nullable
++    private final HandlerThread mOwnedThread;
++    private final Handler mWriterHandler;
++
++    @GuardedBy("mLock")
++    private int mDesiredMode = MODE_OFF;
++    @GuardedBy("mLock")
++    private int mAppliedMode = MODE_OFF;
++    @GuardedBy("mLock")
++    private boolean mWritePending;
++    @GuardedBy("mLock")
++    private int mEnterBusyCount;
++    @GuardedBy("mLock")
++    private boolean mDisabledUntilReboot;
++    @GuardedBy("mLock")
++    private long mBackoffUntilMs;
++    @GuardedBy("mLock")
++    private boolean mStopped;
++
++    WindowsHbmController(Handler displayHandler, Callback callback) {
++        mDisplayHandler = displayHandler;
++        mCallback = callback;
++        mBackend = new RealSysfsBackend(SYSFS_HBM_PATH);
++        mClock = SystemClock::uptimeMillis;
++        mOwnedThread = new HandlerThread("WindowsHbmWriter", Process.THREAD_PRIORITY_DISPLAY);
++        mOwnedThread.start();
++        mWriterHandler = new WriterHandler(mOwnedThread.getLooper());
++    }
++
++    @VisibleForTesting
++    WindowsHbmController(Handler displayHandler, Looper writerLooper,
++            SysfsBackend backend, Clock clock, Callback callback) {
++        mDisplayHandler = displayHandler;
++        mCallback = callback;
++        mBackend = backend;
++        mClock = clock;
++        mOwnedThread = null;
++        mWriterHandler = new WriterHandler(writerLooper);
++    }
++
++    /**
++     * Requests a target HBM mode (0/1/2) from the display thread. Coalesced and non-blocking.
++     */
++    void setDesiredMode(int mode) {
++        final int clamped = MathUtils.constrain(mode, MODE_OFF, MODE_HIGH);
++        synchronized (mLock) {
++            if (mStopped) {
++                return;
++            }
++            if (mDisabledUntilReboot) {
++                mDesiredMode = MODE_OFF;
++                return;
++            }
++            if (clamped != MODE_OFF && mClock.uptimeMillis() < mBackoffUntilMs) {
++                mDesiredMode = MODE_OFF;
++                return;
++            }
++            if (clamped == mDesiredMode && (mWritePending || clamped == mAppliedMode)) {
++                return;
++            }
++            if (clamped == MODE_OFF || mDesiredMode == MODE_OFF) {
++                mEnterBusyCount = 0;
++            }
++            mDesiredMode = clamped;
++            mWritePending = true;
++            mWriterHandler.removeMessages(MSG_WRITE);
++            mWriterHandler.sendEmptyMessage(MSG_WRITE);
++        }
++    }
++
++    /**
++     * Returns true when HBM is neither permanently disabled nor inside the 30 s retry backoff.
++     */
++    boolean isHbmAvailable() {
++        synchronized (mLock) {
++            if (mStopped || mDisabledUntilReboot) {
++                return false;
++            }
++            return mClock.uptimeMillis() >= mBackoffUntilMs;
++        }
++    }
++
++    boolean isDisabledUntilReboot() {
++        synchronized (mLock) {
++            return mDisabledUntilReboot;
++        }
++    }
++
++    int getAppliedMode() {
++        synchronized (mLock) {
++            return mAppliedMode;
++        }
++    }
++
++    int getDesiredMode() {
++        synchronized (mLock) {
++            return mDesiredMode;
++        }
++    }
++
++    void stop() {
++        synchronized (mLock) {
++            if (mStopped) {
++                return;
++            }
++            mStopped = true;
++            final boolean needExitWrite = (mAppliedMode != MODE_OFF || mDesiredMode != MODE_OFF)
++                    && !mDisabledUntilReboot;
++            mDesiredMode = MODE_OFF;
++            mWritePending = false;
++            mWriterHandler.removeCallbacksAndMessages(null);
++            mWriterHandler.sendMessage(mWriterHandler.obtainMessage(
++                    MSG_STOP, needExitWrite ? 1 : 0, 0));
++        }
++    }
++
++    void dump(PrintWriter pw) {
++        synchronized (mLock) {
++            pw.println("  WindowsHbmController:");
++            pw.println("    mDesiredMode=" + mDesiredMode);
++            pw.println("    mAppliedMode=" + mAppliedMode);
++            pw.println("    mWritePending=" + mWritePending);
++            pw.println("    mDisabledUntilReboot=" + mDisabledUntilReboot);
++            pw.println("    mBackoffUntilMs=" + mBackoffUntilMs);
++            pw.println("    mStopped=" + mStopped);
++        }
++    }
++
++    private void onKernelNotify() {
++        synchronized (mLock) {
++            if (mStopped || mDisabledUntilReboot) {
++                return;
++            }
++            mWriterHandler.removeMessages(MSG_KERNEL_NOTIFY);
++            mWriterHandler.sendEmptyMessage(MSG_KERNEL_NOTIFY);
++        }
++    }
++
++    private void handleWrite() {
++        final int target;
++        final int prevApplied;
++        synchronized (mLock) {
++            mWritePending = false;
++            if (mStopped || mDisabledUntilReboot) {
++                return;
++            }
++            target = mDesiredMode;
++            prevApplied = mAppliedMode;
++            if (target != MODE_OFF && mClock.uptimeMillis() < mBackoffUntilMs) {
++                mDesiredMode = MODE_OFF;
++                return;
++            }
++            if (target == prevApplied) {
++                return;
++            }
++        }
++
++        final int rc = mBackend.writeMode(target);
++        if (rc == 0) {
++            boolean startWatch = false;
++            synchronized (mLock) {
++                mAppliedMode = target;
++                mEnterBusyCount = 0;
++                if (target > MODE_OFF && !mStopped) {
++                    startWatch = true;
++                }
++            }
++            if (startWatch) {
++                mBackend.startWatcher(this::onKernelNotify);
++            }
++            return;
++        }
++
++        final int errno = -rc;
++        final boolean permanent = isPermanentDisableErrno(errno);
++        if (target != MODE_OFF && prevApplied == MODE_OFF && errno == OsConstants.EBUSY) {
++            synchronized (mLock) {
++                if (mStopped || mWritePending || mDesiredMode == MODE_OFF) {
++                    return; // A newer request is queued or HBM is no longer wanted.
++                }
++                if (mEnterBusyCount < ENTER_BUSY_RETRIES) {
++                    mEnterBusyCount++;
++                    mWritePending = true;
++                    mWriterHandler.sendEmptyMessageAtTime(MSG_WRITE,
++                            mClock.uptimeMillis() + ENTER_BUSY_RETRY_MS);
++                    return;
++                }
++            }
++        }
++        // If HBM was active (e.g. mode 1) and raising to mode 2 returned -EBUSY (40 C L2 limit
++        // while L1 stays active in kernel) or another transient error, best-effort write 0 so
++        // the panel matches our "treat as 300 nits" state.
++        if (target != MODE_OFF && prevApplied != MODE_OFF && !permanent) {
++            mBackend.writeMode(MODE_OFF);
++        }
++        onWriteErrorOrDrop(permanent, "write(" + target + ") errno=" + errno);
++    }
++
++    private void handleKernelNotify() {
++        synchronized (mLock) {
++            if (mStopped || mDisabledUntilReboot || mAppliedMode == MODE_OFF) {
++                return;
++            }
++        }
++        final int actual = mBackend.readMode();
++        if (actual < 0) {
++            final int errno = -actual;
++            onWriteErrorOrDrop(isPermanentDisableErrno(errno),
++                    "read(notify) errno=" + errno);
++            return;
++        }
++        if (actual == MODE_OFF) {
++            final boolean unexpectedDrop;
++            synchronized (mLock) {
++                // Only treat as kernel drop if userspace still wanted HBM active; ignore
++                // notifications triggered by our own exit / blank / backlight decrease.
++                unexpectedDrop = (mAppliedMode != MODE_OFF && mDesiredMode != MODE_OFF);
++                if (!unexpectedDrop) {
++                    mAppliedMode = MODE_OFF;
++                }
++            }
++            if (unexpectedDrop) {
++                onWriteErrorOrDrop(false /* permanent */, "kernel sysfs_notify dropped to 0");
++            }
++        }
++    }
++
++    private void handleBackoffExpired() {
++        final boolean notify;
++        synchronized (mLock) {
++            notify = !mStopped && !mDisabledUntilReboot
++                    && mClock.uptimeMillis() >= mBackoffUntilMs;
++        }
++        if (notify && mCallback != null) {
++            mDisplayHandler.post(mCallback::onHbmBackoffExpired);
++        }
++    }
++
++    private void handleStop(boolean writeOff) {
++        if (writeOff) {
++            mBackend.writeMode(MODE_OFF);
++        }
++        mBackend.stopWatcher();
++        synchronized (mLock) {
++            mAppliedMode = MODE_OFF;
++        }
++        if (mOwnedThread != null) {
++            mOwnedThread.quitSafely();
++        }
++    }
++
++    private void onWriteErrorOrDrop(boolean permanent, String reason) {
++        final boolean notifyDrop;
++        synchronized (mLock) {
++            mAppliedMode = MODE_OFF;
++            mDesiredMode = MODE_OFF;
++            mWritePending = false;
++            mWriterHandler.removeMessages(MSG_WRITE);
++            if (permanent) {
++                mDisabledUntilReboot = true;
++                mBackoffUntilMs = 0L;
++                mWriterHandler.removeMessages(MSG_BACKOFF_EXPIRED);
++            } else {
++                final long backoffUntil = mClock.uptimeMillis() + RETRY_BACKOFF_MS;
++                mBackoffUntilMs = backoffUntil;
++                mWriterHandler.removeMessages(MSG_BACKOFF_EXPIRED);
++                mWriterHandler.sendEmptyMessageAtTime(MSG_BACKOFF_EXPIRED, backoffUntil);
++            }
++            notifyDrop = !mStopped;
++        }
++        if (permanent) {
++            mBackend.stopWatcher();
++        }
++        Slog.w(TAG, "HBM fallback to 300 nits (" + reason + ")"
++                + (permanent ? "; disabled until reboot" : "; retry after 30 s"));
++        if (notifyDrop && mCallback != null) {
++            mDisplayHandler.post(mCallback::onHbmDroppedToZero);
++        }
++    }
++
++    private static boolean isPermanentDisableErrno(int errno) {
++        return errno == OsConstants.EPERM
++                || errno == OsConstants.ENOENT
++                || errno == OsConstants.EOPNOTSUPP;
++    }
++
++    private final class WriterHandler extends Handler {
++        WriterHandler(Looper looper) {
++            super(looper);
++        }
++
++        @Override
++        public void handleMessage(Message msg) {
++            switch (msg.what) {
++                case MSG_WRITE:
++                    handleWrite();
++                    break;
++                case MSG_KERNEL_NOTIFY:
++                    handleKernelNotify();
++                    break;
++                case MSG_BACKOFF_EXPIRED:
++                    handleBackoffExpired();
++                    break;
++                case MSG_STOP:
++                    handleStop(msg.arg1 != 0);
++                    break;
++            }
++        }
++    }
++
++    /**
++     * Real POSIX sysfs backend using {@link android.system.Os} so exact kernel {@code errno}
++     * values ({@code EPERM}, {@code ENOENT}, {@code EBUSY}, {@code EIO}, etc.) and
++     * {@code sysfs_notify} ({@code POLLPRI | POLLERR}) are handled directly.
++     */
++    private static final class RealSysfsBackend implements SysfsBackend {
++        private final String mPath;
++        private final Object mWatchLock = new Object();
++        @GuardedBy("mWatchLock")
++        private Thread mWatcherThread;
++        @GuardedBy("mWatchLock")
++        private FileDescriptor mWakeWriteFd;
++        @GuardedBy("mWatchLock")
++        private boolean mWatchStopping;
++
++        RealSysfsBackend(String path) {
++            mPath = path;
++        }
++
++        @Override
++        public int writeMode(int mode) {
++            FileDescriptor fd = null;
++            try {
++                fd = Os.open(mPath, OsConstants.O_WRONLY, 0);
++                final byte[] data = (mode + "\n").getBytes(StandardCharsets.US_ASCII);
++                Os.write(fd, data, 0, data.length);
++                return 0;
++            } catch (ErrnoException e) {
++                return -e.errno;
++            } catch (InterruptedIOException e) {
++                return -OsConstants.EINTR;
++            } finally {
++                closeQuietly(fd);
++            }
++        }
++
++        @Override
++        public int readMode() {
++            FileDescriptor fd = null;
++            try {
++                fd = Os.open(mPath, OsConstants.O_RDONLY, 0);
++                final byte[] buf = new byte[16];
++                final int n = Os.read(fd, buf, 0, buf.length);
++                if (n <= 0) {
++                    return -OsConstants.EIO;
++                }
++                final String s = new String(buf, 0, n, StandardCharsets.US_ASCII).trim();
++                return Integer.parseInt(s);
++            } catch (ErrnoException e) {
++                return -e.errno;
++            } catch (InterruptedIOException e) {
++                return -OsConstants.EINTR;
++            } catch (NumberFormatException e) {
++                return -OsConstants.EIO;
++            } finally {
++                closeQuietly(fd);
++            }
++        }
++
++        @Override
++        public void startWatcher(Runnable onNotify) {
++            synchronized (mWatchLock) {
++                if (mWatcherThread != null) {
++                    return;
++                }
++                mWatchStopping = false;
++                final FileDescriptor[] pipe;
++                try {
++                    pipe = Os.pipe();
++                } catch (ErrnoException e) {
++                    Slog.w(TAG, "Failed to create HBM watcher wake pipe: errno=" + e.errno);
++                    return;
++                }
++                final FileDescriptor wakeRead = pipe[0];
++                mWakeWriteFd = pipe[1];
++                mWatcherThread = new Thread(() -> watchLoop(wakeRead, onNotify),
++                        "WindowsHbmWatcher");
++                mWatcherThread.setDaemon(true);
++                mWatcherThread.start();
++            }
++        }
++
++        @Override
++        public void stopWatcher() {
++            final FileDescriptor wakeWrite;
++            synchronized (mWatchLock) {
++                mWatchStopping = true;
++                wakeWrite = mWakeWriteFd;
++                mWakeWriteFd = null;
++                mWatcherThread = null;
++            }
++            if (wakeWrite != null) {
++                try {
++                    Os.write(wakeWrite, new byte[] { 1 }, 0, 1);
++                } catch (ErrnoException | InterruptedIOException ignored) {
++                }
++                closeQuietly(wakeWrite);
++            }
++        }
++
++        private void watchLoop(FileDescriptor wakeRead, Runnable onNotify) {
++            FileDescriptor sysfsFd = null;
++            final byte[] scratch = new byte[16];
++            try {
++                sysfsFd = Os.open(mPath, OsConstants.O_RDONLY, 0);
++                // Initial read clears pending POLLPRI before entering poll().
++                Os.read(sysfsFd, scratch, 0, scratch.length);
++
++                final StructPollfd[] pfds = new StructPollfd[2];
++                pfds[0] = new StructPollfd();
++                pfds[0].fd = sysfsFd;
++                pfds[0].events = (short) (OsConstants.POLLPRI | OsConstants.POLLERR);
++                pfds[1] = new StructPollfd();
++                pfds[1].fd = wakeRead;
++                pfds[1].events = (short) OsConstants.POLLIN;
++
++                while (true) {
++                    synchronized (mWatchLock) {
++                        if (mWatchStopping) {
++                            break;
++                        }
++                    }
++                    pfds[0].revents = 0;
++                    pfds[1].revents = 0;
++                    try {
++                        Os.poll(pfds, -1);
++                    } catch (ErrnoException e) {
++                        if (e.errno == OsConstants.EINTR) {
++                            continue;
++                        }
++                        break;
++                    }
++                    if (pfds[1].revents != 0) {
++                        break;
++                    }
++                    if ((pfds[0].revents & (OsConstants.POLLPRI | OsConstants.POLLERR)) != 0) {
++                        Os.lseek(sysfsFd, 0, OsConstants.SEEK_SET);
++                        Os.read(sysfsFd, scratch, 0, scratch.length);
++                        onNotify.run();
++                    }
++                }
++            } catch (ErrnoException | InterruptedIOException e) {
++                Slog.w(TAG, "HBM sysfs watcher exited: " + e.getMessage());
++            } finally {
++                closeQuietly(sysfsFd);
++                closeQuietly(wakeRead);
++                synchronized (mWatchLock) {
++                    if (mWatcherThread == Thread.currentThread()) {
++                        mWatcherThread = null;
++                    }
++                }
++            }
++        }
++
++        private static void closeQuietly(@Nullable FileDescriptor fd) {
++            if (fd != null) {
++                try {
++                    Os.close(fd);
++                } catch (ErrnoException ignored) {
++                }
++            }
++        }
++    }
++}
+-- 
+2.56.1
+

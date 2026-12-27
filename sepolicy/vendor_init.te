@@ -39,7 +39,7 @@ allow vendor_init sysfs_kgsl:dir search;
 allow vendor_init sysfs_kgsl:lnk_file read;
 allow vendor_init sysfs_kgsl_min_pwrlevel:file w_file_perms;
 
-# Talkman Duke HBM: vendor_init handles init.talkman.rc chown/chmod on fb0/hbm and hbm_allow writes.
+# Talkman Duke HBM: vendor_init handles init.talkman.rc chown/chmod on fb0/talkman_hbm and hbm_allow writes.
 allow vendor_init sysfs_livedisplay_tuneable:file { getattr setattr };
 allow vendor_init sysfs_mdss_hbm_allow:file w_file_perms;
 # init.talkman.rc: start marker of the optional Windows thermal limits.

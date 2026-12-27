@@ -73,9 +73,9 @@ BOARD_KERNEL_CMDLINE += log_buf_len=2M
 BOARD_KERNEL_CMDLINE += log_buf_phys=0x300c0000
 
 # NOT 1:1 with Windows. Advertising USB host must never turn on VBUS.
-ifeq ($(TALKMAN_USBC),true)
+ifeq ($(TALKMAN_USB_HOST),true)
 ifeq ($(filter uc120.mode=3 uc120.mode=4,$(lastword $(filter uc120.mode=%,$(BOARD_KERNEL_CMDLINE)))),)
-$(error TALKMAN_USBC requires a host-enabled kernel command line)
+$(error TALKMAN_USB_HOST requires a host-enabled kernel command line)
 endif
 endif
 # m190: ANDROID! cmdline[512] had no NUL (lk2nd forces [511]=0).
@@ -110,6 +110,10 @@ endif
 # Optional FM tuner DTB variant only; radio driver remains disabled by default.
 ifeq ($(TALKMAN_FM),true)
 TARGET_KERNEL_ADDITIONAL_FLAGS += TALKMAN_FM=1
+endif
+# Glance (opt-in AOD / MDSS LP1+LP2): off unless TALKMAN_GLANCE=true.
+ifeq ($(TALKMAN_GLANCE),true)
+TARGET_KERNEL_ADDITIONAL_FLAGS += TALKMAN_GLANCE=1
 endif
 TARGET_COMPILE_WITH_MSM_KERNEL := true
 TARGET_KERNEL_ARCH := arm64

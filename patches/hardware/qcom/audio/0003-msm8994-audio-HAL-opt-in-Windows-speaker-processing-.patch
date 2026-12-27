@@ -1,0 +1,1567 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: KrzysMak1 <181881039+KrzysMak1@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 14:46:48 +0100
+Subject: [PATCH] msm8994 audio HAL: opt-in Windows speaker processing and quad
+ microphone recording
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Change-Id: Ic7792d48bbb5f7ea0e2780eb630214aaa2d6bea0
+---
+ hal/Android.mk                            |   1 +
+ hal/audio_extn/talkman_speaker.c          | 250 +++++++++++
+ hal/audio_extn/talkman_speaker.h          |  63 +++
+ hal/audio_hw.c                            | 279 +++++++++---
+ hal/audio_hw.h                            |   4 +
+ hal/msm8974/platform.c                    |  40 +-
+ hal/msm8974/platform.h                    |   3 +
+ hal/platform_api.h                        |   3 +
+ hal/tests/run.sh                          |  16 +
+ hal/tests/stubs/audio_route/audio_route.h |   9 +
+ hal/tests/stubs/cutils/properties.h       |  10 +
+ hal/tests/stubs/log/log.h                 |  12 +
+ hal/tests/stubs/tinyalsa/asoundlib.h      |  10 +
+ hal/tests/test_talkman_speaker.c          | 491 ++++++++++++++++++++++
+ 14 files changed, 1133 insertions(+), 58 deletions(-)
+ create mode 100644 hal/audio_extn/talkman_speaker.c
+ create mode 100644 hal/audio_extn/talkman_speaker.h
+ create mode 100644 hal/tests/run.sh
+ create mode 100644 hal/tests/stubs/audio_route/audio_route.h
+ create mode 100644 hal/tests/stubs/cutils/properties.h
+ create mode 100644 hal/tests/stubs/log/log.h
+ create mode 100644 hal/tests/stubs/tinyalsa/asoundlib.h
+ create mode 100644 hal/tests/test_talkman_speaker.c
+
+diff --git a/hal/Android.mk b/hal/Android.mk
+index 3658538..74c2a01 100644
+--- a/hal/Android.mk
++++ b/hal/Android.mk
+@@ -95,6 +95,7 @@ LOCAL_SRC_FILES := \
+ # Talkman ships the original Microsoft ACDB data and the matching 35-type ABI.
+ ifeq ($(TARGET_DEVICE),talkman)
+   LOCAL_CFLAGS += -DTALKMAN_WINDOWS_ACDB
++  LOCAL_SRC_FILES += audio_extn/talkman_speaker.c
+   # Si47xx FM over PRI MI2S; inert unless persist.vendor.talkman.fm=1.
+   LOCAL_CFLAGS += -DTALKMAN_FM
+   LOCAL_SRC_FILES += audio_extn/fm.c
+diff --git a/hal/audio_extn/talkman_speaker.c b/hal/audio_extn/talkman_speaker.c
+new file mode 100644
+index 0000000..1f74a49
+--- /dev/null
++++ b/hal/audio_extn/talkman_speaker.c
+@@ -0,0 +1,250 @@
++/*
++ * Copyright (C) 2026 Lumia 950 (talkman) LineageOS
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++/*
++ * Opt-in Windows 10 Mobile loudspeaker setup for Lumia 950 (talkman, TAS2553).
++ *
++ * Master switch: persist.vendor.audio.talkman.spk_windows=true (off by default)
++ *   - Enables ACDB 70 for media speaker (overrides spk_windows_cal=false).
++ *   - Enables kernel kcontrol "TAS2552 Windows Profile" (0x14=0x07, 0x0F=0x08).
++ *   - Keeps PGA gain at 11 dB ("TAS2552 Volume" 18) unless
++ *     persist.vendor.audio.talkman.spk_pga is ALSO explicitly set to 19..22.
++ *     NOT 1:1 with Windows: Windows programs 15 dB (0x16 / 22) directly; here
++ *     the owner steps gain up manually after verifying stability.
++ *   - Keeps battery guard inflection at 3.60 V (0x0B=0x90) unless
++ *     persist.vendor.audio.talkman.spk_windows_guard=true is ALSO set.
++ *     NOT 1:1 with Windows: Windows uses 0x0B=0x80 (~3.33 V), which is less
++ *     cautious on an aged cell and therefore kept behind a separate opt-in.
++ *   - If "TAS2552 Windows Profile" is missing (older kernel) or refused by the
++ *     kernel (e.g. limiter disabled), logs once and ignores everything that
++ *     depends on it, including battery guard and the spk_pga gain increase.
++ *
++ * When spk_windows is false/unset (default):
++ *   - Behaviour is identical to before: spk_windows_cal alone controls ACDB 70
++ *     and spk_pga (19..22) alone controls the PGA gain step. spk_windows_guard
++ *     is ignored without spk_windows=true so turning spk_windows off always
++ *     disables the less-cautious battery guard at the next stream start.
++ *
++ * Voice calls are never affected by any of these properties.
++ */
++
++#define LOG_TAG "audio_hw_talkman_spk"
++
++#include <stdio.h>
++#include <string.h>
++
++#include <audio_route/audio_route.h>
++#include <cutils/properties.h>
++#include <log/log.h>
++#include <tinyalsa/asoundlib.h>
++
++#include "talkman_speaker.h"
++
++struct talkman_speaker_state {
++    int applied_pga[TALKMAN_SPK_MAX_DEVICES];
++    bool applied_profile[TALKMAN_SPK_MAX_DEVICES];
++    bool applied_guard[TALKMAN_SPK_MAX_DEVICES];
++    int profile_refcnt;
++    int guard_refcnt;
++    bool warned_missing_profile;
++    bool warned_profile_failed;
++    bool warned_missing_guard;
++    bool warned_guard_failed;
++};
++
++static struct talkman_speaker_state g_spk_state;
++
++void talkman_speaker_reset_state(void)
++{
++    memset(&g_spk_state, 0, sizeof(g_spk_state));
++}
++
++bool talkman_speaker_use_windows_acdb(bool is_media_speaker)
++{
++    if (!is_media_speaker)
++        return false;
++
++    if (property_get_bool(TALKMAN_SPK_PROP_WINDOWS, false))
++        return true;
++
++    return property_get_bool(TALKMAN_SPK_PROP_WINDOWS_CAL, false);
++}
++
++static bool talkman_is_media_speaker_name(const char *device_name)
++{
++    if (device_name == NULL)
++        return false;
++    if (strncmp(device_name, "voice-", 6) == 0)
++        return false;
++    return strstr(device_name, "speaker") != NULL;
++}
++
++static void talkman_apply_pga_path(struct audio_route *audio_route,
++                                   int snd_device,
++                                   const char *device_name,
++                                   int pga)
++{
++    char path[32];
++
++    if (pga < TALKMAN_SPK_PGA_MIN || pga > TALKMAN_SPK_PGA_MAX)
++        return;
++    if (audio_route == NULL)
++        return;
++
++    snprintf(path, sizeof(path), "talkman-spk-pga-%d", pga);
++    g_spk_state.applied_pga[snd_device] = pga;
++    audio_route_apply_and_update_path(audio_route, path);
++    ALOGI("%s: %s PGA step %d", __func__, device_name, pga);
++}
++
++void talkman_speaker_apply(struct mixer *mixer,
++                           struct audio_route *audio_route,
++                           int snd_device,
++                           int max_out_devices,
++                           const char *device_name,
++                           bool enable)
++{
++    struct mixer_ctl *ctl_profile;
++    struct mixer_ctl *ctl_guard;
++    char path[32];
++    int pga;
++    int ret;
++
++    if (snd_device < 0 || snd_device >= max_out_devices ||
++            snd_device >= TALKMAN_SPK_MAX_DEVICES)
++        return;
++
++    if (!enable) {
++        /*
++         * Tear down in reverse safety order: drop PGA gain back to 11 dB
++         * first, then tighten battery guard back to 3.60 V, then turn off
++         * the Windows profile.
++         */
++        pga = g_spk_state.applied_pga[snd_device];
++        if (pga != 0) {
++            g_spk_state.applied_pga[snd_device] = 0;
++            if (audio_route != NULL) {
++                snprintf(path, sizeof(path), "talkman-spk-pga-%d", pga);
++                audio_route_reset_and_update_path(audio_route, path);
++            }
++        }
++
++        if (g_spk_state.applied_guard[snd_device]) {
++            g_spk_state.applied_guard[snd_device] = false;
++            if (g_spk_state.guard_refcnt > 0)
++                g_spk_state.guard_refcnt--;
++            if (g_spk_state.guard_refcnt == 0 && mixer != NULL) {
++                ctl_guard = mixer_get_ctl_by_name(
++                        mixer, TALKMAN_SPK_CTL_WINDOWS_GUARD);
++                if (ctl_guard != NULL)
++                    mixer_ctl_set_enum_by_string(ctl_guard, "Off");
++            }
++        }
++
++        if (g_spk_state.applied_profile[snd_device]) {
++            g_spk_state.applied_profile[snd_device] = false;
++            if (g_spk_state.profile_refcnt > 0)
++                g_spk_state.profile_refcnt--;
++            if (g_spk_state.profile_refcnt == 0 && mixer != NULL) {
++                ctl_profile = mixer_get_ctl_by_name(
++                        mixer, TALKMAN_SPK_CTL_WINDOWS_PROFILE);
++                if (ctl_profile != NULL)
++                    mixer_ctl_set_enum_by_string(ctl_profile, "Off");
++            }
++        }
++        return;
++    }
++
++    if (!talkman_is_media_speaker_name(device_name))
++        return;
++
++    pga = property_get_int32(TALKMAN_SPK_PROP_PGA, 0);
++    if (pga < TALKMAN_SPK_PGA_MIN || pga > TALKMAN_SPK_PGA_MAX)
++        pga = 0;
++
++    if (!property_get_bool(TALKMAN_SPK_PROP_WINDOWS, false)) {
++        /* Master switch off: preserve legacy spk_pga-only behaviour. */
++        talkman_apply_pga_path(audio_route, snd_device, device_name, pga);
++        return;
++    }
++
++    /* Master switch on: require the kernel Windows Profile kcontrol first. */
++    ctl_profile = (mixer != NULL) ?
++            mixer_get_ctl_by_name(mixer, TALKMAN_SPK_CTL_WINDOWS_PROFILE) : NULL;
++    if (ctl_profile == NULL) {
++        if (!g_spk_state.warned_missing_profile) {
++            g_spk_state.warned_missing_profile = true;
++            ALOGW("%s: mixer control '%s' not found (older kernel?); "
++                  "ignoring Windows speaker profile and gain increase",
++                  __func__, TALKMAN_SPK_CTL_WINDOWS_PROFILE);
++        }
++        return;
++    }
++
++    if (!g_spk_state.applied_profile[snd_device]) {
++        if (g_spk_state.profile_refcnt == 0) {
++            ret = mixer_ctl_set_enum_by_string(ctl_profile, "On");
++            if (ret < 0) {
++                if (!g_spk_state.warned_profile_failed) {
++                    g_spk_state.warned_profile_failed = true;
++                    ALOGW("%s: failed to enable '%s' (%d); "
++                          "ignoring Windows speaker profile and gain increase",
++                          __func__, TALKMAN_SPK_CTL_WINDOWS_PROFILE, ret);
++                }
++                return;
++            }
++        }
++        g_spk_state.applied_profile[snd_device] = true;
++        g_spk_state.profile_refcnt++;
++        ALOGI("%s: %s Windows profile On", __func__, device_name);
++    }
++
++    if (property_get_bool(TALKMAN_SPK_PROP_WINDOWS_GUARD, false) &&
++            !g_spk_state.applied_guard[snd_device]) {
++        ctl_guard = mixer_get_ctl_by_name(mixer, TALKMAN_SPK_CTL_WINDOWS_GUARD);
++        if (ctl_guard == NULL) {
++            if (!g_spk_state.warned_missing_guard) {
++                g_spk_state.warned_missing_guard = true;
++                ALOGW("%s: mixer control '%s' not found (older kernel?); "
++                      "keeping default battery guard",
++                      __func__, TALKMAN_SPK_CTL_WINDOWS_GUARD);
++            }
++        } else {
++            ret = 0;
++            if (g_spk_state.guard_refcnt == 0)
++                ret = mixer_ctl_set_enum_by_string(ctl_guard, "On");
++            if (ret < 0) {
++                if (!g_spk_state.warned_guard_failed) {
++                    g_spk_state.warned_guard_failed = true;
++                    ALOGW("%s: failed to enable '%s' (%d); "
++                          "keeping default battery guard",
++                          __func__, TALKMAN_SPK_CTL_WINDOWS_GUARD, ret);
++                }
++            } else {
++                g_spk_state.applied_guard[snd_device] = true;
++                g_spk_state.guard_refcnt++;
++                ALOGI("%s: %s Windows battery guard On (3.33 V)",
++                      __func__, device_name);
++            }
++        }
++    }
++
++    /*
++     * Gain stays at 11 dB ("TAS2552 Volume" 18) unless spk_pga is ALSO set
++     * explicitly to 19..22.
++     */
++    talkman_apply_pga_path(audio_route, snd_device, device_name, pga);
++}
+diff --git a/hal/audio_extn/talkman_speaker.h b/hal/audio_extn/talkman_speaker.h
+new file mode 100644
+index 0000000..d702636
+--- /dev/null
++++ b/hal/audio_extn/talkman_speaker.h
+@@ -0,0 +1,63 @@
++/*
++ * Copyright (C) 2026 Lumia 950 (talkman) LineageOS
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#ifndef TALKMAN_SPEAKER_H
++#define TALKMAN_SPEAKER_H
++
++#include <stdbool.h>
++
++struct audio_route;
++struct mixer;
++
++#define TALKMAN_SPK_PROP_WINDOWS        "persist.vendor.audio.talkman.spk_windows"
++#define TALKMAN_SPK_PROP_WINDOWS_GUARD  "persist.vendor.audio.talkman.spk_windows_guard"
++#define TALKMAN_SPK_PROP_WINDOWS_CAL    "persist.vendor.audio.talkman.spk_windows_cal"
++#define TALKMAN_SPK_PROP_PGA            "persist.vendor.audio.talkman.spk_pga"
++
++#define TALKMAN_SPK_CTL_WINDOWS_PROFILE "TAS2552 Windows Profile"
++#define TALKMAN_SPK_CTL_WINDOWS_GUARD   "TAS2552 Windows Battery Guard"
++
++#define TALKMAN_SPK_ACDB_WINDOWS        70
++#define TALKMAN_SPK_PGA_MIN             19
++#define TALKMAN_SPK_PGA_MAX             22
++#define TALKMAN_SPK_MAX_DEVICES         128
++
++/*
++ * Returns true if media speaker calibration should use Windows ACDB 70 instead
++ * of the default ACDB 14. Never true for non-media or voice-call devices.
++ *
++ * Precedence:
++ * - spk_windows=true -> ACDB 70 (overrides spk_windows_cal=false).
++ * - spk_windows=false -> legacy spk_windows_cal controls ACDB 70 vs 14.
++ */
++bool talkman_speaker_use_windows_acdb(bool is_media_speaker);
++
++/*
++ * Applies or resets the opt-in Talkman TAS2553 loudspeaker profile, battery
++ * guard and PGA gain step on media speaker device enable/disable.
++ * Voice devices ("voice-*") and non-speaker devices are never modified.
++ */
++void talkman_speaker_apply(struct mixer *mixer,
++                           struct audio_route *audio_route,
++                           int snd_device,
++                           int max_out_devices,
++                           const char *device_name,
++                           bool enable);
++
++/* Resets internal tracking and log-once flags (for host unit tests). */
++void talkman_speaker_reset_state(void);
++
++#endif /* TALKMAN_SPEAKER_H */
+diff --git a/hal/audio_hw.c b/hal/audio_hw.c
+index d15e8bf..58fca89 100644
+--- a/hal/audio_hw.c
++++ b/hal/audio_hw.c
+@@ -61,6 +61,9 @@
+ #include "audio_extn/tfa_98xx.h"
+ #include "audio_extn/maxxaudio.h"
+ #include "audio_extn/audiozoom.h"
++#ifdef TALKMAN_WINDOWS_ACDB
++#include "audio_extn/talkman_speaker.h"
++#endif
+ 
+ /* COMPRESS_OFFLOAD_FRAGMENT_SIZE must be more than 8KB and a multiple of 32KB if more than 32KB.
+  * COMPRESS_OFFLOAD_FRAGMENT_SIZE * COMPRESS_OFFLOAD_NUM_FRAGMENTS must be less than 8MB. */
+@@ -494,9 +497,15 @@ static int parse_snd_card_status(struct str_parms * parms, int * card,
+ }
+ 
+ // always call with adev lock held
++static bool send_gain_dep_calibration_status_l(void) {
++    if (last_known_cal_step < 0)
++        return false;
++    return platform_send_gain_dep_cal(adev->platform, last_known_cal_step);
++}
++
++// Keep the existing standby re-apply helper and its void ABI.
+ void send_gain_dep_calibration_l() {
+-    if (last_known_cal_step >= 0)
+-        platform_send_gain_dep_cal(adev->platform, last_known_cal_step);
++    (void)send_gain_dep_calibration_status_l();
+ }
+ 
+ __attribute__ ((visibility ("default")))
+@@ -509,7 +518,7 @@ bool audio_hw_send_gain_dep_calibration(int level) {
+     if (adev != NULL && adev->platform != NULL) {
+         pthread_mutex_lock(&adev->lock);
+         last_known_cal_step = level;
+-        send_gain_dep_calibration_l();
++        ret_val = send_gain_dep_calibration_status_l();
+         pthread_mutex_unlock(&adev->lock);
+     } else {
+         ALOGE("%s: %s is NULL", __func__, adev == NULL ? "adev" : "adev->platform");
+@@ -750,46 +759,6 @@ int disable_audio_route(struct audio_device *adev,
+     return 0;
+ }
+ 
+-#ifdef TALKMAN_WINDOWS_ACDB
+-/* Opt-in steps from the default TAS2553 gain (11 dB, "TAS2552 Volume" 18 in
+- * mixer_paths) towards the Windows 10 Mobile setting (15 dB, 22). Unset or any
+- * value outside 19..22 keeps the default, and voice-call devices always keep
+- * it. The step path is reset with its device: libaudioroute counts the paths
+- * holding a control and would otherwise never return it to 18. */
+-static void talkman_speaker_gain(struct audio_device *adev,
+-                                 snd_device_t snd_device,
+-                                 const char *device_name, bool enable)
+-{
+-    static int applied[SND_DEVICE_OUT_END];
+-    char path[DEVICE_NAME_MAX_SIZE];
+-    int pga;
+-
+-    if (snd_device >= SND_DEVICE_OUT_END)
+-        return;
+-    if (enable) {
+-        if (strncmp(device_name, "voice-", 6) == 0 ||
+-                strstr(device_name, "speaker") == NULL)
+-            return;
+-        pga = property_get_int32("persist.vendor.audio.talkman.spk_pga", 0);
+-        if (pga < 19 || pga > 22)
+-            return;
+-    } else {
+-        pga = applied[snd_device];
+-        if (pga == 0)
+-            return;
+-    }
+-    snprintf(path, sizeof(path), "talkman-spk-pga-%d", pga);
+-    if (enable) {
+-        applied[snd_device] = pga;
+-        audio_route_apply_and_update_path(adev->audio_route, path);
+-        ALOGI("%s: %s PGA step %d", __func__, device_name, pga);
+-    } else {
+-        applied[snd_device] = 0;
+-        audio_route_reset_and_update_path(adev->audio_route, path);
+-    }
+-}
+-#endif
+-
+ int enable_snd_device(struct audio_device *adev,
+                       snd_device_t snd_device)
+ {
+@@ -859,7 +828,8 @@ int enable_snd_device(struct audio_device *adev,
+ 
+         audio_route_apply_and_update_path(adev->audio_route, device_name);
+ #ifdef TALKMAN_WINDOWS_ACDB
+-        talkman_speaker_gain(adev, snd_device, device_name, true);
++        talkman_speaker_apply(adev->mixer, adev->audio_route, snd_device,
++                              SND_DEVICE_OUT_END, device_name, true);
+ #endif
+     }
+ on_success:
+@@ -924,7 +894,8 @@ int disable_snd_device(struct audio_device *adev,
+ 
+             ALOGD("%s: snd_device(%d: %s)", __func__, snd_device, device_name);
+ #ifdef TALKMAN_WINDOWS_ACDB
+-            talkman_speaker_gain(adev, snd_device, device_name, false);
++            talkman_speaker_apply(adev->mixer, adev->audio_route, snd_device,
++                                  SND_DEVICE_OUT_END, device_name, false);
+ #endif
+             audio_route_reset_and_update_path(adev->audio_route, device_name);
+         }
+@@ -1656,6 +1627,78 @@ static struct stream_in *get_priority_input(struct audio_device *adev)
+     return priority_in;
+ }
+ 
++#ifdef TALKMAN_WINDOWS_ACDB
++/* NOT 1:1 with Windows. One failure disables both trials for the HAL
++ * process lifetime. Access only with adev->lock held. */
++static bool talkman_quad_failed;
++
++static bool talkman_quad_enabled(const char *key)
++{
++    char value[PROPERTY_VALUE_MAX];
++    return property_get(key, value, "0") == 1 && value[0] == '1';
++}
++
++static bool talkman_own_mic(audio_devices_t device)
++{
++    return device == AUDIO_DEVICE_IN_BUILTIN_MIC || device == AUDIO_DEVICE_IN_BACK_MIC;
++}
++
++static bool talkman_raw_request(const struct stream_in *in, const struct audio_config *config)
++{
++    return in->source == AUDIO_SOURCE_UNPROCESSED && talkman_own_mic(in->device) &&
++           config->channel_mask == AUDIO_CHANNEL_INDEX_MASK_4 &&
++           config->sample_rate == 48000 &&
++           (config->format == AUDIO_FORMAT_PCM_16_BIT ||
++            config->format == AUDIO_FORMAT_PCM_24_BIT_PACKED) &&
++           !(in->flags & (AUDIO_INPUT_FLAG_HW_HOTWORD | AUDIO_INPUT_FLAG_MMAP_NOIRQ |
++                          AUDIO_INPUT_FLAG_VOIP_TX | AUDIO_INPUT_FLAG_FAST)) &&
++           talkman_quad_enabled("persist.vendor.audio.talkman.quad_raw");
++}
++
++static snd_device_t talkman_quad_device(struct audio_device *adev, struct stream_in *in,
++                                        snd_device_t original)
++{
++    struct listnode *node;
++    if (!talkman_own_mic(in->device))
++        return original;
++
++    if (in->quad_raw && in->source == AUDIO_SOURCE_UNPROCESSED) {
++        original = SND_DEVICE_IN_UNPROCESSED_STEREO_MIC;
++        if (!talkman_quad_enabled("persist.vendor.audio.talkman.quad_raw"))
++            return original;
++    } else if ((in->source != AUDIO_SOURCE_MIC && in->source != AUDIO_SOURCE_CAMCORDER) ||
++               (in->channel_mask != AUDIO_CHANNEL_IN_STEREO &&
++                in->channel_mask != AUDIO_CHANNEL_INDEX_MASK_2) ||
++               !talkman_quad_enabled("persist.vendor.audio.talkman.quad_rec")) {
++        return original;
++    }
++
++    if (adev->mode != AUDIO_MODE_NORMAL || voice_is_in_call(adev) ||
++        audio_extn_hfp_is_active(adev) || in->enable_aec || !list_empty(&in->aec_list) ||
++        in->enable_ns || in->enable_ec_port || in->is_st_session || in->realtime ||
++        (in->flags & (AUDIO_INPUT_FLAG_HW_HOTWORD | AUDIO_INPUT_FLAG_MMAP_NOIRQ |
++                      AUDIO_INPUT_FLAG_VOIP_TX)) ||
++        (in->usecase != USECASE_AUDIO_RECORD && in->usecase != USECASE_AUDIO_RECORD_LOW_LATENCY))
++        return original;
++
++    /* A second capture would inherit this device through shared TX routing.
++     * Only enter quad at PCM startup, never promote a running stereo PCM. */
++    list_for_each(node, &adev->usecase_list) {
++        struct audio_usecase *uc = node_to_item(node, struct audio_usecase, list);
++        if (uc->id == USECASE_AUDIO_PLAYBACK_VOIP || uc->id == USECASE_AUDIO_PLAYBACK_FM ||
++            (uc->type != PCM_PLAYBACK && (uc->type != PCM_CAPTURE || uc->stream.in != in)) ||
++            (uc->type == PCM_CAPTURE && uc->in_snd_device != SND_DEVICE_NONE &&
++             uc->in_snd_device != SND_DEVICE_IN_TALKMAN_QUAD_REC))
++            return original;
++    }
++    if (talkman_quad_failed || !platform_talkman_cal_ready(adev->platform)) {
++        ALOGW("Talkman quad unavailable (sticky=%d), using stereo", talkman_quad_failed);
++        return original;
++    }
++    return SND_DEVICE_IN_TALKMAN_QUAD_REC;
++}
++#endif
++
+ int select_devices_with_force_switch(struct audio_device *adev,
+                                      audio_usecase_t uc_id,
+                                      bool force_switch)
+@@ -1766,6 +1809,10 @@ int select_devices_with_force_switch(struct audio_device *adev,
+                 in_snd_device = platform_get_input_snd_device(adev->platform,
+                                                               priority_in,
+                                                               out_device);
++#ifdef TALKMAN_WINDOWS_ACDB
++                if (!voip_in && priority_in == usecase->stream.in)
++                    in_snd_device = talkman_quad_device(adev, priority_in, in_snd_device);
++#endif
+             }
+         }
+     }
+@@ -1971,6 +2018,9 @@ int start_input_stream(struct stream_in *in)
+     struct audio_usecase *uc_info;
+     struct audio_device *adev = in->dev;
+ 
++#ifdef TALKMAN_WINDOWS_ACDB
++    in->quad_first_read = false;
++#endif
+     ALOGV("%s: enter: usecase(%d)", __func__, in->usecase);
+ 
+     if (audio_extn_tfa_98xx_is_supported() && !audio_ssr_status(adev))
+@@ -2013,6 +2063,18 @@ int start_input_stream(struct stream_in *in)
+ 
+     select_devices(adev, in->usecase);
+ 
++#ifdef TALKMAN_WINDOWS_ACDB
++    in->quad_first_read = uc_info->in_snd_device == SND_DEVICE_IN_TALKMAN_QUAD_REC;
++    if (in->quad_raw) {
++        /* NOT 1:1 with Windows. Reopen the ordinary stereo S16 PCM on
++         * failure, including when packed 24-bit itself was rejected. */
++        in->config.channels = in->quad_first_read ? 4 : 2;
++        in->config.format = in->quad_first_read && in->format == AUDIO_FORMAT_PCM_24_BIT_PACKED
++                            ? PCM_FORMAT_S24_3LE : PCM_FORMAT_S16_LE;
++        if (!in->quad_first_read)
++            ALOGW("Talkman raw fallback: stereo S16 duplicated to four channels");
++    }
++#endif
+     if (in->usecase == USECASE_AUDIO_RECORD_MMAP) {
+         if (in->pcm == NULL || !pcm_is_ready(in->pcm)) {
+             ALOGE("%s: pcm stream not ready", __func__);
+@@ -2041,7 +2103,7 @@ int start_input_stream(struct stream_in *in)
+             in->pcm = pcm_open(adev->snd_card, in->pcm_device_id,
+                                flags, &in->config);
+             if (in->pcm == NULL || !pcm_is_ready(in->pcm)) {
+-                ALOGE("%s: %s", __func__, pcm_get_error(in->pcm));
++                ALOGE("%s: %s", __func__, in->pcm ? pcm_get_error(in->pcm) : "pcm_open NULL");
+                 if (in->pcm != NULL) {
+                     pcm_close(in->pcm);
+                     in->pcm = NULL;
+@@ -4249,7 +4311,7 @@ static int in_set_format(struct audio_stream *stream __unused, audio_format_t fo
+     return -ENOSYS;
+ }
+ 
+-static int in_standby(struct audio_stream *stream)
++static int in_standby_l(struct audio_stream *stream)
+ {
+     struct stream_in *in = (struct stream_in *)stream;
+     struct audio_device *adev = in->dev;
+@@ -4258,8 +4320,6 @@ static int in_standby(struct audio_stream *stream)
+ 
+     ALOGV("%s: enter", __func__);
+ 
+-    lock_input_stream(in);
+-
+     if (!in->standby && (in->flags & AUDIO_INPUT_FLAG_HW_HOTWORD)) {
+         ALOGV("%s: sound trigger pcm stop lab", __func__);
+         audio_extn_sound_trigger_stop_lab(in);
+@@ -4298,11 +4358,19 @@ static int in_standby(struct audio_stream *stream)
+ 
+         pthread_mutex_unlock(&adev->lock);
+     }
+-    pthread_mutex_unlock(&in->lock);
+     ALOGV("%s: exit:  status(%d)", __func__, status);
+     return status;
+ }
+ 
++static int in_standby(struct audio_stream *stream)
++{
++    struct stream_in *in = (struct stream_in *)stream;
++    lock_input_stream(in);
++    int status = in_standby_l(stream);
++    pthread_mutex_unlock(&in->lock);
++    return status;
++}
++
+ static int in_dump(const struct audio_stream *stream, int fd)
+ {
+     struct stream_in *in = (struct stream_in *)stream;
+@@ -4354,6 +4422,14 @@ static int in_set_parameters(struct audio_stream *stream, const char *kvpairs)
+         /* no audio source uses val == 0 */
+         if ((in->source != val) && (val != 0)) {
+             in->source = val;
++#ifdef TALKMAN_WINDOWS_ACDB
++            /* A source change need not include a new routing parameter. */
++            if (!in->standby) {
++                struct audio_usecase *uc = get_usecase_from_list(adev, in->usecase);
++                if (uc && uc->in_snd_device == SND_DEVICE_IN_TALKMAN_QUAD_REC)
++                    select_devices(adev, in->usecase);
++            }
++#endif
+         }
+     }
+ 
+@@ -4495,6 +4571,26 @@ static void in_snd_mon_cb(void * stream, struct str_parms * parms)
+     return;
+ }
+ 
++#ifdef TALKMAN_WINDOWS_ACDB
++/* NOT 1:1 with Windows. Preserve the client's frame size and duration.
++ * Expand backwards so unread S16 pairs are never overwritten. */
++static void talkman_expand_stereo(uint8_t *buffer, size_t frames, size_t frame_size)
++{
++    while (frames) {
++        uint8_t pair[4];
++        --frames;
++        memcpy(pair, buffer + frames * sizeof(pair), sizeof(pair));
++        uint8_t *dst = buffer + frames * frame_size;
++        for (int i = 0; i < 4; i++) {
++            if (frame_size == 12)
++                *dst++ = 0;
++            *dst++ = pair[(i % 2) * 2];
++            *dst++ = pair[(i % 2) * 2 + 1];
++        }
++    }
++}
++#endif
++
+ static ssize_t in_read(struct audio_stream_in *stream, void *buffer,
+                        size_t bytes)
+ {
+@@ -4507,6 +4603,14 @@ static ssize_t in_read(struct audio_stream_in *stream, void *buffer,
+     lock_input_stream(in);
+     const size_t frame_size = audio_stream_in_frame_size(stream);
+     const size_t frames = bytes / frame_size;
++    size_t pcm_bytes = bytes;
++#ifdef TALKMAN_WINDOWS_ACDB
++    bool retried = false;
++    if (in->quad_raw && bytes % frame_size) {
++        pthread_mutex_unlock(&in->lock);
++        return -EINVAL;
++    }
++#endif
+ 
+     if (in->flags & AUDIO_INPUT_FLAG_HW_HOTWORD) {
+         ALOGVV(" %s: reading on st session bytes=%zu", __func__, bytes);
+@@ -4521,6 +4625,9 @@ static ssize_t in_read(struct audio_stream_in *stream, void *buffer,
+         goto exit;
+     }
+ 
++#ifdef TALKMAN_WINDOWS_ACDB
++retry:
++#endif
+     if (in->standby) {
+         const int64_t startNs = systemTime(SYSTEM_TIME_MONOTONIC);
+ 
+@@ -4541,7 +4648,11 @@ static ssize_t in_read(struct audio_stream_in *stream, void *buffer,
+     error_code = ERROR_CODE_READ;
+ 
+     //what's the duration requested by the client?
+-    long ns = pcm_bytes_to_frames(in->pcm, bytes)*1000000000LL/
++#ifdef TALKMAN_WINDOWS_ACDB
++    if (in->quad_raw && in->config.channels == 2)
++        pcm_bytes = frames * 4;
++#endif
++    long ns = pcm_bytes_to_frames(in->pcm, pcm_bytes)*1000000000LL/
+                                                 in->config.rate;
+     request_in_focus(in, ns);
+ 
+@@ -4550,12 +4661,21 @@ static ssize_t in_read(struct audio_stream_in *stream, void *buffer,
+         if (use_mmap) {
+             ret = pcm_mmap_read(in->pcm, buffer, bytes);
+         } else {
+-            ret = pcm_read(in->pcm, buffer, bytes);
++            ret = pcm_read(in->pcm, buffer, pcm_bytes);
+         }
+         if (ret < 0) {
+             ALOGE("Failed to read w/err %s", strerror(errno));
+-            ret = -errno;
++#ifdef TALKMAN_WINDOWS_ACDB
++            if (in->quad_first_read || retried)
++                ret = -EIO;
++            else
++#endif
++                ret = -errno;
+         }
++#ifdef TALKMAN_WINDOWS_ACDB
++        if (!ret && in->quad_raw && in->config.channels == 2)
++            talkman_expand_stereo(buffer, frames, frame_size);
++#endif
+         if (!ret && bytes > 0 && (in->format == AUDIO_FORMAT_PCM_8_24_BIT)) {
+             if (bytes % 4 == 0) {
+                 /* data from DSP comes in 24_8 format, convert it to 8_24 */
+@@ -4586,6 +4706,31 @@ static ssize_t in_read(struct audio_stream_in *stream, void *buffer,
+     }
+ 
+ exit:
++#ifdef TALKMAN_WINDOWS_ACDB
++    if (in->quad_first_read && (ret || bytes)) {
++        in->quad_first_read = false;
++        if (ret && !retried) {
++            pthread_mutex_lock(&adev->lock);
++            talkman_quad_failed = true;
++            pthread_mutex_unlock(&adev->lock);
++            ALOGE("Talkman quad %s failed (%d), sticky stereo retry",
++                  in->standby ? "open/prepare" : "first read", ret);
++            /* start_input_stream already unwound failed opens. */
++            if (!in->standby)
++                in_standby_l(&in->stream.common);
++            retried = true;
++            goto retry;
++        }
++        if (!ret)
++            ALOGI("Talkman quad first read OK: ACDB 19, TX=4, PCM=%u", in->config.channels);
++    }
++    if (retried && ret) {
++        ALOGE("Talkman stereo retry failed (%d)", ret);
++        in_standby_l(&in->stream.common);
++        pthread_mutex_unlock(&in->lock);
++        return ret;
++    }
++#endif
+     pthread_mutex_unlock(&in->lock);
+ 
+     if (ret != 0) {
+@@ -4702,6 +4847,21 @@ static int add_remove_audio_effect(const struct audio_stream *stream,
+ 
+     lock_input_stream(in);
+     pthread_mutex_lock(&in->dev->lock);
++#ifdef TALKMAN_WINDOWS_ACDB
++    /* AEC on these sources is normally ignored by the HAL. Track it
++     * solely to disqualify an opt-in trial, without enabling HW AEC. */
++    if (adev->mode != AUDIO_MODE_IN_COMMUNICATION &&
++        (in->source == AUDIO_SOURCE_MIC || in->source == AUDIO_SOURCE_CAMCORDER ||
++         in->source == AUDIO_SOURCE_UNPROCESSED) &&
++        !memcmp(&desc.type, FX_IID_AEC, sizeof(effect_uuid_t)) &&
++        (in->quad_raw || !list_empty(&in->aec_list) ||
++         talkman_quad_enabled("persist.vendor.audio.talkman.quad_rec"))) {
++        in_update_effect_list(enable, effect, &in->aec_list);
++        if (!in->standby)
++            select_devices(adev, in->usecase);
++        goto exit;
++    }
++#endif
+     if ((in->source == AUDIO_SOURCE_VOICE_COMMUNICATION ||
+             in->source == AUDIO_SOURCE_VOICE_RECOGNITION ||
+             adev->mode == AUDIO_MODE_IN_COMMUNICATION) &&
+@@ -6102,6 +6262,9 @@ static int adev_open_input_stream(struct audio_hw_device *dev,
+     in->mmap_shared_memory_fd = -1; // not open
+     list_init(&in->aec_list);
+     list_init(&in->ns_list);
++#ifdef TALKMAN_WINDOWS_ACDB
++    in->quad_raw = talkman_raw_request(in, config);
++#endif
+ 
+     ALOGV("%s: source %d, config->channel_mask %#x", __func__, source, config->channel_mask);
+     if (source == AUDIO_SOURCE_VOICE_UPLINK ||
+@@ -6151,7 +6314,11 @@ static int adev_open_input_stream(struct audio_hw_device *dev,
+         if (!is_supported_24bits_audiosource(source)) {
+             config->format = AUDIO_FORMAT_PCM_16_BIT;
+             ret_error = true;
+-        } else if (config->format != AUDIO_FORMAT_PCM_8_24_BIT) {
++        } else if (config->format != AUDIO_FORMAT_PCM_8_24_BIT
++#ifdef TALKMAN_WINDOWS_ACDB
++                   && !in->quad_raw
++#endif
++                  ) {
+             config->format = AUDIO_FORMAT_PCM_8_24_BIT;
+             ret_error = true;
+         }
+@@ -6266,6 +6433,10 @@ static int adev_open_input_stream(struct audio_hw_device *dev,
+         }
+         if (config->format == AUDIO_FORMAT_PCM_8_24_BIT)
+             in->config.format = PCM_FORMAT_S24_LE;
++#ifdef TALKMAN_WINDOWS_ACDB
++        if (in->quad_raw && config->format == AUDIO_FORMAT_PCM_24_BIT_PACKED)
++            in->config.format = PCM_FORMAT_S24_3LE;
++#endif
+     }
+ 
+     in->config.channels = channel_count;
+diff --git a/hal/audio_hw.h b/hal/audio_hw.h
+index 8450be2..07f4fb1 100644
+--- a/hal/audio_hw.h
++++ b/hal/audio_hw.h
+@@ -324,6 +324,10 @@ struct stream_in {
+     error_log_t *error_log;
+ 
+     simple_stats_t start_latency_ms;
++#ifdef TALKMAN_WINDOWS_ACDB
++    bool quad_raw;
++    bool quad_first_read;
++#endif
+ };
+ 
+ typedef enum usecase_type_t {
+diff --git a/hal/msm8974/platform.c b/hal/msm8974/platform.c
+index bfd4229..847f2cb 100644
+--- a/hal/msm8974/platform.c
++++ b/hal/msm8974/platform.c
+@@ -36,6 +36,9 @@
+ #endif
+ 
+ #include "maxxaudio.h"
++#ifdef TALKMAN_WINDOWS_ACDB
++#include "talkman_speaker.h"
++#endif
+ #include <resolv.h>
+ 
+ #define MIXER_XML_DEFAULT_PATH "mixer_paths.xml"
+@@ -463,6 +466,9 @@ static const char * const device_table[SND_DEVICE_MAX] = {
+ 
+     [SND_DEVICE_IN_THREE_MIC] = "three-mic",
+     [SND_DEVICE_IN_QUAD_MIC] = "quad-mic",
++#ifdef TALKMAN_WINDOWS_ACDB
++    [SND_DEVICE_IN_TALKMAN_QUAD_REC] = "talkman-quad-rec",
++#endif
+     [SND_DEVICE_IN_CAPTURE_VI_FEEDBACK] = "vi-feedback",
+     [SND_DEVICE_IN_HANDSET_TMIC] = "three-mic",
+     [SND_DEVICE_IN_HANDSET_QMIC] = "quad-mic",
+@@ -614,6 +620,9 @@ static int acdb_device_table[SND_DEVICE_MAX] = {
+     [SND_DEVICE_IN_USB_HEADSET_MIC_AEC] = 44,
+     [SND_DEVICE_IN_THREE_MIC] = 46,
+     [SND_DEVICE_IN_QUAD_MIC] = 46,
++#ifdef TALKMAN_WINDOWS_ACDB
++    [SND_DEVICE_IN_TALKMAN_QUAD_REC] = 19,
++#endif
+     [SND_DEVICE_IN_CAPTURE_VI_FEEDBACK] = 102,
+     [SND_DEVICE_IN_HANDSET_TMIC] = 125,
+     [SND_DEVICE_IN_HANDSET_QMIC] = 125,
+@@ -752,6 +761,9 @@ static const struct name_to_index snd_device_name_index[SND_DEVICE_MAX] = {
+ 
+     {TO_NAME_INDEX(SND_DEVICE_IN_THREE_MIC)},
+     {TO_NAME_INDEX(SND_DEVICE_IN_QUAD_MIC)},
++#ifdef TALKMAN_WINDOWS_ACDB
++    {TO_NAME_INDEX(SND_DEVICE_IN_TALKMAN_QUAD_REC)},
++#endif
+     {TO_NAME_INDEX(SND_DEVICE_IN_CAPTURE_VI_FEEDBACK)},
+     {TO_NAME_INDEX(SND_DEVICE_IN_HANDSET_TMIC)},
+     {TO_NAME_INDEX(SND_DEVICE_IN_HANDSET_QMIC)},
+@@ -1588,6 +1600,9 @@ static void set_platform_defaults(struct platform_data * my_data)
+     hw_interface_table[SND_DEVICE_IN_VOICE_RX] = strdup("AFE_PCM_TX");
+     hw_interface_table[SND_DEVICE_IN_THREE_MIC] = strdup("SLIMBUS_0_TX");
+     hw_interface_table[SND_DEVICE_IN_QUAD_MIC] = strdup("SLIMBUS_0_TX");
++#ifdef TALKMAN_WINDOWS_ACDB
++    hw_interface_table[SND_DEVICE_IN_TALKMAN_QUAD_REC] = strdup("SLIMBUS_0_TX");
++#endif
+     hw_interface_table[SND_DEVICE_IN_HANDSET_TMIC] = strdup("SLIMBUS_0_TX");
+     hw_interface_table[SND_DEVICE_IN_HANDSET_QMIC] = strdup("SLIMBUS_0_TX");
+     hw_interface_table[SND_DEVICE_IN_HANDSET_TMIC_AEC] = strdup("SLIMBUS_0_TX");
+@@ -2473,10 +2488,8 @@ int platform_get_snd_device_acdb_id(snd_device_t snd_device)
+     /* Opt-in: Windows 10 Mobile calibrates the loudspeaker (Quaternary MI2S)
+      * with ACDB 70; the default stays 14. Media speaker only, the voice call
+      * speaker keeps its calibrated RX/TX pair. */
+-    if (snd_device == SND_DEVICE_OUT_SPEAKER &&
+-            property_get_bool("persist.vendor.audio.talkman.spk_windows_cal",
+-                              false))
+-        return 70;
++    if (talkman_speaker_use_windows_acdb(snd_device == SND_DEVICE_OUT_SPEAKER))
++        return TALKMAN_SPK_ACDB_WINDOWS;
+ #endif
+ 
+     if (operator_specific_device_table[snd_device] != NULL)
+@@ -2519,6 +2532,14 @@ static int platform_get_backend_index(snd_device_t snd_device)
+     return port;
+ }
+ 
++#ifdef TALKMAN_WINDOWS_ACDB
++bool platform_talkman_cal_ready(void *platform)
++{
++    struct platform_data *my_data = platform;
++    return my_data->windows_acdb && my_data->windows_send_audio;
++}
++#endif
++
+ int platform_send_audio_calibration(void *platform, snd_device_t snd_device)
+ {
+     struct platform_data *my_data = (struct platform_data *)platform;
+@@ -4849,6 +4870,17 @@ bool platform_check_and_set_capture_backend_cfg(struct audio_device* adev,
+             if (backend_cfg.format == AUDIO_FORMAT_PCM_8_24_BIT ||
+                 backend_cfg.format == AUDIO_FORMAT_PCM_24_BIT_PACKED)
+                 backend_cfg.bit_width = 24;
++            /* NOT 1:1 with Windows. SLIM uses 24 in 32 even for packed
++             * sessions. The device path sets SLIM_0_TX Channels separately. */
++            if (snd_device == SND_DEVICE_IN_TALKMAN_QUAD_REC) {
++                backend_cfg.channels = 4;
++                backend_cfg.bit_width = 24;
++                backend_cfg.format = AUDIO_FORMAT_PCM_8_24_BIT;
++            } else if (usecase->stream.in->quad_raw) {
++                backend_cfg.channels = 2;
++                backend_cfg.bit_width = 16;
++                backend_cfg.format = AUDIO_FORMAT_PCM_16_BIT;
++            }
+         }
+ #endif
+     } else {
+diff --git a/hal/msm8974/platform.h b/hal/msm8974/platform.h
+index 61f6ebe..3807b0d 100644
+--- a/hal/msm8974/platform.h
++++ b/hal/msm8974/platform.h
+@@ -194,6 +194,9 @@ enum {
+     SND_DEVICE_IN_SPEAKER_QMIC_NS,
+     SND_DEVICE_IN_SPEAKER_QMIC_AEC_NS,
+     SND_DEVICE_IN_VOICE_HEARING_AID,
++#ifdef TALKMAN_WINDOWS_ACDB
++    SND_DEVICE_IN_TALKMAN_QUAD_REC,
++#endif
+     SND_DEVICE_IN_END,
+ 
+     SND_DEVICE_MAX = SND_DEVICE_IN_END,
+diff --git a/hal/platform_api.h b/hal/platform_api.h
+index 008e9a6..cf3af77 100644
+--- a/hal/platform_api.h
++++ b/hal/platform_api.h
+@@ -76,6 +76,9 @@ int platform_set_effect_config_data(snd_device_t snd_device,
+ int platform_get_effect_config_data(snd_device_t snd_device,
+                                       struct audio_effect_config *effect_config,
+                                       effect_type_t effect_type);
++#ifdef TALKMAN_WINDOWS_ACDB
++bool platform_talkman_cal_ready(void *platform);
++#endif
+ int platform_send_audio_calibration(void *platform, snd_device_t snd_device);
+ int platform_send_audio_calibration_v2(void *platform, struct audio_usecase *usecase,
+                                        int app_type, int sample_rate);
+diff --git a/hal/tests/run.sh b/hal/tests/run.sh
+new file mode 100644
+index 0000000..e6f78bb
+--- /dev/null
++++ b/hal/tests/run.sh
+@@ -0,0 +1,16 @@
++#!/bin/sh
++# Host tests for audio-hal/hal/audio_extn/talkman_speaker.c with ASan + UBSan.
++# Writes build output strictly under /tmp.
++set -eu
++here=$(cd "$(dirname "$0")" && pwd)
++cc=${CC:-gcc}
++out=$(mktemp -d)
++trap 'rm -rf "$out"' EXIT
++
++$cc -std=c11 -Wall -Wextra -Werror -g \
++    -fsanitize=address,undefined -fno-sanitize-recover=all \
++    -I"$here/stubs" -I"$here/../audio_extn" \
++    "$here/../audio_extn/talkman_speaker.c" "$here/test_talkman_speaker.c" \
++    -o "$out/test_talkman_speaker"
++
++"$out/test_talkman_speaker"
+diff --git a/hal/tests/stubs/audio_route/audio_route.h b/hal/tests/stubs/audio_route/audio_route.h
+new file mode 100644
+index 0000000..03fa078
+--- /dev/null
++++ b/hal/tests/stubs/audio_route/audio_route.h
+@@ -0,0 +1,9 @@
++#ifndef STUB_AUDIO_ROUTE_H
++#define STUB_AUDIO_ROUTE_H
++
++struct audio_route;
++
++int audio_route_apply_and_update_path(struct audio_route *ar, const char *name);
++int audio_route_reset_and_update_path(struct audio_route *ar, const char *name);
++
++#endif
+diff --git a/hal/tests/stubs/cutils/properties.h b/hal/tests/stubs/cutils/properties.h
+new file mode 100644
+index 0000000..609b1a3
+--- /dev/null
++++ b/hal/tests/stubs/cutils/properties.h
+@@ -0,0 +1,10 @@
++#ifndef STUB_CUTILS_PROPERTIES_H
++#define STUB_CUTILS_PROPERTIES_H
++
++#include <stdbool.h>
++#include <stdint.h>
++
++bool property_get_bool(const char *key, bool default_value);
++int32_t property_get_int32(const char *key, int32_t default_value);
++
++#endif
+diff --git a/hal/tests/stubs/log/log.h b/hal/tests/stubs/log/log.h
+new file mode 100644
+index 0000000..26f5a30
+--- /dev/null
++++ b/hal/tests/stubs/log/log.h
+@@ -0,0 +1,12 @@
++#ifndef STUB_LOG_LOG_H
++#define STUB_LOG_LOG_H
++
++void fake_log_record(char level, const char *fmt, ...);
++
++#define ALOGI(...) fake_log_record('I', __VA_ARGS__)
++#define ALOGW(...) fake_log_record('W', __VA_ARGS__)
++#define ALOGE(...) fake_log_record('E', __VA_ARGS__)
++#define ALOGD(...) fake_log_record('D', __VA_ARGS__)
++#define ALOGV(...) fake_log_record('V', __VA_ARGS__)
++
++#endif
+diff --git a/hal/tests/stubs/tinyalsa/asoundlib.h b/hal/tests/stubs/tinyalsa/asoundlib.h
+new file mode 100644
+index 0000000..19d6cbe
+--- /dev/null
++++ b/hal/tests/stubs/tinyalsa/asoundlib.h
+@@ -0,0 +1,10 @@
++#ifndef STUB_TINYALSA_ASOUNDLIB_H
++#define STUB_TINYALSA_ASOUNDLIB_H
++
++struct mixer;
++struct mixer_ctl;
++
++struct mixer_ctl *mixer_get_ctl_by_name(struct mixer *mixer, const char *name);
++int mixer_ctl_set_enum_by_string(struct mixer_ctl *ctl, const char *string);
++
++#endif
+diff --git a/hal/tests/test_talkman_speaker.c b/hal/tests/test_talkman_speaker.c
+new file mode 100644
+index 0000000..8e38e5a
+--- /dev/null
++++ b/hal/tests/test_talkman_speaker.c
+@@ -0,0 +1,491 @@
++/*
++ * Host unit tests for the real audio-hal/hal/audio_extn/talkman_speaker.c.
++ *
++ * Compiles talkman_speaker.c unmodified against minimal platform stubs for
++ * libcutils properties, liblog, tinyalsa mixer, and libaudioroute.
++ *
++ * Verifies:
++ * - Complete property matrix: spk_windows x spk_windows_guard x
++ *   spk_windows_cal x spk_pga (including Android property parsing edge cases)
++ * - Precedence between master switch spk_windows and legacy spk_windows_cal /
++ *   spk_pga options
++ * - Voice calls never affected (ACDB, mixer controls, gain)
++ * - Turning spk_windows off restores everything at the next stream start
++ * - Reverse safety teardown order (PGA -> Battery Guard -> Profile)
++ * - Failing cases: missing mixer controls on older kernel (log once, ignore
++ *   profile/guard AND gain increase), missing guard control only, and kernel
++ *   refusal (-EPERM when limiter disabled)
++ * - Multi-device refcounting across concurrent speaker devices
++ */
++
++#include <assert.h>
++#include <errno.h>
++#include <stdarg.h>
++#include <stdbool.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++#include <audio_route/audio_route.h>
++#include <cutils/properties.h>
++#include <log/log.h>
++#include <tinyalsa/asoundlib.h>
++
++#include "talkman_speaker.h"
++
++/* ---- Fake Android property store (faithful libcutils parsing) ---- */
++
++struct fake_prop {
++    const char *key;
++    const char *val;
++};
++
++static struct fake_prop g_props[16];
++static int g_prop_count = 0;
++
++static void props_clear(void)
++{
++    g_prop_count = 0;
++}
++
++static void prop_set(const char *key, const char *val)
++{
++    int i;
++    for (i = 0; i < g_prop_count; i++) {
++        if (strcmp(g_props[i].key, key) == 0) {
++            g_props[i].val = val;
++            return;
++        }
++    }
++    assert(g_prop_count < 16);
++    g_props[g_prop_count].key = key;
++    g_props[g_prop_count].val = val;
++    g_prop_count++;
++}
++
++static const char *prop_find(const char *key)
++{
++    int i;
++    for (i = 0; i < g_prop_count; i++) {
++        if (strcmp(g_props[i].key, key) == 0)
++            return g_props[i].val;
++    }
++    return NULL;
++}
++
++/* Matches AOSP system/core/libcutils/properties.cpp property_get_bool() */
++bool property_get_bool(const char *key, bool default_value)
++{
++    const char *v = prop_find(key);
++    if (!v || v[0] == '\0')
++        return default_value;
++    if (!strcmp(v, "1") || !strcmp(v, "y") || !strcmp(v, "yes") ||
++        !strcmp(v, "on") || !strcmp(v, "true"))
++        return true;
++    if (!strcmp(v, "0") || !strcmp(v, "n") || !strcmp(v, "no") ||
++        !strcmp(v, "off") || !strcmp(v, "false"))
++        return false;
++    return default_value;
++}
++
++/* Matches AOSP property_get_int32() */
++int32_t property_get_int32(const char *key, int32_t default_value)
++{
++    const char *v = prop_find(key);
++    char *end = NULL;
++    long n;
++    if (!v || v[0] == '\0')
++        return default_value;
++    errno = 0;
++    n = strtol(v, &end, 0);
++    if (errno != 0 || end == v || *end != '\0')
++        return default_value;
++    return (int32_t)n;
++}
++
++/* ---- Fake logging, tinyalsa mixer, and audio_route ---- */
++
++static int g_warn_count = 0;
++static int g_info_count = 0;
++
++void fake_log_record(char level, const char *fmt, ...)
++{
++    va_list ap;
++    va_start(ap, fmt);
++    va_end(ap);
++    (void)fmt;
++    if (level == 'W')
++        g_warn_count++;
++    else if (level == 'I')
++        g_info_count++;
++}
++
++struct mixer_ctl {
++    const char *name;
++    bool present;
++    int fail_on_err;
++    char state[16];
++    int set_calls;
++};
++
++struct mixer {
++    struct mixer_ctl profile;
++    struct mixer_ctl guard;
++    int lookup_calls;
++};
++
++struct audio_route {
++    char applied_path[64];
++    int apply_calls;
++    int reset_calls;
++};
++
++enum op_kind {
++    OP_NONE = 0,
++    OP_PROFILE_ON,
++    OP_PROFILE_OFF,
++    OP_GUARD_ON,
++    OP_GUARD_OFF,
++    OP_PGA_APPLY,
++    OP_PGA_RESET,
++};
++
++static enum op_kind g_ops[32];
++static int g_op_count = 0;
++
++static void record_op(enum op_kind op)
++{
++    if (g_op_count < 32)
++        g_ops[g_op_count++] = op;
++}
++
++struct mixer_ctl *mixer_get_ctl_by_name(struct mixer *mixer, const char *name)
++{
++    mixer->lookup_calls++;
++    if (strcmp(name, TALKMAN_SPK_CTL_WINDOWS_PROFILE) == 0)
++        return mixer->profile.present ? &mixer->profile : NULL;
++    if (strcmp(name, TALKMAN_SPK_CTL_WINDOWS_GUARD) == 0)
++        return mixer->guard.present ? &mixer->guard : NULL;
++    return NULL;
++}
++
++int mixer_ctl_set_enum_by_string(struct mixer_ctl *ctl, const char *string)
++{
++    ctl->set_calls++;
++    if (strcmp(string, "On") == 0 && ctl->fail_on_err != 0)
++        return ctl->fail_on_err;
++    snprintf(ctl->state, sizeof(ctl->state), "%s", string);
++    if (strcmp(ctl->name, TALKMAN_SPK_CTL_WINDOWS_PROFILE) == 0)
++        record_op(strcmp(string, "On") == 0 ? OP_PROFILE_ON : OP_PROFILE_OFF);
++    else if (strcmp(ctl->name, TALKMAN_SPK_CTL_WINDOWS_GUARD) == 0)
++        record_op(strcmp(string, "On") == 0 ? OP_GUARD_ON : OP_GUARD_OFF);
++    return 0;
++}
++
++int audio_route_apply_and_update_path(struct audio_route *ar, const char *name)
++{
++    ar->apply_calls++;
++    snprintf(ar->applied_path, sizeof(ar->applied_path), "%s", name);
++    record_op(OP_PGA_APPLY);
++    return 0;
++}
++
++int audio_route_reset_and_update_path(struct audio_route *ar, const char *name)
++{
++    ar->reset_calls++;
++    assert(strcmp(ar->applied_path, name) == 0);
++    ar->applied_path[0] = '\0';
++    record_op(OP_PGA_RESET);
++    return 0;
++}
++
++enum {
++    TEST_SND_OUT_HANDSET = 1,
++    TEST_SND_OUT_SPEAKER = 2,
++    TEST_SND_OUT_SPEAKER_SAFE = 4,
++    TEST_SND_OUT_VOICE_SPEAKER = 12,
++    TEST_SND_OUT_VOICE_SPEAKER_PROTECTED = 32,
++    TEST_SND_OUT_VOICE_SPEAKER_HFP = 33,
++    TEST_SND_OUT_END = 47,
++    TEST_SND_IN_SPEAKER_MIC = 56,
++};
++
++static void env_reset(struct mixer *m, struct audio_route *ar,
++                      bool has_profile, bool has_guard)
++{
++    memset(m, 0, sizeof(*m));
++    memset(ar, 0, sizeof(*ar));
++    m->profile.name = TALKMAN_SPK_CTL_WINDOWS_PROFILE;
++    m->profile.present = has_profile;
++    snprintf(m->profile.state, sizeof(m->profile.state), "Off");
++    m->guard.name = TALKMAN_SPK_CTL_WINDOWS_GUARD;
++    m->guard.present = has_guard;
++    snprintf(m->guard.state, sizeof(m->guard.state), "Off");
++    g_warn_count = 0;
++    g_info_count = 0;
++    g_op_count = 0;
++    props_clear();
++    talkman_speaker_reset_state();
++}
++
++/* ---- Tests ---- */
++
++static void test_full_property_matrix(void)
++{
++    const char *pga_vals[] = { "", "0", "-1", "18", "19", "20", "21", "22", "23", "bad" };
++    int win, guard, cal;
++    size_t pi;
++
++    for (win = 0; win <= 1; win++) {
++        for (guard = 0; guard <= 1; guard++) {
++            for (cal = 0; cal <= 1; cal++) {
++                for (pi = 0; pi < sizeof(pga_vals) / sizeof(pga_vals[0]); pi++) {
++                    struct mixer m;
++                    struct audio_route ar;
++                    bool expect_acdb70 = (win == 1) || (cal == 1);
++                    bool expect_profile = (win == 1);
++                    bool expect_guard = (win == 1) && (guard == 1);
++                    int pga_num = atoi(pga_vals[pi]);
++                    bool expect_pga = (pga_num >= 19 && pga_num <= 22);
++                    char expect_path[32] = "";
++
++                    env_reset(&m, &ar, true, true);
++                    if (win) prop_set(TALKMAN_SPK_PROP_WINDOWS, "true");
++                    else prop_set(TALKMAN_SPK_PROP_WINDOWS, "false");
++                    if (guard) prop_set(TALKMAN_SPK_PROP_WINDOWS_GUARD, "true");
++                    else prop_set(TALKMAN_SPK_PROP_WINDOWS_GUARD, "false");
++                    if (cal) prop_set(TALKMAN_SPK_PROP_WINDOWS_CAL, "true");
++                    else prop_set(TALKMAN_SPK_PROP_WINDOWS_CAL, "false");
++                    if (pga_vals[pi][0] != '\0')
++                        prop_set(TALKMAN_SPK_PROP_PGA, pga_vals[pi]);
++
++                    /* Media speaker ACDB decision */
++                    assert(talkman_speaker_use_windows_acdb(true) == expect_acdb70);
++                    /* Non-media / voice speaker NEVER gets ACDB 70 */
++                    assert(talkman_speaker_use_windows_acdb(false) == false);
++
++                    /* Enable media speaker */
++                    talkman_speaker_apply(&m, &ar, TEST_SND_OUT_SPEAKER,
++                                          TEST_SND_OUT_END, "speaker", true);
++
++                    assert(strcmp(m.profile.state, expect_profile ? "On" : "Off") == 0);
++                    assert(strcmp(m.guard.state, expect_guard ? "On" : "Off") == 0);
++                    if (expect_pga) {
++                        snprintf(expect_path, sizeof(expect_path),
++                                 "talkman-spk-pga-%d", pga_num);
++                        assert(strcmp(ar.applied_path, expect_path) == 0);
++                    } else {
++                        assert(ar.applied_path[0] == '\0');
++                    }
++
++                    /* When master switch is off, zero mixer lookups occur */
++                    if (!win)
++                        assert(m.lookup_calls == 0);
++
++                    /* Disable media speaker -> everything cleanly restored */
++                    talkman_speaker_apply(&m, &ar, TEST_SND_OUT_SPEAKER,
++                                          TEST_SND_OUT_END, "speaker", false);
++                    assert(strcmp(m.profile.state, "Off") == 0);
++                    assert(strcmp(m.guard.state, "Off") == 0);
++                    assert(ar.applied_path[0] == '\0');
++                    assert(g_warn_count == 0);
++                }
++            }
++        }
++    }
++    printf("PASS: test_full_property_matrix (80 combinations)\n");
++}
++
++static void test_ordering_and_instant_undo(void)
++{
++    struct mixer m;
++    struct audio_route ar;
++
++    env_reset(&m, &ar, true, true);
++    prop_set(TALKMAN_SPK_PROP_WINDOWS, "true");
++    prop_set(TALKMAN_SPK_PROP_WINDOWS_GUARD, "true");
++    prop_set(TALKMAN_SPK_PROP_PGA, "22");
++
++    talkman_speaker_apply(&m, &ar, TEST_SND_OUT_SPEAKER,
++                          TEST_SND_OUT_END, "speaker", true);
++    /* Safe enable order: Profile -> Guard -> PGA */
++    assert(g_op_count == 3);
++    assert(g_ops[0] == OP_PROFILE_ON);
++    assert(g_ops[1] == OP_GUARD_ON);
++    assert(g_ops[2] == OP_PGA_APPLY);
++
++    /* Now user turns master switch OFF before stream ends */
++    prop_set(TALKMAN_SPK_PROP_WINDOWS, "false");
++    prop_set(TALKMAN_SPK_PROP_PGA, "0");
++
++    /* Stream ends: safe teardown in reverse order: PGA -> Guard -> Profile */
++    g_op_count = 0;
++    talkman_speaker_apply(&m, &ar, TEST_SND_OUT_SPEAKER,
++                          TEST_SND_OUT_END, "speaker", false);
++    assert(g_op_count == 3);
++    assert(g_ops[0] == OP_PGA_RESET);
++    assert(g_ops[1] == OP_GUARD_OFF);
++    assert(g_ops[2] == OP_PROFILE_OFF);
++
++    /* Next stream start (even with spk_windows_guard still true!): all restored */
++    g_op_count = 0;
++    assert(talkman_speaker_use_windows_acdb(true) == false);
++    talkman_speaker_apply(&m, &ar, TEST_SND_OUT_SPEAKER,
++                          TEST_SND_OUT_END, "speaker", true);
++    assert(g_op_count == 0);
++    assert(strcmp(m.profile.state, "Off") == 0);
++    assert(strcmp(m.guard.state, "Off") == 0);
++    assert(ar.applied_path[0] == '\0');
++    talkman_speaker_apply(&m, &ar, TEST_SND_OUT_SPEAKER,
++                          TEST_SND_OUT_END, "speaker", false);
++
++    printf("PASS: test_ordering_and_instant_undo\n");
++}
++
++static void test_voice_and_non_speaker_never_affected(void)
++{
++    struct mixer m;
++    struct audio_route ar;
++
++    env_reset(&m, &ar, true, true);
++    prop_set(TALKMAN_SPK_PROP_WINDOWS, "true");
++    prop_set(TALKMAN_SPK_PROP_WINDOWS_GUARD, "true");
++    prop_set(TALKMAN_SPK_PROP_WINDOWS_CAL, "true");
++    prop_set(TALKMAN_SPK_PROP_PGA, "22");
++
++    assert(talkman_speaker_use_windows_acdb(false) == false);
++
++    talkman_speaker_apply(&m, &ar, TEST_SND_OUT_VOICE_SPEAKER,
++                          TEST_SND_OUT_END, "voice-speaker", true);
++    talkman_speaker_apply(&m, &ar, TEST_SND_OUT_VOICE_SPEAKER_PROTECTED,
++                          TEST_SND_OUT_END, "voice-speaker-protected", true);
++    talkman_speaker_apply(&m, &ar, TEST_SND_OUT_VOICE_SPEAKER_HFP,
++                          TEST_SND_OUT_END, "voice-speaker-hfp", true);
++    talkman_speaker_apply(&m, &ar, TEST_SND_OUT_HANDSET,
++                          TEST_SND_OUT_END, "handset", true);
++    talkman_speaker_apply(&m, &ar, TEST_SND_IN_SPEAKER_MIC,
++                          TEST_SND_OUT_END, "speaker-mic", true);
++
++    assert(m.lookup_calls == 0);
++    assert(m.profile.set_calls == 0);
++    assert(m.guard.set_calls == 0);
++    assert(ar.apply_calls == 0);
++    assert(strcmp(m.profile.state, "Off") == 0);
++    assert(strcmp(m.guard.state, "Off") == 0);
++
++    printf("PASS: test_voice_and_non_speaker_never_affected\n");
++}
++
++static void test_failing_older_kernel_and_refused_limiter(void)
++{
++    struct mixer m;
++    struct audio_route ar;
++
++    /* 1. Older kernel: missing "TAS2552 Windows Profile" -> log ONCE, ignore
++     *    profile, battery guard, AND gain increase (spk_pga=22). */
++    env_reset(&m, &ar, false, false);
++    prop_set(TALKMAN_SPK_PROP_WINDOWS, "true");
++    prop_set(TALKMAN_SPK_PROP_WINDOWS_GUARD, "true");
++    prop_set(TALKMAN_SPK_PROP_PGA, "22");
++
++    /* Stream 1 */
++    talkman_speaker_apply(&m, &ar, TEST_SND_OUT_SPEAKER,
++                          TEST_SND_OUT_END, "speaker", true);
++    assert(g_warn_count == 1);
++    assert(ar.apply_calls == 0);
++    assert(ar.applied_path[0] == '\0');
++    assert(m.profile.set_calls == 0);
++    assert(m.guard.set_calls == 0);
++    talkman_speaker_apply(&m, &ar, TEST_SND_OUT_SPEAKER,
++                          TEST_SND_OUT_END, "speaker", false);
++
++    /* Stream 2: MUST NOT log again (log-once), still ignores gain */
++    talkman_speaker_apply(&m, &ar, TEST_SND_OUT_SPEAKER,
++                          TEST_SND_OUT_END, "speaker", true);
++    assert(g_warn_count == 1);
++    assert(ar.apply_calls == 0);
++    talkman_speaker_apply(&m, &ar, TEST_SND_OUT_SPEAKER,
++                          TEST_SND_OUT_END, "speaker", false);
++
++    /* 2. Partial older kernel: profile exists, battery guard control missing */
++    env_reset(&m, &ar, true, false);
++    prop_set(TALKMAN_SPK_PROP_WINDOWS, "true");
++    prop_set(TALKMAN_SPK_PROP_WINDOWS_GUARD, "true");
++    prop_set(TALKMAN_SPK_PROP_PGA, "20");
++
++    talkman_speaker_apply(&m, &ar, TEST_SND_OUT_SPEAKER,
++                          TEST_SND_OUT_END, "speaker", true);
++    assert(g_warn_count == 1);
++    assert(strcmp(m.profile.state, "On") == 0);
++    assert(strcmp(m.guard.state, "Off") == 0);
++    assert(strcmp(ar.applied_path, "talkman-spk-pga-20") == 0);
++    talkman_speaker_apply(&m, &ar, TEST_SND_OUT_SPEAKER,
++                          TEST_SND_OUT_END, "speaker", false);
++    /* Second stream: still only 1 warning */
++    talkman_speaker_apply(&m, &ar, TEST_SND_OUT_SPEAKER,
++                          TEST_SND_OUT_END, "speaker", true);
++    assert(g_warn_count == 1);
++    talkman_speaker_apply(&m, &ar, TEST_SND_OUT_SPEAKER,
++                          TEST_SND_OUT_END, "speaker", false);
++
++    /* 3. Kernel refuses Windows Profile (-EPERM, e.g. limiter disabled):
++     *    log once, ignore battery guard AND gain increase! */
++    env_reset(&m, &ar, true, true);
++    m.profile.fail_on_err = -EPERM;
++    prop_set(TALKMAN_SPK_PROP_WINDOWS, "true");
++    prop_set(TALKMAN_SPK_PROP_WINDOWS_GUARD, "true");
++    prop_set(TALKMAN_SPK_PROP_PGA, "22");
++
++    talkman_speaker_apply(&m, &ar, TEST_SND_OUT_SPEAKER,
++                          TEST_SND_OUT_END, "speaker", true);
++    assert(g_warn_count == 1);
++    assert(strcmp(m.profile.state, "Off") == 0);
++    assert(strcmp(m.guard.state, "Off") == 0);
++    assert(ar.apply_calls == 0);
++    talkman_speaker_apply(&m, &ar, TEST_SND_OUT_SPEAKER,
++                          TEST_SND_OUT_END, "speaker", false);
++
++    printf("PASS: test_failing_older_kernel_and_refused_limiter\n");
++}
++
++static void test_concurrent_speaker_devices_refcount(void)
++{
++    struct mixer m;
++    struct audio_route ar;
++
++    env_reset(&m, &ar, true, true);
++    prop_set(TALKMAN_SPK_PROP_WINDOWS, "true");
++    prop_set(TALKMAN_SPK_PROP_WINDOWS_GUARD, "true");
++
++    talkman_speaker_apply(&m, &ar, TEST_SND_OUT_SPEAKER,
++                          TEST_SND_OUT_END, "speaker", true);
++    talkman_speaker_apply(&m, &ar, TEST_SND_OUT_SPEAKER_SAFE,
++                          TEST_SND_OUT_END, "speaker-safe", true);
++    assert(strcmp(m.profile.state, "On") == 0);
++    assert(strcmp(m.guard.state, "On") == 0);
++
++    /* Disabling first device keeps controls On until second also disables */
++    talkman_speaker_apply(&m, &ar, TEST_SND_OUT_SPEAKER,
++                          TEST_SND_OUT_END, "speaker", false);
++    assert(strcmp(m.profile.state, "On") == 0);
++    assert(strcmp(m.guard.state, "On") == 0);
++
++    talkman_speaker_apply(&m, &ar, TEST_SND_OUT_SPEAKER_SAFE,
++                          TEST_SND_OUT_END, "speaker-safe", false);
++    assert(strcmp(m.profile.state, "Off") == 0);
++    assert(strcmp(m.guard.state, "Off") == 0);
++
++    printf("PASS: test_concurrent_speaker_devices_refcount\n");
++}
++
++int main(void)
++{
++    test_full_property_matrix();
++    test_ordering_and_instant_undo();
++    test_voice_and_non_speaker_never_affected();
++    test_failing_older_kernel_and_refused_limiter();
++    test_concurrent_speaker_devices_refcount();
++    printf("ALL HAL SPEAKER PROFILE TESTS PASSED\n");
++    return 0;
++}
+-- 
+2.56.1
+

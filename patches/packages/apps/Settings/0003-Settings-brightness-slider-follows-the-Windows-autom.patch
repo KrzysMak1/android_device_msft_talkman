@@ -1,0 +1,110 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: KrzysMak1 <181881039+KrzysMak1@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 14:46:41 +0100
+Subject: [PATCH] Settings: brightness slider follows the Windows automatic
+ brightness position
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Change-Id: I8a02eef36bc18fb490341a832e6650562ca9ad36
+---
+ .../BrightnessLevelPreferenceController.java  | 37 +++++++++++++++++++
+ 1 file changed, 37 insertions(+)
+
+diff --git a/src/com/android/settings/display/BrightnessLevelPreferenceController.java b/src/com/android/settings/display/BrightnessLevelPreferenceController.java
+index de4fe25..116919c 100644
+--- a/src/com/android/settings/display/BrightnessLevelPreferenceController.java
++++ b/src/com/android/settings/display/BrightnessLevelPreferenceController.java
+@@ -17,6 +17,10 @@ import static android.content.Intent.ACTION_SHOW_BRIGHTNESS_DIALOG;
+ 
+ import static com.android.settingslib.display.BrightnessUtils.GAMMA_SPACE_MAX;
+ import static com.android.settingslib.display.BrightnessUtils.GAMMA_SPACE_MIN;
++import static com.android.settingslib.display.BrightnessUtils.WINDOWS_SLIDER_DEFAULT;
++import static com.android.settingslib.display.BrightnessUtils.WINDOWS_SLIDER_MAX;
++import static com.android.settingslib.display.BrightnessUtils.WINDOWS_SLIDER_MIN;
++import static com.android.settingslib.display.BrightnessUtils.convertLinearFloatToWindowsManualPosition;
+ import static com.android.settingslib.display.BrightnessUtils.convertLinearToGammaFloat;
+ 
+ import android.content.ContentResolver;
+@@ -32,6 +36,8 @@ import android.os.Looper;
+ import android.os.PowerManager;
+ import android.os.RemoteException;
+ import android.os.ServiceManager;
++import android.os.UserHandle;
++import android.provider.Settings.Secure;
+ import android.provider.Settings.System;
+ import android.service.vr.IVrManager;
+ import android.text.TextUtils;
+@@ -59,18 +65,23 @@ public class BrightnessLevelPreferenceController extends AbstractPreferenceContr
+     private static final String KEY_BRIGHTNESS = "brightness";
+     private static final Uri BRIGHTNESS_FOR_VR_URI;
+     private static final Uri BRIGHTNESS_ADJ_URI;
++    private static final Uri BRIGHTNESS_MODE_URI;
++    private static final Uri WINDOWS_AUTO_SLIDER_URI;
+ 
+     private final float mMinVrBrightness;
+     private final float mMaxVrBrightness;
+     private final ContentResolver mContentResolver;
+     private final Handler mHandler = new Handler(Looper.getMainLooper());
+     private final DisplayManager mDisplayManager;
++    private final boolean mWindowsBrightnessSliderEnabled;
+ 
+     private Preference mPreference;
+ 
+     static {
+         BRIGHTNESS_FOR_VR_URI = System.getUriFor(System.SCREEN_BRIGHTNESS_FOR_VR);
+         BRIGHTNESS_ADJ_URI = System.getUriFor(System.SCREEN_AUTO_BRIGHTNESS_ADJ);
++        BRIGHTNESS_MODE_URI = System.getUriFor(System.SCREEN_BRIGHTNESS_MODE);
++        WINDOWS_AUTO_SLIDER_URI = Secure.getUriFor(Secure.SCREEN_AUTO_BRIGHTNESS_SLIDER_POSITION);
+     }
+ 
+     private ContentObserver mBrightnessObserver =
+@@ -100,6 +111,8 @@ public class BrightnessLevelPreferenceController extends AbstractPreferenceContr
+     public BrightnessLevelPreferenceController(Context context, Lifecycle lifecycle) {
+         super(context);
+         mDisplayManager = context.getSystemService(DisplayManager.class);
++        mWindowsBrightnessSliderEnabled =
++                mDisplayManager.isWindowsBrightnessSliderEnabled(context.getDisplayId());
+ 
+         if (lifecycle != null) {
+             lifecycle.addObserver(this);
+@@ -138,6 +151,12 @@ public class BrightnessLevelPreferenceController extends AbstractPreferenceContr
+     public void onStart() {
+         mContentResolver.registerContentObserver(BRIGHTNESS_FOR_VR_URI, false, mBrightnessObserver);
+         mContentResolver.registerContentObserver(BRIGHTNESS_ADJ_URI, false, mBrightnessObserver);
++        if (mWindowsBrightnessSliderEnabled) {
++            mContentResolver.registerContentObserver(
++                    BRIGHTNESS_MODE_URI, false, mBrightnessObserver);
++            mContentResolver.registerContentObserver(
++                    WINDOWS_AUTO_SLIDER_URI, false, mBrightnessObserver);
++        }
+         mDisplayManager.registerDisplayListener(mDisplayListener, mHandler,
+                 DisplayManager.EVENT_FLAG_DISPLAY_BRIGHTNESS);
+     }
+@@ -172,6 +191,24 @@ public class BrightnessLevelPreferenceController extends AbstractPreferenceContr
+             value = convertLinearToGammaFloat(System.getFloat(mContentResolver,
+                     System.SCREEN_BRIGHTNESS_FOR_VR_FLOAT, mMaxVrBrightness),
+                     mMinVrBrightness, mMaxVrBrightness);
++        } else if (mWindowsBrightnessSliderEnabled) {
++            final int mode = System.getIntForUser(mContentResolver,
++                    System.SCREEN_BRIGHTNESS_MODE, System.SCREEN_BRIGHTNESS_MODE_MANUAL,
++                    UserHandle.USER_CURRENT);
++            if (mode == System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC) {
++                final int pos = Secure.getIntForUser(mContentResolver,
++                        Secure.SCREEN_AUTO_BRIGHTNESS_SLIDER_POSITION,
++                        WINDOWS_SLIDER_DEFAULT, UserHandle.USER_CURRENT);
++                final int clamped = Math.max(WINDOWS_SLIDER_MIN, Math.min(WINDOWS_SLIDER_MAX, pos));
++                return clamped / (double) WINDOWS_SLIDER_MAX;
++            }
++            final BrightnessInfo info = mContext.getDisplay().getBrightnessInfo();
++            if (info != null) {
++                final int pos = convertLinearFloatToWindowsManualPosition(
++                        info.brightness, info.brightnessMinimum, info.brightnessMaximum);
++                return pos / (double) WINDOWS_SLIDER_MAX;
++            }
++            return 0.0;
+         } else {
+             final BrightnessInfo info = mContext.getDisplay().getBrightnessInfo();
+             if (info != null) {
+-- 
+2.56.1
+

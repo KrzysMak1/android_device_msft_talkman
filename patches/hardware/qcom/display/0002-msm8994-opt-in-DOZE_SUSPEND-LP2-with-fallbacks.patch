@@ -1,0 +1,122 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: KrzysMak1 <181881039+KrzysMak1@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 14:46:41 +0100
+Subject: [PATCH] msm8994: opt-in DOZE_SUSPEND (LP2) with fallbacks
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Change-Id: I63cc3e73ef885f22029873f63b058ebd57e5adbb
+---
+ msm8994/libhwcomposer/hwc.cpp | 72 +++++++++++++++++++++++++++++++++--
+ 1 file changed, 68 insertions(+), 4 deletions(-)
+
+diff --git a/msm8994/libhwcomposer/hwc.cpp b/msm8994/libhwcomposer/hwc.cpp
+index 9c40eb0..247c0fc 100644
+--- a/msm8994/libhwcomposer/hwc.cpp
++++ b/msm8994/libhwcomposer/hwc.cpp
+@@ -20,8 +20,10 @@
+ #define ATRACE_TAG (ATRACE_TAG_GRAPHICS | ATRACE_TAG_HAL)
+ #include <fcntl.h>
+ #include <errno.h>
++#include <unistd.h>
+ 
+ #include <cutils/log.h>
++#include <cutils/properties.h>
+ #include <cutils/atomic.h>
+ #include <EGL/egl.h>
+ #include <utils/Trace.h>
+@@ -56,6 +58,26 @@ static struct hw_module_methods_t hwc_module_methods = {
+ 
+ static void reset_panel(struct hwc_composer_device_1* dev);
+ 
++static bool isDozeSuspendSupported() {
++    char prop[PROPERTY_VALUE_MAX] = {0};
++    char sysfs_val = '0';
++    int fd;
++    ssize_t n;
++
++    if (property_get("persist.vendor.display.doze_suspend_enable",
++            prop, "0") <= 0 || atoi(prop) == 0) {
++        return false;
++    }
++
++    fd = open("/sys/class/graphics/fb0/lp_mode_supported", O_RDONLY);
++    if (fd < 0) {
++        return false;
++    }
++    n = read(fd, &sysfs_val, 1);
++    close(fd);
++    return (n == 1 && sysfs_val == '1');
++}
++
+ hwc_module_t HAL_MODULE_INFO_SYM = {
+     common: {
+         tag: HARDWARE_MODULE_TAG,
+@@ -477,9 +499,12 @@ static int hwc_setPowerMode(struct hwc_composer_device_1* dev, int dpy,
+             value = FB_BLANK_POWERDOWN;
+             break;
+         case HWC_POWER_MODE_DOZE:
+-        case HWC_POWER_MODE_DOZE_SUSPEND:
+             value = FB_BLANK_VSYNC_SUSPEND;
+             break;
++        case HWC_POWER_MODE_DOZE_SUSPEND:
++            value = isDozeSuspendSupported() ?
++                    FB_BLANK_NORMAL : FB_BLANK_VSYNC_SUSPEND;
++            break;
+         case HWC_POWER_MODE_NORMAL:
+             value = FB_BLANK_UNBLANK;
+             break;
+@@ -501,9 +526,48 @@ static int hwc_setPowerMode(struct hwc_composer_device_1* dev, int dpy,
+             }
+         } else {
+             if(ioctl(ctx->dpyAttr[dpy].fd, FBIOBLANK, value) < 0 ) {
+-                ALOGE("%s: ioctl FBIOBLANK failed for Primary with error %s"
+-                        " value %d", __FUNCTION__, strerror(errno), value);
+-                return -errno;
++                int saved_err = errno;
++                if (mode == HWC_POWER_MODE_DOZE_SUSPEND &&
++                        value == FB_BLANK_NORMAL) {
++                    ALOGW("%s: LP2 FB_BLANK_NORMAL failed (%s), falling back"
++                          " to LP1 FB_BLANK_VSYNC_SUSPEND",
++                          __FUNCTION__, strerror(saved_err));
++                    value = FB_BLANK_VSYNC_SUSPEND;
++                    if (ioctl(ctx->dpyAttr[dpy].fd, FBIOBLANK, value) < 0) {
++                        saved_err = errno;
++                        ALOGE("%s: LP1 fallback FBIOBLANK failed (%s),"
++                              " forcing POWERDOWN",
++                              __FUNCTION__, strerror(saved_err));
++                        ioctl(ctx->dpyAttr[dpy].fd, FBIOBLANK,
++                                FB_BLANK_POWERDOWN);
++                        ctx->dpyAttr[dpy].isActive = false;
++                        return -saved_err;
++                    }
++                } else if (mode == HWC_POWER_MODE_DOZE ||
++                        mode == HWC_POWER_MODE_DOZE_SUSPEND) {
++                    ALOGE("%s: LP FBIOBLANK failed (%s) value %d,"
++                          " forcing POWERDOWN",
++                          __FUNCTION__, strerror(saved_err), value);
++                    ioctl(ctx->dpyAttr[dpy].fd, FBIOBLANK, FB_BLANK_POWERDOWN);
++                    ctx->dpyAttr[dpy].isActive = false;
++                    return -saved_err;
++                } else if (mode == HWC_POWER_MODE_NORMAL) {
++                    ALOGW("%s: UNBLANK failed (%s), retrying via POWERDOWN->UNBLANK",
++                          __FUNCTION__, strerror(saved_err));
++                    ioctl(ctx->dpyAttr[dpy].fd, FBIOBLANK, FB_BLANK_POWERDOWN);
++                    if (ioctl(ctx->dpyAttr[dpy].fd, FBIOBLANK,
++                            FB_BLANK_UNBLANK) < 0) {
++                        saved_err = errno;
++                        ALOGE("%s: recovery UNBLANK failed (%s)",
++                              __FUNCTION__, strerror(saved_err));
++                        ctx->dpyAttr[dpy].isActive = false;
++                        return -saved_err;
++                    }
++                } else {
++                    ALOGE("%s: ioctl FBIOBLANK failed for Primary with error %s"
++                            " value %d", __FUNCTION__, strerror(saved_err), value);
++                    return -saved_err;
++                }
+             }
+ 
+             if(mode == HWC_POWER_MODE_NORMAL && !ctx->mHPDEnabled) {
+-- 
+2.56.1
+

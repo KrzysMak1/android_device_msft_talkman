@@ -100,6 +100,6 @@ allow init talkman_dpp_file:file r_file_perms;
 # /mnt/vendor/dpp is created on the mnt_vendor tmpfs and mounted over (post-fs-data).
 allow init mnt_vendor_file:dir mounton;
 
-# Talkman Duke HBM: init sets chown/chmod on fb0/hbm and writes hbm_allow on property trigger.
+# Talkman Duke HBM: init sets chown/chmod on fb0/talkman_hbm and writes hbm_allow on property trigger.
 allow init sysfs_livedisplay_tuneable:file { getattr setattr };
 allow init sysfs_mdss_hbm_allow:file rw_file_perms;
