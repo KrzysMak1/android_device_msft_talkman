@@ -1940,6 +1940,23 @@ static int fifo_decimate(int handle)
 /* Return only complete, unambiguous frames. Snapshot mode prevents overwrite
  * while reading. Check for an overflow during the burst before committing it.
  */
+/* The I2C controller times out on a read above 256 bytes (seen on the phone
+ * with 294 and 300). FIFO_R_W does not advance, so the read can be split;
+ * 240 is a whole number of 6 and 12 byte frames.
+ */
+#ifndef FIFO_READ_MAX
+#define FIFO_READ_MAX 240
+#endif
+static int fifo_read_data(uint8_t *data, int bytes)
+{
+    for (int done = 0; done < bytes; done += FIFO_READ_MAX) {
+        int n = bytes - done < FIFO_READ_MAX ? bytes - done : FIFO_READ_MAX;
+        if (fifo_read(FIFO_R_W, data + done, n))
+            return -EIO;
+    }
+    return 0;
+}
+
 static int fifo_drain_locked(void)
 {
     uint8_t data[FIFO_BYTES], count[2], status, ctrl;
@@ -1967,7 +1984,7 @@ static int fifo_drain_locked(void)
     if (bytes > max_bytes || bytes % fbytes
             || (bytes == max_bytes && now - g_fifo.observed_ns >
                 (int64_t)max_frames * FIFO_PERIOD_NS / g_fifo.stride)
-            || (bytes && fifo_read(FIFO_R_W, data, bytes))
+            || fifo_read_data(data, bytes)
             || fifo_read(FIFO_STATUS_2, &status, 1) || (status & 0x1f))
         return -EIO;
 

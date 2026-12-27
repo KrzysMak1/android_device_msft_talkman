@@ -170,20 +170,26 @@ if [ -f "$src/talkman_steps.c" ]; then
         "$tmp/wingest.o" "$tmp/motion.o" \
         -Wl,--wrap=talkman_winsteps_push,--wrap=talkman_winsteps_break,--wrap=talkman_winsteps_get \
         -o "$tmp/real" -lm -lpthread
+    # The same without the split of long FIFO reads, to compare with HEAD.
+    $cc $flags -DFIFO_READ_MAX=512 -DREAL_TS -DWIN_TEST -DHAL_SRC="\"$src/sensors_hal.c\"" \
+        "$dir/test_sensors_hal.c" "$tmp/ts_test.o" "$tmp/mag.o" "$tmp/win.o" \
+        "$tmp/wingest.o" "$tmp/motion.o" \
+        -Wl,--wrap=talkman_winsteps_push,--wrap=talkman_winsteps_break,--wrap=talkman_winsteps_get \
+        -o "$tmp/whole" -lm -lpthread
     for prop in "" 0 false 1 true; do
         "$tmp/base" trace "$prop" > "$tmp/base.txt"
-        "$tmp/real" trace "$prop" > "$tmp/new.txt"
+        "$tmp/whole" trace "$prop" > "$tmp/new.txt"
         cmp "$tmp/base.txt" "$tmp/new.txt"
         echo "ok identical HEAD trace (DMP '${prop:-unset}', motion/batch unset)"
     done
     for mb in 0 false; do
         "$tmp/base" trace "" > "$tmp/base.txt"
-        "$tmp/real" trace "" "$mb" "$mb" > "$tmp/new.txt"
+        "$tmp/whole" trace "" "$mb" "$mb" > "$tmp/new.txt"
         cmp "$tmp/base.txt" "$tmp/new.txt"
         echo "ok identical HEAD trace (motion='$mb', batch='$mb')"
     done
     "$tmp/base" trace "" "" "" win > "$tmp/base.txt"
-    "$tmp/real" trace "" "" "" win > "$tmp/new.txt"
+    "$tmp/whole" trace "" "" "" win > "$tmp/new.txt"
     cmp "$tmp/base.txt" "$tmp/new.txt"
     echo "ok identical HEAD trace (steps_backend='win', motion/batch unset)"
     if [ -f "$dir/test_wingest.c" ]; then

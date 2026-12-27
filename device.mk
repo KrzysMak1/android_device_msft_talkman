@@ -432,12 +432,13 @@ PRODUCT_COPY_FILES += \
 # Overlay: device configuration only. The look is stock LineageOS / Android 12L; the
 # X-phone UI (overlays, RROs, glass, apps, wallpaper, boot animation) was dropped on
 # 26.11.2026 and is archived in android-19-port/xphone-archive-20261126.
-DEVICE_PACKAGE_OVERLAYS += $(LOCAL_PATH)/overlay
-PRODUCT_ENFORCE_RRO_EXCLUDED_OVERLAYS += $(LOCAL_PATH)/overlay
+# The first overlay wins, so the Glance values come before the defaults.
 ifeq ($(TALKMAN_GLANCE),true)
 DEVICE_PACKAGE_OVERLAYS += $(LOCAL_PATH)/overlay-glance
 PRODUCT_ENFORCE_RRO_EXCLUDED_OVERLAYS += $(LOCAL_PATH)/overlay-glance
 endif
+DEVICE_PACKAGE_OVERLAYS += $(LOCAL_PATH)/overlay
+PRODUCT_ENFORCE_RRO_EXCLUDED_OVERLAYS += $(LOCAL_PATH)/overlay
 
 # Adreno 418: no SurfaceFlinger window blur, HWUI on Skia GLES (no Vulkan).
 PRODUCT_SYSTEM_PROPERTIES += \
