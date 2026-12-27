@@ -26,3 +26,31 @@ LOCAL_SHARED_LIBRARIES := liblog libcutils
 LOCAL_MODULE_TAGS := optional
 LOCAL_MODULE := thermal.talkman
 include $(BUILD_SHARED_LIBRARY)
+
+# NOT 1:1 with Windows. A declared but disabled service must not block boot.
+ifeq ($(TARGET_DEVICE),talkman)
+ifeq ($(shell grep -c TALKMAN_THERMAL_OPTIONAL frameworks/base/services/core/java/com/android/server/power/ThermalManagerService.java),0)
+$(error Apply device/msft/talkman/patches/frameworks/base/0008 before building the optional thermal HAL)
+endif
+endif
+
+include $(CLEAR_VARS)
+LOCAL_MODULE := android.hardware.thermal@2.0-service.talkman
+LOCAL_MODULE_RELATIVE_PATH := hw
+LOCAL_VENDOR_MODULE := true
+LOCAL_SRC_FILES := Sensors.cpp service.cpp
+LOCAL_CPP_STD := c++17
+LOCAL_SHARED_LIBRARIES := libhidlbase libutils android.hardware.thermal@1.0 android.hardware.thermal@2.0
+LOCAL_INIT_RC := thermal.rc
+LOCAL_VINTF_FRAGMENTS := thermal.xml
+include $(BUILD_EXECUTABLE)
+
+# NOT 1:1 with Windows. Opt-in thermal-engine config selector with strict
+# validation and fallback to /vendor/etc/thermal-engine-talkman.conf.
+include $(CLEAR_VARS)
+LOCAL_MODULE := thermal-engine-wrapper
+LOCAL_VENDOR_MODULE := true
+LOCAL_SRC_FILES := BoardGuard.cpp ThermalConfig.cpp thermal_wrapper.cpp
+LOCAL_CPP_STD := c++17
+LOCAL_SHARED_LIBRARIES := liblog
+include $(BUILD_EXECUTABLE)

@@ -1,0 +1,9 @@
+# NOT 1:1 with Windows. Boot option, evaluated after persistent properties load.
+service vendor.thermal-talkman /vendor/bin/hw/android.hardware.thermal@2.0-service.talkman
+    class hal
+    user system
+    group system
+    disabled
+
+on load_bpf_programs && property:persist.vendor.talkman.thermalhal=1
+    start vendor.thermal-talkman

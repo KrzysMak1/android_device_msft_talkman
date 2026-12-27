@@ -71,6 +71,13 @@ BOARD_KERNEL_CMDLINE += msm_poweroff.panic_bootloader=1
 # Match m14 keep-image cmdline so a panic leaves the ring at 0x300c0000.
 BOARD_KERNEL_CMDLINE += log_buf_len=2M
 BOARD_KERNEL_CMDLINE += log_buf_phys=0x300c0000
+
+# NOT 1:1 with Windows. Advertising USB host must never turn on VBUS.
+ifeq ($(TALKMAN_USBC),true)
+ifeq ($(filter uc120.mode=3 uc120.mode=4,$(lastword $(filter uc120.mode=%,$(BOARD_KERNEL_CMDLINE)))),)
+$(error TALKMAN_USBC requires a host-enabled kernel command line)
+endif
+endif
 # m190: ANDROID! cmdline[512] had no NUL (lk2nd forces [511]=0).
 # lab_* stay C defaults (lab_keep_mba=1, hold=1, stages in C/DT).
 # Do not add lab_keep_mba / lab_load_before_auth (512 trap).

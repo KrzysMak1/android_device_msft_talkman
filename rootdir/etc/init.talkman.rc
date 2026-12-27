@@ -588,15 +588,7 @@ on property:init.svc.per_mgr=running
 on property:sys.shutdown.requested=*
     stop per_proxy
 
-# Talkman retail SKUs (not Nexus 5X LGH79x). RM-1105 is the US unit.
-on property:ro.boot.hardware.sku=RM-1105
-    setprop ro.boot.wificountrycode US
-
-on property:ro.boot.hardware.sku=RM-1104
-    setprop ro.boot.wificountrycode 00
-
-on property:ro.boot.hardware.sku=RM-1108
-    setprop ro.boot.wificountrycode 00
+# Wi-Fi SKU defaults follow owner validation in system init (wifi/country.py).
 
 # Sockets are 0666 (QC init_thermal-engine.rc). The QCamera2 HAL runs inside
 # cameraserver (uid cameraserver, groups audio camera input drmrpc), and
@@ -613,6 +605,39 @@ service thermal-engine /vendor/bin/thermal-engine -c /vendor/etc/thermal-engine-
     socket thermal-recv-client stream 0666 system system
     socket thermal-recv-passive-client stream 0666 system system
     group root radio system
+
+# NOT 1:1 with Windows. Optional limits from the Windows thermal zones. Nothing
+# here runs while persist.vendor.talkman.thermal_win is unset or 0. The name
+# starts with "vendor." because a vendor rc may only watch init.svc.vendor.*
+# (action_parser.cpp drops every other init.svc trigger under SELinux).
+service vendor.thermal-win /vendor/bin/thermal-engine-wrapper
+    user root
+    socket thermal-send-client stream 0666 system system
+    socket thermal-recv-client stream 0666 system system
+    socket thermal-recv-passive-client stream 0666 system system
+    group root radio system
+    disabled
+    oneshot
+
+# The normal engine protects the phone until boot has completed. It must be
+# reaped before the other one starts: reaping removes the shared socket names.
+on property:sys.boot_completed=1 && property:persist.vendor.talkman.thermal_win=1
+    setprop vendor.talkman.thermal_win.probe 0
+    stop thermal-engine
+    wait_for_prop init.svc.thermal-engine stopped
+    start vendor.thermal-win
+    setprop vendor.talkman.thermal_win.probe 1
+
+# It could not be started at all.
+on property:vendor.talkman.thermal_win.probe=1 && property:init.svc.vendor.thermal-win=
+    start thermal-engine
+
+on property:vendor.talkman.thermal_win.probe=1 && property:init.svc.vendor.thermal-win=stopped
+    start thermal-engine
+
+# Switched off.
+on property:persist.vendor.talkman.thermal_win=0 && property:init.svc.vendor.thermal-win=running
+    stop vendor.thermal-win
 
 service cnss-daemon /vendor/bin/cnss-daemon -n -l
     class late_start

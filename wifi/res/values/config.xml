@@ -1,0 +1,3 @@
+<resources>
+    <bool name="config_wifi_revert_country_code_on_cellular_loss">true</bool>
+</resources>

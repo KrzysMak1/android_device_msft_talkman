@@ -1,0 +1,11 @@
+<!-- NOT 1:1 with Windows. Revert on loss of MCC only for an opted-in boot. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.msft.talkman.wifi.country.overlay">
+    <application android:hasCode="false" />
+    <overlay android:targetPackage="com.android.wifi.resources"
+        android:targetName="WifiCustomization"
+        android:requiredSystemPropertyName="sys.talkman.wifi_default_set"
+        android:requiredSystemPropertyValue="1"
+        android:isStatic="true"
+        android:priority="10" />
+</manifest>

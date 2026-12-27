@@ -9,3 +9,6 @@
 
 r_dir_file(system_server, sysfs_thermal)
 allow system_server sysfs_thermal:lnk_file r_file_perms;
+
+# NOT 1:1 with Windows. Use the platform hal_thermal_default domain.
+r_dir_file(hal_thermal_default, sysfs_thermal)

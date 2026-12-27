@@ -10,6 +10,8 @@ allow thermal-engine smem_log_device:chr_file rw_file_perms;
 allow thermal-engine thermal_device:chr_file rw_file_perms;
 
 allow thermal-engine self:capability { fsetid chown };
+# reboot(RB_POWER_OFF): the shutdown action at 115 C and the 56/68/90 C guard
+allow thermal-engine self:capability sys_boot;
 allow thermal-engine self:capability2 wake_alarm;
 
 # Talk to qmuxd (/dev/socket/qmux_radio)
@@ -47,3 +49,7 @@ r_dir_file(thermal-engine, sysfs_leds)
 allow thermal-engine vendor_file:dir r_dir_perms;
 
 get_prop(thermal-engine, vendor_talkman_perf_prop)
+# NOT 1:1 with Windows. thermal-engine-wrapper reads persist.vendor.talkman.thermal_win
+# and execs /vendor/bin/thermal-engine in the same domain.
+get_prop(thermal-engine, vendor_talkman_thermal_prop)
+allow thermal-engine thermal-engine_exec:file execute_no_trans;

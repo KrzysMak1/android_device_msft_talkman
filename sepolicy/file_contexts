@@ -152,6 +152,8 @@
 /vendor/bin/wcnss_filter           u:object_r:start_hci_filter_exec:s0
 /vendor/bin/qseecomd               u:object_r:tee_exec:s0
 /vendor/bin/thermal-engine         u:object_r:thermal-engine_exec:s0
+/vendor/bin/thermal-engine-wrapper u:object_r:thermal-engine_exec:s0
+/vendor/bin/hw/android\.hardware\.thermal@2\.0-service\.talkman    u:object_r:hal_thermal_default_exec:s0
 /vendor/bin/msm_irqbalance         u:object_r:msm_irqbalanced_exec:s0
 /vendor/bin/ATFWD-daemon           u:object_r:atfwd_exec:s0
 /vendor/bin/subsystem_ramdump      u:object_r:ssr_exec:s0

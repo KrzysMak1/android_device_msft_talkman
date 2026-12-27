@@ -1,0 +1,80 @@
+From: Talkman device maintainers <talkman@localhost>
+Subject: [PATCH] Settings: expose Talkman fallback Wi-Fi country to the owner
+
+diff --git a/res/values-pl/talkman_wifi_country_strings.xml b/res/values-pl/talkman_wifi_country_strings.xml
+new file mode 100644
+index 0000000..f5c9174
+--- /dev/null
++++ b/res/values-pl/talkman_wifi_country_strings.xml
+@@ -0,0 +1,8 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- NOT 1:1 with Windows. Fallback Wi-Fi country picker. -->
++<resources>
++    <string name="talkman_wifi_country_title">Kraj Wi-Fi bez karty SIM</string>
++    <string name="talkman_wifi_country_dialog">Kraj, w którym teraz jesteś</string>
++    <string name="talkman_wifi_country_automatic">Automatycznie</string>
++    <string name="talkman_wifi_country_summary">%1$s. Działa po ponownym uruchomieniu.</string>
++</resources>
+diff --git a/res/values/talkman_wifi_country_strings.xml b/res/values/talkman_wifi_country_strings.xml
+new file mode 100644
+index 0000000..602c28a
+--- /dev/null
++++ b/res/values/talkman_wifi_country_strings.xml
+@@ -0,0 +1,8 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- NOT 1:1 with Windows. Fallback Wi-Fi country picker. -->
++<resources>
++    <string name="talkman_wifi_country_title">Wi-Fi country without a SIM card</string>
++    <string name="talkman_wifi_country_dialog">Country you are in now</string>
++    <string name="talkman_wifi_country_automatic">Automatic</string>
++    <string name="talkman_wifi_country_summary">%1$s. Applies after a restart.</string>
++</resources>
+diff --git a/src/com/android/settings/wifi/ConfigureWifiSettings.java b/src/com/android/settings/wifi/ConfigureWifiSettings.java
+index 6bb4389..0799521 100644
+--- a/src/com/android/settings/wifi/ConfigureWifiSettings.java
++++ b/src/com/android/settings/wifi/ConfigureWifiSettings.java
+@@ -60,6 +60,44 @@ public class ConfigureWifiSettings extends DashboardFragment {
+         super.onCreate(icicle);
+         getActivity().setTitle(R.string.network_and_internet_preferences_title);
+ 
++        // NOT 1:1 with Windows. Store a boot default, never force a driver override.
++        android.os.UserManager users = getContext().getSystemService(android.os.UserManager.class);
++        if ("talkman".equals(android.os.Build.DEVICE) && users.isSystemUser()
++                && !users.hasUserRestriction(android.os.UserManager.DISALLOW_CONFIG_WIFI)) {
++            final String property = "persist.sys.talkman.wifi_country";
++            List<String> codes = new ArrayList<>();
++            codes.add("");
++            java.util.Collections.addAll(codes, java.util.Locale.getISOCountries());
++            String[] labels = new String[codes.size()];
++            labels[0] = getString(R.string.talkman_wifi_country_automatic);
++            for (int i = 1; i < labels.length; i++) {
++                String code = codes.get(i);
++                labels[i] = code + " – " + new java.util.Locale("", code).getDisplayCountry();
++            }
++            androidx.preference.ListPreference country =
++                    new androidx.preference.ListPreference(getPreferenceManager().getContext());
++            country.setKey("talkman_wifi_country");
++            country.setPersistent(false);
++            country.setTitle(R.string.talkman_wifi_country_title);
++            country.setDialogTitle(R.string.talkman_wifi_country_dialog);
++            country.setEntries(labels);
++            country.setEntryValues(codes.toArray(new String[0]));
++            String current = android.os.SystemProperties.get(property);
++            country.setValue(codes.contains(current) ? current : "");
++            country.setSummaryProvider(p -> getContext() == null ? country.getEntry()
++                    : getString(R.string.talkman_wifi_country_summary, country.getEntry()));
++            country.setOnPreferenceChangeListener((p, value) -> {
++                if (!codes.contains(value)) return false;
++                try {
++                    android.os.SystemProperties.set(property, (String) value);
++                    return true;
++                } catch (RuntimeException e) {
++                    Log.e(TAG, "Cannot store Wi-Fi country", e);
++                    return false;
++                }
++            });
++            getPreferenceScreen().addPreference(country);
++        }
+         mCertinstallerPreference = findPreference(KEY_INSTALL_CREDENTIALS);
+         if (mCertinstallerPreference != null) {
+             mCertinstallerPreference.setOnPreferenceClickListener(preference -> {

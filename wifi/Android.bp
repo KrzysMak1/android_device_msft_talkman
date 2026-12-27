@@ -1,0 +1,29 @@
+// NOT 1:1 with Windows. Run as system init before WifiSettingsConfigStore loads.
+python_binary_host {
+    name: "talkman_country_rules",
+    main: "country.py",
+    srcs: ["country.py"],
+    version: {
+        py2: { enabled: false },
+        py3: { enabled: true },
+    },
+}
+
+genrule {
+    name: "talkman_country_rc",
+    tools: ["talkman_country_rules"],
+    cmd: "$(location talkman_country_rules) > $(out)",
+    out: ["talkman-wifi-country.rc"],
+}
+
+prebuilt_etc {
+    name: "talkman-wifi-country.rc",
+    src: ":talkman_country_rc",
+    sub_dir: "init",
+}
+
+runtime_resource_overlay {
+    name: "TalkmanWifiCountryOverlay",
+    product_specific: true,
+    sdk_version: "current",
+}

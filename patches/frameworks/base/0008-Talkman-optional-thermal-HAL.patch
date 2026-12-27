@@ -1,0 +1,46 @@
+From: Talkman device maintainers <talkman@localhost>
+Subject: [PATCH] ThermalManagerService: probe optional Talkman HAL without waiting
+
+A declared HIDL service can be disabled by the owner at boot. Never block
+system_server waiting for it, including on the inherited 1.0 interface.
+Other devices keep the retrying lookup.
+
+diff --git a/services/core/java/com/android/server/power/ThermalManagerService.java b/services/core/java/com/android/server/power/ThermalManagerService.java
+--- a/services/core/java/com/android/server/power/ThermalManagerService.java
++++ b/services/core/java/com/android/server/power/ThermalManagerService.java
+@@ -612,6 +612,8 @@
+ 
+     abstract static class ThermalHalWrapper {
+         protected static final String TAG = ThermalHalWrapper.class.getSimpleName();
++        // NOT 1:1 with Windows. TALKMAN_THERMAL_OPTIONAL may be disabled in init.
++        private static final boolean WAIT_FOR_HAL = !"talkman".equals(android.os.Build.DEVICE);
+ 
+         /** Lock to protect HAL handle. */
+         protected final Object mHalLock = new Object();
+@@ -763,7 +765,7 @@
+         protected boolean connectToHal() {
+             synchronized (mHalLock) {
+                 try {
+-                    mThermalHal10 = android.hardware.thermal.V1_0.IThermal.getService(true);
++                    mThermalHal10 = android.hardware.thermal.V1_0.IThermal.getService(ThermalHalWrapper.WAIT_FOR_HAL);
+                     mThermalHal10.linkToDeath(new DeathRecipient(),
+                             THERMAL_HAL_DEATH_COOKIE);
+                     Slog.i(TAG,
+@@ -898,7 +900,7 @@
+         protected boolean connectToHal() {
+             synchronized (mHalLock) {
+                 try {
+-                    mThermalHal11 = android.hardware.thermal.V1_1.IThermal.getService(true);
++                    mThermalHal11 = android.hardware.thermal.V1_1.IThermal.getService(ThermalHalWrapper.WAIT_FOR_HAL);
+                     mThermalHal11.linkToDeath(new DeathRecipient(),
+                             THERMAL_HAL_DEATH_COOKIE);
+                     mThermalHal11.registerThermalCallback(mThermalCallback11);
+@@ -1048,7 +1050,7 @@
+         protected boolean connectToHal() {
+             synchronized (mHalLock) {
+                 try {
+-                    mThermalHal20 = android.hardware.thermal.V2_0.IThermal.getService(true);
++                    mThermalHal20 = android.hardware.thermal.V2_0.IThermal.getService(ThermalHalWrapper.WAIT_FOR_HAL);
+                     mThermalHal20.linkToDeath(new DeathRecipient(), THERMAL_HAL_DEATH_COOKIE);
+                     mThermalHal20.registerThermalChangedCallback(mThermalCallback20, false,
+                             0 /* not used */);
