@@ -2,7 +2,7 @@ From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: KrzysMak1 <181881039+KrzysMak1@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 21:42:34 +0100
 Subject: [PATCH 4/7] Display colour: Lumia colour profile, Windows DSPP
- pipeline, PCC path, dim fix
+ pipeline, PCC path, dim fix, sunlight AD
 
 LumiaColorProfileController applies the Windows 10 Mobile Lumia "Color profile" (Standard,
 Vivid, Cool, Advanced with temperature, tint and saturation), using the phone's own panel
@@ -11,10 +11,15 @@ switches the Windows colours off for the Android colour modes. Two ways to the h
 - DisplayTransformManager programs a plain 3x3 matrix into the MDSS PCC block (opt-in,
   persist.sys.talkman.colour_hw), because the HWC1 composer cannot apply colour transforms.
 - LumiaColourPipeline (opt-in, persist.sys.talkman.colour_win=1) programs the pipeline of the
-  Windows panel driver: input LUT, 11-term PCC polynomial, output LUT. LumiaColourMath computes
-  them from the unit's factory measurements. It needs liblumiacolour_jni, a kernel with the
-  talkman_pp node and /vendor/etc/lumia_colour_prior.bin (extract-all.sh); without any of them
-  the matrix above is used.
+  Windows panel driver: input LUT, 11-term PCC polynomial, output LUT, plus optional PA_V2
+  global saturation (opt-in, persist.sys.talkman.colour_pa=1, Vivid / sat 100). LumiaColourMath
+  computes them from the unit's factory measurements. It needs liblumiacolour_jni, a kernel with
+  the talkman_pp node and /vendor/etc/lumia_colour_prior.bin (extract-all.sh); without any of
+  them the matrix above is used.
+- LumiaSunlightController (opt-in, persist.sys.talkman.win_sunlight=1) drives MDP5 Apical
+  Assertive Display (AD_0) from DisplayPowerController's existing auto-brightness ambient lux
+  updates with Windows' Duke tables, low-light hysteresis, Glance/screen-off/colour-rule gates,
+  HBM coexistence (+5 PA boost above 0x9999), boot-safety lock, and fault rollback.
 ReduceBrightColors uses isReduceBrightColorsAvailable() so Extra dim no longer leaves a black
 screen on this HWC.
 
@@ -22,19 +27,60 @@ Base: LineageOS lineage-19.1 3676eb651a39 (2026-11-18).
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 ---
- .../display/color/ColorDisplayService.java    |  23 +-
- .../color/DisplayTransformManager.java        | 290 ++++++++++-
- .../color/LumiaColorProfileController.java    | 489 ++++++++++++++++++
- .../server/display/color/LumiaColourMath.java | 483 +++++++++++++++++
- .../display/color/LumiaColourPipeline.java    | 320 ++++++++++++
+ .../AutomaticBrightnessController.java        |   5 +
+ .../display/DisplayPowerController.java       |  10 +
+ .../display/color/ColorDisplayService.java    |  39 +-
+ .../color/DisplayTransformManager.java        | 408 +++++++++++++-
+ .../color/LumiaColorProfileController.java    | 494 +++++++++++++++++
+ .../server/display/color/LumiaColourMath.java | 503 ++++++++++++++++++
+ .../display/color/LumiaColourPipeline.java    | 438 +++++++++++++++
+ .../color/LumiaSunlightController.java        | 384 +++++++++++++
  .../ReduceBrightColorsTintController.java     |   5 +-
- 6 files changed, 1607 insertions(+), 3 deletions(-)
+ 9 files changed, 2283 insertions(+), 3 deletions(-)
  create mode 100644 services/core/java/com/android/server/display/color/LumiaColorProfileController.java
  create mode 100644 services/core/java/com/android/server/display/color/LumiaColourMath.java
  create mode 100644 services/core/java/com/android/server/display/color/LumiaColourPipeline.java
+ create mode 100644 services/core/java/com/android/server/display/color/LumiaSunlightController.java
 
+diff --git a/services/core/java/com/android/server/display/AutomaticBrightnessController.java b/services/core/java/com/android/server/display/AutomaticBrightnessController.java
+index 9922d93..1fc4d6b 100644
+--- a/services/core/java/com/android/server/display/AutomaticBrightnessController.java
++++ b/services/core/java/com/android/server/display/AutomaticBrightnessController.java
+@@ -313,6 +313,11 @@ class AutomaticBrightnessController {
+         return mAmbientLuxValid;
+     }
+ 
++    /** talkman: smoothed ambient lux already maintained for auto-brightness, or -1. */
++    public float getAmbientLux() {
++        return mAmbientLuxValid ? mAmbientLux : -1f;
++    }
++
+     public float getAutomaticScreenBrightnessAdjustment() {
+         return mBrightnessMapper.getAutoBrightnessAdjustment();
+     }
+diff --git a/services/core/java/com/android/server/display/DisplayPowerController.java b/services/core/java/com/android/server/display/DisplayPowerController.java
+index d590ae8..ce9c2e4 100644
+--- a/services/core/java/com/android/server/display/DisplayPowerController.java
++++ b/services/core/java/com/android/server/display/DisplayPowerController.java
+@@ -1475,6 +1475,16 @@ final class DisplayPowerController implements AutomaticBrightnessController.Call
+             }
+         }
+ 
++        // talkman: feed existing auto-brightness lux & screen state to Apical AD sunlight
++        // readability (opt-in persist.sys.talkman.win_sunlight=1; no-op when off).
++        if (mDisplayId == Display.DEFAULT_DISPLAY && mCdsi != null) {
++            final boolean interactive = (state == Display.STATE_ON) && !mPendingScreenOff;
++            final float ambientLux = (mAutomaticBrightnessController != null)
++                    ? mAutomaticBrightnessController.getAmbientLux() : -1f;
++            mCdsi.onSunlightStateChanged(interactive, autoBrightnessEnabled, ambientLux,
++                    brightnessState);
++        }
++
+         // Determine whether the display is ready for use in the newly requested state.
+         // Note that we do not wait for the brightness ramp animation to complete before
+         // reporting the display is ready because we only need to ensure the screen is in the
 diff --git a/services/core/java/com/android/server/display/color/ColorDisplayService.java b/services/core/java/com/android/server/display/color/ColorDisplayService.java
-index bccd4c4..3a642df 100644
+index bccd4c4..cdb4a8b 100644
 --- a/services/core/java/com/android/server/display/color/ColorDisplayService.java
 +++ b/services/core/java/com/android/server/display/color/ColorDisplayService.java
 @@ -167,6 +167,7 @@ public final class ColorDisplayService extends SystemService {
@@ -85,18 +131,41 @@ index bccd4c4..3a642df 100644
          if (mContentObserver != null) {
              getContext().getContentResolver().unregisterContentObserver(mContentObserver);
          }
-@@ -1030,6 +1048,9 @@ public final class ColorDisplayService extends SystemService {
+@@ -1030,6 +1048,13 @@ public final class ColorDisplayService extends SystemService {
          }
  
          pw.println("Reduce bright colors:");
 +        if (mLumiaColorProfile != null) {
 +            mLumiaColorProfile.dump(pw);
 +        }
++        final DisplayTransformManager dtm = getLocalService(DisplayTransformManager.class);
++        if (dtm != null) {
++            pw.println("Lumia sunlight AD: " + dtm.getLumiaSunlightState());
++        }
          if (mReduceBrightColorsTintController.isAvailable(getContext())) {
              pw.println("    Activated: " + mReduceBrightColorsTintController.isActivated());
              mReduceBrightColorsTintController.dump(pw);
+@@ -1511,6 +1536,18 @@ public final class ColorDisplayService extends SystemService {
+             return mReduceBrightColorsTintController.isActivated();
+         }
+ 
++        /**
++         * talkman: delivers DisplayPowerController screen/auto-brightness/lux updates to
++         * LumiaSunlightController (Apical Assertive Display). No-op when win_sunlight=0.
++         */
++        public void onSunlightStateChanged(boolean screenOn, boolean autoBrightness,
++                float ambientLux, float brightnessState) {
++            final DisplayTransformManager dtm = getLocalService(DisplayTransformManager.class);
++            if (dtm != null) {
++                dtm.onSunlightStateChanged(screenOn, autoBrightness, ambientLux, brightnessState);
++            }
++        }
++
+         /**
+          * Gets the computed brightness, in nits, when the reduce bright colors feature is applied
+          * at the current strength.
 diff --git a/services/core/java/com/android/server/display/color/DisplayTransformManager.java b/services/core/java/com/android/server/display/color/DisplayTransformManager.java
-index 5c68c51..c68e96f 100644
+index 5c68c51..e34d46e 100644
 --- a/services/core/java/com/android/server/display/color/DisplayTransformManager.java
 +++ b/services/core/java/com/android/server/display/color/DisplayTransformManager.java
 @@ -31,6 +31,9 @@ import android.view.Display;
@@ -128,7 +197,7 @@ index 5c68c51..c68e96f 100644
      /**
       * SurfaceFlinger global saturation factor.
       */
-@@ -117,6 +125,46 @@ public class DisplayTransformManager {
+@@ -117,6 +125,54 @@ public class DisplayTransformManager {
  
      private static final IBinder sFlinger = ServiceManager.getService(SURFACE_FLINGER);
  
@@ -168,6 +237,14 @@ index 5c68c51..c68e96f 100644
 +    @GuardedBy("mColorMatrix")
 +    private int mLumiaWindowsMode;
 +    @GuardedBy("mColorMatrix")
++    private boolean mLumiaWindowsPa;
++    @GuardedBy("mColorMatrix")
++    private LumiaSunlightController mLumiaSunlight;
++    @GuardedBy("mColorMatrix")
++    private boolean mLumiaSunlightEnabled;
++    @GuardedBy("mColorMatrix")
++    private boolean mSunlightCallbackRegistered;
++    @GuardedBy("mColorMatrix")
 +    private int mHoldCount; // talkman, see holdUpdates()
 +    @GuardedBy("mColorMatrix")
 +    private boolean mUpdateHeld;
@@ -175,7 +252,7 @@ index 5c68c51..c68e96f 100644
      /* package */ DisplayTransformManager() {
      }
  
-@@ -158,7 +206,7 @@ public class DisplayTransformManager {
+@@ -158,7 +214,7 @@ public class DisplayTransformManager {
                  }
  
                  // Update the current color transform.
@@ -184,7 +261,7 @@ index 5c68c51..c68e96f 100644
              }
          }
      }
-@@ -174,6 +222,64 @@ public class DisplayTransformManager {
+@@ -174,8 +230,168 @@ public class DisplayTransformManager {
              if (mDaltonizerMode != mode) {
                  mDaltonizerMode = mode;
                  applyDaltonizerMode(mode);
@@ -205,7 +282,8 @@ index 5c68c51..c68e96f 100644
 +            if (mLumiaWindows == null) {
 +                mLumiaWindows = new LumiaColourPipeline();
 +                mLumiaWindowsMode = LumiaColourPipeline.mode();
-+                SystemProperties.addChangeCallback(this::onLumiaModeMayHaveChanged);
++                mLumiaWindowsPa = LumiaColourPipeline.paEnabled();
++                ensurePropertyCallbackLocked();
 +            }
 +            mLumiaWindows.setTarget(target);
 +            if (LumiaColourPipeline.mode() != 0 || mLumiaWindows.isActive()) {
@@ -240,16 +318,119 @@ index 5c68c51..c68e96f 100644
 +        }
 +    }
 +
++    String getLumiaSunlightState() {
++        synchronized (mColorMatrix) {
++            return mLumiaSunlight == null ? "off" : mLumiaSunlight.state();
++        }
++    }
++
++    void onSunlightStateChanged(boolean screenOn, boolean autoBrightness, float ambientLux,
++            float brightnessState) {
++        synchronized (mColorMatrix) {
++            if (mLumiaSunlight == null) {
++                if (!LumiaSunlightController.isEnabled()
++                        && !LumiaSunlightController.wasActiveBeforeRestart()) {
++                    return; // default off: zero work, zero allocations
++                }
++                mLumiaSunlight = new LumiaSunlightController();
++                mLumiaSunlightEnabled = LumiaSunlightController.isEnabled();
++                ensurePropertyCallbackLocked();
++            }
++            final int oldBoost = mLumiaSunlight.paBoostDelta();
++            final boolean changed = mLumiaSunlight.onPowerState(screenOn, autoBrightness,
++                    ambientLux, brightnessState, isSunlightColourAllowedLocked());
++            final int newBoost = mLumiaSunlight.paBoostDelta();
++            if (mLumiaWindows != null && newBoost != oldBoost) {
++                mLumiaWindows.setSunlightPaDelta(newBoost);
++                applyColorStateLocked();
++            } else if (changed) {
++                repaint();
++            }
++        }
++    }
++
++    @GuardedBy("mColorMatrix")
++    private void ensurePropertyCallbackLocked() {
++        if (!mSunlightCallbackRegistered) {
++            mSunlightCallbackRegistered = true;
++            SystemProperties.addChangeCallback(this::onLumiaModeMayHaveChanged);
++        }
++    }
++
 +    private void onLumiaModeMayHaveChanged() {
 +        synchronized (mColorMatrix) {
 +            final int mode = LumiaColourPipeline.mode();
-+            if (mode != mLumiaWindowsMode) {
++            final boolean pa = LumiaColourPipeline.paEnabled();
++            final boolean sunlight = LumiaSunlightController.isEnabled();
++            if (sunlight && mLumiaSunlight == null) {
++                mLumiaSunlight = new LumiaSunlightController();
++            }
++            boolean sunlightChanged = false;
++            if (sunlight != mLumiaSunlightEnabled) {
++                mLumiaSunlightEnabled = sunlight;
++                if (mLumiaSunlight != null) {
++                    sunlightChanged = mLumiaSunlight.onPropertyChanged(
++                            isSunlightColourAllowedLocked());
++                }
++            }
++            if (mode != mLumiaWindowsMode || pa != mLumiaWindowsPa) {
 +                mLumiaWindowsMode = mode;
++                mLumiaWindowsPa = pa;
++                if (mLumiaWindows != null && mLumiaSunlight != null) {
++                    mLumiaWindows.setSunlightPaDelta(mLumiaSunlight.paBoostDelta());
++                }
 +                applyColorStateLocked();
++            } else if (sunlightChanged) {
++                if (mLumiaWindows != null && mLumiaSunlight != null) {
++                    mLumiaWindows.setSunlightPaDelta(mLumiaSunlight.paBoostDelta());
++                    applyColorStateLocked();
++                } else {
++                    repaint();
++                }
++            }
++        }
++    }
++
++    /**
++     * Stage 1 colour rules for sunlight AD: off under Daltonizer/colour correction, colour
++     * inversion, greyscale, or non-neutral LiveDisplay; Night Light and Extra dim allowed.
++     */
++    @GuardedBy("mColorMatrix")
++    private boolean isSunlightColourAllowedLocked() {
++        if (mDaltonizerRouting >= 0) {
++            return false;
++        }
++        float[] others = null;
++        for (int i = 0; i < mColorMatrix.size(); i++) {
++            if (mColorMatrix.keyAt(i) == LEVEL_COLOR_MATRIX_LUMIA_PROFILE) {
++                continue;
++            }
++            if (others == null) {
++                others = Arrays.copyOf(mColorMatrix.valueAt(i), 16);
++            } else {
++                final float[] product = new float[16];
++                Matrix.multiplyMM(product, 0, others, 0, mColorMatrix.valueAt(i), 0);
++                others = product;
++            }
++        }
++        if (others != null) {
++            for (int i = 0; i < 16; i++) {
++                if (i != 0 && i != 5 && i != 10 && i != 15 && others[i] != 0f) {
++                    return false;
++                }
++            }
++            for (int ch = 0; ch < 3; ch++) {
++                final float g = others[ch * 5];
++                if (!(g >= 0f && g <= 1.0001f) || others[15] != 1f) {
++                    return false;
++                }
              }
          }
++        return true;
      }
-@@ -306,6 +412,188 @@ public class DisplayTransformManager {
+ 
+     /**
+@@ -306,6 +522,196 @@ public class DisplayTransformManager {
       */
      private void applySaturation(float saturation) {
          SystemProperties.set(PERSISTENT_PROPERTY_SATURATION, Float.toString(saturation));
@@ -271,6 +452,14 @@ index 5c68c51..c68e96f 100644
 +        }
 +        final float[] composed = computeColorMatrixLocked();
 +        final float[] client = composed == null ? null : Arrays.copyOf(composed, 16);
++        boolean sunlightChanged = false;
++        if (mLumiaSunlight != null) {
++            sunlightChanged = mLumiaSunlight.onColourRulesChanged(
++                    isSunlightColourAllowedLocked());
++            if (mLumiaWindows != null) {
++                mLumiaWindows.setSunlightPaDelta(mLumiaSunlight.paBoostDelta());
++            }
++        }
 +        boolean released = false;
 +        if (mLumiaWindows != null) {
 +            if (applyLumiaWindowsLocked()) {
@@ -282,7 +471,7 @@ index 5c68c51..c68e96f 100644
 +            }
 +        }
 +        applyAndroidPathLocked(client);
-+        if (released) {
++        if (released || sunlightChanged) {
 +            repaint(); // after the matrix: no frame with the blocks off and the old matrix
 +        }
 +    }
@@ -440,10 +629,10 @@ index 5c68c51..c68e96f 100644
          data.writeFloat(saturation);
 diff --git a/services/core/java/com/android/server/display/color/LumiaColorProfileController.java b/services/core/java/com/android/server/display/color/LumiaColorProfileController.java
 new file mode 100644
-index 0000000..f6ea5f7
+index 0000000..83b58c2
 --- /dev/null
 +++ b/services/core/java/com/android/server/display/color/LumiaColorProfileController.java
-@@ -0,0 +1,489 @@
+@@ -0,0 +1,494 @@
 +/*
 + * SPDX-License-Identifier: Apache-2.0
 + *
@@ -526,6 +715,10 @@ index 0000000..f6ea5f7
 +    private static final double[][] MAXSAT = {{0.572543502, 0.287765026, 0.000585643},
 +            {0.245051533, 0.726068735, 0.045547768}, {0.183909938, 0.063278235, 1.070530414}};
 +    private static final double[] MATRIX_ANCHORS = {100, 100, 105};
++    // Standard/Cool -> 100 (delta 0), Vivid (sat 75) -> 101 (+1), sat 100 -> 102 (+2).
++    // NOT 1:1 with Windows for sat < 25: SaturationPALow in ColorData.bin is unverified here,
++    // and PA is only enabled when paDelta > 0.
++    private static final double[] PA_ANCHORS = {100, 100, 102};
 +    private static final double[] CIE_ANCHORS = {50, 150, 200};
 +    private static final double[] LUMA = {0.2126699984, 0.7151600122, 0.0721689984};
 +
@@ -713,8 +906,9 @@ index 0000000..f6ea5f7
 +                primaries[c][i] = REF[c][i] + k * (MAXSAT[c][i] - REF[c][i]);
 +            }
 +        }
++        final int paDelta = (int) crtRound(interp(sat, PA_ANCHORS)) - 100;
 +        return new LumiaColourMath.Target(targetWhite(temperature, tint), primaries,
-+                (int) crtRound(interp(sat, MATRIX_ANCHORS)));
++                (int) crtRound(interp(sat, MATRIX_ANCHORS)), paDelta);
 +    }
 +
 +    /** Writes the encoded-space matrix to the PCC (1.0 = 32768). False keeps the GPU path. */
@@ -935,10 +1129,10 @@ index 0000000..f6ea5f7
 +}
 diff --git a/services/core/java/com/android/server/display/color/LumiaColourMath.java b/services/core/java/com/android/server/display/color/LumiaColourMath.java
 new file mode 100644
-index 0000000..66cbc04
+index 0000000..6ffa37b
 --- /dev/null
 +++ b/services/core/java/com/android/server/display/color/LumiaColourMath.java
-@@ -0,0 +1,483 @@
+@@ -0,0 +1,503 @@
 +/*
 + * SPDX-License-Identifier: Apache-2.0
 + *
@@ -987,12 +1181,32 @@ index 0000000..66cbc04
 +        final double[] white;        // XYZ, Y = 1
 +        final double[][] primaries;  // XYZ of R, G, B
 +        final int matrix;            // saturation factor in percent
++        final int pa;                // UserSettingColorSaturationPA - 100 (0, +1 Vivid, +2 sat 100)
 +
 +        Target(double[] white, double[][] primaries, int matrix) {
++            this(white, primaries, matrix, 0);
++        }
++
++        Target(double[] white, double[][] primaries, int matrix, int pa) {
 +            this.white = white;
 +            this.primaries = primaries;
 +            this.matrix = matrix;
++            this.pa = pa;
 +        }
++    }
++
++    /**
++     * Maps oempanel.sys PA saturation delta (UserSettingColorSaturationPA - 100, clamped to
++     * [-100, 100]) to MDP5 DSPP_PA_GLOBAL_SAT_ADJ[7:0], matching qcdxkm8994.sys
++     * HAL_MDP_DSPP_PA_Config (signed truncating division by 180 over [-128, +127]).
++     * Standard/Cool (0) -> 0, Vivid (+1) -> 0, saturation slider 100 (+2) -> 1.
++     */
++    static int paGlobalSatReg(int paDelta) {
++        final int clamped = Math.max(-100, Math.min(100, paDelta));
++        if (clamped > 0) {
++            return (127 * clamped) / 180;
++        }
++        return (128 * clamped) / 180;
 +    }
 +
 +    private final double[] mTheta;   // fit of the 16 "linear" measurements, 3 x 11
@@ -1424,10 +1638,10 @@ index 0000000..66cbc04
 +}
 diff --git a/services/core/java/com/android/server/display/color/LumiaColourPipeline.java b/services/core/java/com/android/server/display/color/LumiaColourPipeline.java
 new file mode 100644
-index 0000000..6874dbc
+index 0000000..01fa59d
 --- /dev/null
 +++ b/services/core/java/com/android/server/display/color/LumiaColourPipeline.java
-@@ -0,0 +1,320 @@
+@@ -0,0 +1,438 @@
 +/*
 + * SPDX-License-Identifier: Apache-2.0
 + *
@@ -1462,8 +1676,12 @@ index 0000000..6874dbc
 +    private static final String TAG = "LumiaColourPipeline";
 +
 +    static final String PROP_MODE = "persist.sys.talkman.colour_win";
++    /** Opt-in DSPP PA_V2 saturation for Vivid / sat 100 (0 = default, no PA register writes). */
++    static final String PROP_PA = "persist.sys.talkman.colour_pa";
 +    /** Set while our blocks may be enabled, so that a restarted system_server switches them off. */
 +    private static final String PROP_ACTIVE = "sys.talkman.colour_win_active";
++    /** Set only while PA may be enabled in hardware (never written when PROP_PA=0 from boot). */
++    private static final String PROP_PA_ACTIVE = "sys.talkman.colour_pa_active";
 +    /** system_server starts in a row that used the pipeline and did not last STABLE_MS. */
 +    private static final String PROP_STARTS = "persist.sys.talkman.colour_win_starts";
 +    private static final int MAX_STARTS = 3;
@@ -1481,24 +1699,47 @@ index 0000000..6874dbc
 +
 +    private static native int nativeSetLuts(int[] igc, int[] olut);
 +
++    private static native int nativeSetPa(boolean enable, int hue, int sat, int val, int cont);
++
++    static native int nativeSetAdConfig(boolean enable, int[] asymLut, int[] colorCorrLut,
++            int[] alCalibLut, int[] initParams, int[] cfgParams);
++
++    static native int nativeSetAdInput(int ambLight);
++
 +    private LumiaColourMath mMath;
 +    private boolean mLoadFailed;
 +    private LumiaColourMath.Target mTarget;
++    private int mSunlightPaDelta;
 +    private long[] mPending;
-+    private boolean mPccOn;    // the block may be enabled in the hardware
-+    private boolean mLutsOn;   // same for the two LUTs
-+    private boolean mLutsSet;  // the LUTs are enabled with this unit's values
-+    private boolean mRejected; // no further writes until PROP_MODE changes
++    private boolean mPendingPaEnable;
++    private int mPendingPaSat;
++    private int mPendingPaDelta;
++    private boolean mPccOn;     // the block may be enabled in the hardware
++    private boolean mLutsOn;    // same for the two LUTs
++    private boolean mLutsSet;   // the LUTs are enabled with this unit's values
++    private boolean mPaOn;      // DSPP PA_V2 may be enabled in the hardware
++    private boolean mPaSet;     // DSPP PA_V2 is enabled with mPaLastSat
++    private int mPaLastSat;
++    private boolean mRejected;  // no further writes until PROP_MODE changes
++    private boolean mPaRejected; // no further PA writes until PROP_PA or PROP_MODE changes
 +    private boolean mStartCounted;
 +    private int mSeenMode;
++    private boolean mSeenPa;
 +    private String mState = "off";
++    private String mPaState = "off";
 +
 +    LumiaColourPipeline() {
 +        mPccOn = mLutsOn = SystemProperties.getBoolean(PROP_ACTIVE, false);
++        mPaOn = SystemProperties.getBoolean(PROP_PA_ACTIVE, false);
 +    }
 +
 +    void setTarget(LumiaColourMath.Target target) {
 +        mTarget = target;
++    }
++
++    /** Windows FUN_00406b18/FUN_00406c84: +1..+5 PA saturation boost above 0x9999. */
++    void setSunlightPaDelta(int delta) {
++        mSunlightPaDelta = Math.max(0, Math.min(5, delta));
 +    }
 +
 +    static int mode() {
@@ -1506,14 +1747,19 @@ index 0000000..6874dbc
 +        return mode == 1 || mode == 2 ? mode : 0;
 +    }
 +
++    static boolean paEnabled() {
++        return SystemProperties.getInt(PROP_PA, 0) == 1;
++    }
++
 +    boolean isActive() {
-+        return mPccOn || mLutsOn;
++        return mPccOn || mLutsOn || mPaOn;
 +    }
 +
 +    String state() {
 +        final String kernel = kernelState();
++        final String paInfo = (paEnabled() || mPaOn || mPaRejected) ? " pa=" + mPaState : "";
 +        return "mode=" + mode() + " active=" + isActive() + " kernel=" + (kernel == null
-+                ? "without talkman_pp" : "'" + kernel + "'") + " (" + mState + ")";
++                ? "without talkman_pp" : "'" + kernel + "'") + paInfo + " (" + mState + ")";
 +    }
 +
 +    /**
@@ -1523,6 +1769,9 @@ index 0000000..6874dbc
 +     */
 +    boolean prepare(boolean allowed, float[] others, float saturation) {
 +        mPending = null;
++        mPendingPaEnable = false;
++        mPendingPaSat = 0;
++        mPendingPaDelta = 0;
 +        try {
 +            mPending = registers(allowed, others, saturation);
 +        } catch (Throwable e) {
@@ -1536,7 +1785,13 @@ index 0000000..6874dbc
 +        if (mode != mSeenMode) { // the owner asked again
 +            mSeenMode = mode;
 +            mRejected = false;
++            mPaRejected = false;
 +            mLoadFailed = false;
++        }
++        final boolean paOptIn = paEnabled();
++        if (paOptIn != mSeenPa) {
++            mSeenPa = paOptIn;
++            mPaRejected = false;
 +        }
 +        if (mode == 0) {
 +            if (SystemProperties.getInt(PROP_STARTS, 0) != 0) {
@@ -1589,6 +1844,19 @@ index 0000000..6874dbc
 +        final long[] regs = mMath.pcc(mTarget, gain, saturation, mode == 2);
 +        if (regs == null) {
 +            mState = "matrix not representable";
++            return null;
++        }
++        // Windows FUN_00406c84 (0x406d6c): sunlight PA boost overrides colour profile PA when
++        // active (> 0); otherwise fall back to UserSettingColorSaturationPA (mTarget.pa).
++        final int paDelta = mSunlightPaDelta > 0 ? mSunlightPaDelta : mTarget.pa;
++        if (paOptIn && !mPaRejected && paDelta > 0) {
++            mPendingPaEnable = true;
++            mPendingPaDelta = paDelta;
++            mPendingPaSat = LumiaColourMath.paGlobalSatReg(paDelta);
++        } else if (!paOptIn) {
++            mPaState = "off";
++        } else if (!mPaRejected) {
++            mPaState = "idle (pa=0)";
 +        }
 +        return regs;
 +    }
@@ -1626,22 +1894,86 @@ index 0000000..6874dbc
 +            fail("cannot write the registers", e);
 +            return false;
 +        }
++        applyPa();
 +        mState = "Windows pipeline on the DSPP" + (mSeenMode == 2 ? ", third order term folded"
 +                : "");
 +        return true;
 +    }
 +
-+    /** Switches our hardware blocks off (PCC, input LUT, output LUT). Never throws. */
++    /**
++     * Programs or disables DSPP PA_V2 in the same frame commit as LUTs and PCC. Never throws and
++     * never breaks the existing IGC/PCC/PGC pipeline if an older kernel or JNI rejects PA.
++     * When PROP_PA is 0 (default) and PA was never enabled, does zero ioctls and zero writes.
++     */
++    private void applyPa() {
++        if (mPendingPaEnable) {
++            if (mPaSet && mPaLastSat == mPendingPaSat) {
++                return;
++            }
++            final boolean wasOn = mPaOn;
++            try {
++                SystemProperties.set(PROP_PA_ACTIVE, "1");
++                mPaOn = true;
++                final int result = nativeSetPa(true, 0, mPendingPaSat, 0, 0);
++                if (result == 0) {
++                    mPaSet = true;
++                    mPaLastSat = mPendingPaSat;
++                    mPaState = "on(sat=" + mPendingPaSat + ",delta=+" + mPendingPaDelta + ")";
++                } else {
++                    mPaRejected = true;
++                    mPaSet = false;
++                    if (!wasOn) {
++                        mPaOn = false;
++                        SystemProperties.set(PROP_PA_ACTIVE, "0");
++                    }
++                    mPaState = "refused:" + result;
++                    Slog.w(TAG, "PA driver refused: error " + result);
++                }
++            } catch (Throwable e) {
++                mPaRejected = true;
++                mPaSet = false;
++                if (!wasOn) {
++                    mPaOn = false;
++                    SystemProperties.set(PROP_PA_ACTIVE, "0");
++                }
++                mPaState = "error:" + e.getClass().getSimpleName();
++                Slog.w(TAG, "cannot write PA registers", e);
++            }
++        } else if (mPaOn) {
++            disablePa();
++        }
++    }
++
++    private void disablePa() {
++        mPaSet = false;
++        try {
++            if (nativeSetPa(false, 0, 0, 0, 0) == 0) {
++                mPaOn = false;
++                SystemProperties.set(PROP_PA_ACTIVE, "0");
++                if (!mPaRejected) {
++                    mPaState = paEnabled() ? "idle (pa=0)" : "off";
++                }
++            }
++        } catch (Throwable e) {
++            Slog.w(TAG, "switching PA off failed", e);
++        }
++    }
++
++    /** Switches our hardware blocks off (PA, PCC, input LUT, output LUT). Never throws. */
 +    void release() {
 +        if (!isActive()) {
 +            return;
 +        }
 +        mLutsSet = false; // whatever happens below, the next commit writes them again
++        mPaSet = false;
 +        try {
 +            if (!loadLibrary()) {
 +                return;
 +            }
-+            // PCC first: the two LUTs around an identity matrix change almost nothing
++            // PA first, then PCC, then LUTs (crash-safe order: LUTs around identity change ~0)
++            if (mPaOn) {
++                disablePa();
++            }
 +            if (mPccOn && nativeSetPcc(null) == 0) {
 +                mPccOn = false;
 +            }
@@ -1695,7 +2027,7 @@ index 0000000..6874dbc
 +        return true;
 +    }
 +
-+    private static synchronized boolean loadLibrary() {
++    static synchronized boolean loadLibrary() {
 +        if (!sLibraryLoaded) {
 +            try {
 +                System.loadLibrary("lumiacolour_jni");
@@ -1729,7 +2061,7 @@ index 0000000..6874dbc
 +        }
 +    }
 +
-+    private static String kernelState() {
++    static String kernelState() {
 +        try {
 +            final String s = new String(Files.readAllBytes(Paths.get(KERNEL_STATE))).trim();
 +            return s.startsWith("1 ") ? s : null;
@@ -1738,7 +2070,7 @@ index 0000000..6874dbc
 +        }
 +    }
 +
-+    private static boolean liveDisplayNeutral() {
++    static boolean liveDisplayNeutral() {
 +        try {
 +            return new String(Files.readAllBytes(Paths.get(LIVEDISPLAY_RGB))).trim()
 +                    .equals(RGB_IDENTITY);
@@ -1746,6 +2078,396 @@ index 0000000..6874dbc
 +            Slog.w(TAG, "cannot read " + LIVEDISPLAY_RGB, e);
 +            return false;
 +        }
++    }
++}
+diff --git a/services/core/java/com/android/server/display/color/LumiaSunlightController.java b/services/core/java/com/android/server/display/color/LumiaSunlightController.java
+new file mode 100644
+index 0000000..4b926ac
+--- /dev/null
++++ b/services/core/java/com/android/server/display/color/LumiaSunlightController.java
+@@ -0,0 +1,384 @@
++/*
++ * SPDX-License-Identifier: Apache-2.0
++ *
++ * talkman (Lumia 950, MSM8992): Windows 10 Mobile sunlight readability via MDP5 Apical Assertive
++ * Display (AD_0 at 0x79000, upstream of ping-pong split so both DSI halves match identically).
++ *
++ * Opt-in: persist.sys.talkman.win_sunlight=1 (default 0 = zero AD register, clock, or memory use).
++ * Driven exclusively by DisplayPowerController's existing debounced auto-brightness ambient lux
++ * updates — no extra sensor listener and no polling timer of its own.
++ *
++ * Coexistence with HBM (persist.sys.talkman.win_hbm):
++ *   Windows runs HBM and AD simultaneously (oempanel.c:2923-3192): HBM owns panel luminance
++ *   (DCS 0x55/0x53/0x51 up to 400/550 nits), while AD runs downstream on MDP5 in
++ *   MDSS_AD_MODE_AUTO_STR with MDSS_AD_BL_CTRL_MODE_DIS (never modifying backlight). When HBM
++ *   is active (fb0/hbm = 1 or 2), normalized luminance exceeds 0x9999 (330.6 nits) and Windows
++ *   adds up to +5 PA saturation boost (FUN_00406b18).
++ */
++package com.android.server.display.color;
++
++import android.os.SystemProperties;
++import android.util.Slog;
++
++import java.io.IOException;
++import java.nio.file.Files;
++import java.nio.file.Paths;
++import java.util.Timer;
++import java.util.TimerTask;
++
++final class LumiaSunlightController {
++    private static final String TAG = "LumiaSunlightController";
++
++    /** Master opt-in switch (0 = default, completely off). */
++    static final String PROP_SUNLIGHT = "persist.sys.talkman.win_sunlight";
++    /** HBM feature switch for coexistence & Windows >0x9999 PA saturation boost. */
++    static final String PROP_HBM = "persist.sys.talkman.win_hbm";
++    /** Set while AD may be enabled in hardware so a restarted system_server turns it off. */
++    private static final String PROP_ACTIVE = "sys.talkman.win_sunlight_active";
++    /** Boot-loop safety counter (matches LumiaColourPipeline: 3 short starts latch off). */
++    private static final String PROP_STARTS = "persist.sys.talkman.win_sunlight_starts";
++    private static final int MAX_STARTS = 3;
++    private static final long STABLE_MS = 120_000;
++    private static final String HBM_NODE = "/sys/class/graphics/fb0/hbm";
++
++    // NOT 1:1 with Windows: Windows oempanel.sys had no software lux cut-off before enabling AD
++    // (it kept AD armed indoors and relied on hardware AD_AL_MIN=14). Here we gate AD off at low
++    // ambient light with hysteresis so indoor use incurs zero AD hardware/clock/full-frame cost.
++    static final float LUX_ENTER = 2000f;
++    static final float LUX_EXIT = 1000f;
++
++    // NOT 1:1 with Windows: rare-update deadband (min 500 lux or 10% change) to avoid excessive
++    // AD_INPUT ioctls and convergence kicks on small sensor fluctuations.
++    static final int LUX_DEADBAND_MIN = 500;
++
++    // Exact Duke (0xdd) built-in AD LUTs & parameters proven from oempanel.sys (FUN_0041a194,
++    // oempanel.c:21614-21750) and qcdxkm8994.sys (0x468e88 -> 0x472978).
++    static final int[] DUKE_ASYM_LUT = {
++        0x000, 0x0c7, 0x186, 0x23d, 0x2ed, 0x396, 0x439, 0x4d6,
++        0x56d, 0x5ff, 0x68c, 0x714, 0x799, 0x819, 0x895, 0x90e,
++        0x985, 0x9f8, 0xa68, 0xad7, 0xb43, 0xbad, 0xc15, 0xc7d,
++        0xce3, 0xd48, 0xdac, 0xe0f, 0xe72, 0xed5, 0xf38, 0xf9b,
++        0xfff
++    };
++
++    static final int[] DUKE_AL_CALIB_LUT = {
++        0x0000, 0x0800, 0x1000, 0x1800, 0x2000, 0x2800, 0x3000, 0x3800,
++        0x4000, 0x4800, 0x5000, 0x5800, 0x6000, 0x6800, 0x7000, 0x7800,
++        0x8000, 0x87ff, 0x8fff, 0x97ff, 0x9fff, 0xa7ff, 0xafff, 0xb7ff,
++        0xbfff, 0xc7ff, 0xcfff, 0xd7ff, 0xdfff, 0xe7ff, 0xefff, 0xf7ff,
++        0xffff
++    };
++
++    static final int[] DUKE_COLOR_CORR_LUT = {
++        0x0ff, 0x116, 0x12e, 0x146, 0x15e, 0x176, 0x18e, 0x1a6,
++        0x1be, 0x1d6, 0x1ee, 0x205, 0x21d, 0x235, 0x24d, 0x265,
++        0x27d, 0x295, 0x2ac, 0x2c4, 0x2dc, 0x2f3, 0x30b, 0x323,
++        0x33a, 0x352, 0x36a, 0x381, 0x399, 0x3b1, 0x3c8, 0x3e0,
++        0x3f8
++    };
++
++    // {i_ctrl0, i_ctrl1, black_lvl, white_lvl, var, limit_ampl, i_dither,
++    //  slope_max, slope_min, dither_ctl, format, auto_size, frame_w, frame_h}
++    static final int[] DUKE_INIT_PARAMS = {
++        7, 70, 0, 1023, 65, 240, 0, 60, 128, 5, 3, 0, 1440, 2560
++    };
++
++    // {bl_min, bl_max, bl_scale, al_min, filt0, filt1, calibA, calibB, calibC, calibD,
++    //  packed(strength_limit | t_filter << 8 | stab_itr << 16)}
++    static final int[] DUKE_CFG_PARAMS = {
++        0x2800, 0xffff, 0xffff, 14, 1738, 6, 10, 110, 0, 0,
++        (255 | (5 << 8) | (64 << 16))
++    };
++
++    // Windows Duke peak luminance for bl_norm (oempanel.c:3179): normal max 300 nit, HBM1 400 nit,
++    // HBM2 550 nit, denominator ctx+0x1b94 = 551 nit.
++    private static final int DUKE_MAX_NITS_HBM = 551;
++    private static final int DUKE_NORMAL_MAX_NITS = 300;
++    private static final int DUKE_HBM1_NITS = 400;
++    private static final int DUKE_HBM2_NITS = 550;
++    private static final int PA_BOOST_THRESHOLD = 0x9999;
++
++    private boolean mAdOn;
++    private boolean mAdConfigured;
++    private boolean mRejected;
++    private boolean mStartCounted;
++    private boolean mSeenEnabled;
++    private boolean mHighLight;
++    private boolean mLastScreenOn;
++    private boolean mLastAutoBrightness;
++    private float mLastAmbientLux = -1f;
++    private float mLastBrightness = 0f;
++    private int mLastLuxSent = -1;
++    private int mPaBoostDelta;
++    private String mState = "off";
++
++    LumiaSunlightController() {
++        mAdOn = wasActiveBeforeRestart();
++        mSeenEnabled = isEnabled();
++    }
++
++    static boolean isEnabled() {
++        return SystemProperties.getInt(PROP_SUNLIGHT, 0) == 1;
++    }
++
++    static boolean wasActiveBeforeRestart() {
++        return SystemProperties.getBoolean(PROP_ACTIVE, false);
++    }
++
++    static boolean hbmFeatureEnabled() {
++        return SystemProperties.getInt(PROP_HBM, 0) == 1;
++    }
++
++    /**
++     * Exact Windows FUN_00406b18 (0x406b18) PA saturation boost (+0..+5) above bl_norm 0x9999.
++     * On Duke, 0x9999 corresponds to 330.6 nits (only reachable while HBM 400/550 nit is active).
++     */
++    static int paBoostDeltaForBlNorm(int blNorm) {
++        if (blNorm <= PA_BOOST_THRESHOLD) {
++            return 0;
++        }
++        if (blNorm >= 0xffff) {
++            return 5;
++        }
++        return ((blNorm - PA_BOOST_THRESHOLD) * 5) / (0xffff - PA_BOOST_THRESHOLD);
++    }
++
++    static int blNormForNits(int nits) {
++        if (nits <= 0) {
++            return 0;
++        }
++        final int v = (nits * 0xffff) / DUKE_MAX_NITS_HBM;
++        return Math.min(0xffff, v);
++    }
++
++    boolean isActive() {
++        return mAdOn;
++    }
++
++    int paBoostDelta() {
++        return mPaBoostDelta;
++    }
++
++    String state() {
++        final String kernel = LumiaColourPipeline.kernelState();
++        return "enabled=" + isEnabled() + " active=" + mAdOn + " lux=" + mLastLuxSent
++                + " paBoost=+" + mPaBoostDelta
++                + " kernel=" + (kernel == null ? "none" : "'" + kernel + "'")
++                + " (" + mState + ")";
++    }
++
++    /** Called by DisplayPowerController via ColorDisplayService -> DisplayTransformManager. */
++    boolean onPowerState(boolean screenOn, boolean autoBrightness, float ambientLux,
++            float brightnessState, boolean colourAllowed) {
++        mLastScreenOn = screenOn;
++        mLastAutoBrightness = autoBrightness;
++        mLastAmbientLux = ambientLux;
++        mLastBrightness = Float.isNaN(brightnessState) ? 0f : brightnessState;
++        return evaluate(colourAllowed);
++    }
++
++    boolean onColourRulesChanged(boolean colourAllowed) {
++        return evaluate(colourAllowed);
++    }
++
++    boolean onPropertyChanged(boolean colourAllowed) {
++        final boolean en = isEnabled();
++        if (en != mSeenEnabled) {
++            mSeenEnabled = en;
++            mRejected = false;
++        }
++        return evaluate(colourAllowed);
++    }
++
++    private boolean evaluate(boolean colourAllowed) {
++        final boolean optIn = isEnabled();
++        if (optIn != mSeenEnabled) {
++            mSeenEnabled = optIn;
++            mRejected = false;
++        }
++        if (!optIn) {
++            if (SystemProperties.getInt(PROP_STARTS, 0) != 0) {
++                SystemProperties.set(PROP_STARTS, "0");
++            }
++            mStartCounted = false;
++            mHighLight = false;
++            mPaBoostDelta = 0;
++            mState = "off";
++            return disableIfActive("off");
++        }
++        if (mRejected) {
++            mPaBoostDelta = 0;
++            return disableIfActive(mState);
++        }
++        if (!mLastScreenOn) {
++            mHighLight = false;
++            mPaBoostDelta = 0;
++            return disableIfActive("screen off or Glance");
++        }
++        if (!mLastAutoBrightness) {
++            mHighLight = false;
++            mPaBoostDelta = 0;
++            return disableIfActive("manual brightness");
++        }
++        if (!colourAllowed || !LumiaColourPipeline.liveDisplayNeutral()) {
++            mPaBoostDelta = 0;
++            return disableIfActive("colour transform or LiveDisplay active");
++        }
++        if (Float.isNaN(mLastAmbientLux) || mLastAmbientLux < 0f) {
++            mHighLight = false;
++            mPaBoostDelta = 0;
++            return disableIfActive("no valid lux");
++        }
++        // Hysteresis gate: enter >= 2000 lux, exit <= 1000 lux (NOT 1:1 with Windows).
++        if (!mHighLight) {
++            if (mLastAmbientLux < LUX_ENTER) {
++                mPaBoostDelta = 0;
++                return disableIfActive("low light");
++            }
++            mHighLight = true;
++        } else if (mLastAmbientLux <= LUX_EXIT) {
++            mHighLight = false;
++            mPaBoostDelta = 0;
++            return disableIfActive("low light");
++        }
++        if (LumiaColourPipeline.kernelState() == null) {
++            mPaBoostDelta = 0;
++            return disableIfActive("kernel without talkman_pp");
++        }
++        if (!countStart()) {
++            mPaBoostDelta = 0;
++            return disableIfActive(mState);
++        }
++        if (!LumiaColourPipeline.loadLibrary()) {
++            mPaBoostDelta = 0;
++            return disableIfActive("no native library");
++        }
++
++        final int luxInt = Math.max(0, Math.min(65535, Math.round(mLastAmbientLux)));
++        if (mAdConfigured && mLastLuxSent >= 0) {
++            final int deadband = Math.max(LUX_DEADBAND_MIN, mLastLuxSent / 10);
++            if (Math.abs(luxInt - mLastLuxSent) < deadband) {
++                updatePaBoost();
++                return false;
++            }
++        }
++
++        try {
++            if (!mAdConfigured) {
++                SystemProperties.set(PROP_ACTIVE, "1");
++                mAdOn = true;
++                final int rc = LumiaColourPipeline.nativeSetAdConfig(true,
++                        DUKE_ASYM_LUT, DUKE_COLOR_CORR_LUT, DUKE_AL_CALIB_LUT,
++                        DUKE_INIT_PARAMS, DUKE_CFG_PARAMS);
++                if (rc != 0) {
++                    return reject("AD config refused: error " + rc);
++                }
++                mAdConfigured = true;
++            }
++            final int rc = LumiaColourPipeline.nativeSetAdInput(luxInt);
++            if (rc != 0) {
++                return reject("AD input failed: error " + rc);
++            }
++            mLastLuxSent = luxInt;
++            updatePaBoost();
++            mState = "on(lux=" + luxInt + ")";
++            return true;
++        } catch (Throwable e) {
++            Slog.w(TAG, "AD programming failed", e);
++            return reject("exception: " + e.getClass().getSimpleName());
++        }
++    }
++
++    private void updatePaBoost() {
++        if (!mAdConfigured) {
++            mPaBoostDelta = 0;
++            return;
++        }
++        int nits = Math.round(Math.max(0f, Math.min(1f, mLastBrightness)) * DUKE_NORMAL_MAX_NITS);
++        if (hbmFeatureEnabled()) {
++            final int hbm = readHbmLevel();
++            if (hbm == 1) {
++                nits = DUKE_HBM1_NITS;
++            } else if (hbm >= 2) {
++                nits = DUKE_HBM2_NITS;
++            }
++        }
++        mPaBoostDelta = paBoostDeltaForBlNorm(blNormForNits(nits));
++    }
++
++    private static int readHbmLevel() {
++        try {
++            final String s = new String(Files.readAllBytes(Paths.get(HBM_NODE))).trim();
++            return Integer.parseInt(s);
++        } catch (IOException | RuntimeException e) {
++            return 0;
++        }
++    }
++
++    private static boolean kernelHasAd() {
++        final String s = LumiaColourPipeline.kernelState();
++        try {
++            return s == null || (Integer.parseInt(s.substring(2).trim()) & 16) != 0;
++        } catch (NumberFormatException e) {
++            return true;
++        }
++    }
++
++    private boolean disableIfActive(String why) {
++        mState = why;
++        if (!mAdOn && !mAdConfigured) {
++            return false;
++        }
++        if (mAdConfigured && !kernelHasAd()) {
++            // The kernel switched AD off after a fault: do not try again by itself.
++            mRejected = true;
++            mState = "switched off by the kernel after a fault";
++        }
++        mAdConfigured = false;
++        mLastLuxSent = -1;
++        try {
++            if (LumiaColourPipeline.loadLibrary()
++                    && LumiaColourPipeline.nativeSetAdConfig(false, null, null, null, null, null)
++                            == 0) {
++                mAdOn = false;
++                SystemProperties.set(PROP_ACTIVE, "0");
++            }
++        } catch (Throwable e) {
++            Slog.w(TAG, "switching AD off failed", e);
++        }
++        return true;
++    }
++
++    private boolean reject(String why) {
++        Slog.w(TAG, why);
++        mRejected = true;
++        mPaBoostDelta = 0;
++        disableIfActive(why);
++        mState = why;
++        return true;
++    }
++
++    /** Boot loop guard: 3 short starts latch sunlight AD off until toggled 0 -> 1. */
++    private boolean countStart() {
++        if (mStartCounted) {
++            return true;
++        }
++        final int starts = SystemProperties.getInt(PROP_STARTS, 0);
++        if (starts >= MAX_STARTS) {
++            mState = "disabled after " + starts + " starts that did not last; set " + PROP_SUNLIGHT
++                    + " to 0, then 1";
++            return false;
++        }
++        SystemProperties.set(PROP_STARTS, Integer.toString(starts + 1));
++        mStartCounted = true;
++        final Timer timer = new Timer("lumia-sunlight-stable", true);
++        timer.schedule(new TimerTask() {
++            @Override
++            public void run() {
++                SystemProperties.set(PROP_STARTS, "0");
++                timer.cancel();
++            }
++        }, STABLE_MS);
++        return true;
 +    }
 +}
 diff --git a/services/core/java/com/android/server/display/color/ReduceBrightColorsTintController.java b/services/core/java/com/android/server/display/color/ReduceBrightColorsTintController.java
