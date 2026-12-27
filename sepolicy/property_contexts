@@ -80,5 +80,6 @@ persist.vendor.sensors.talkman.batch          u:object_r:vendor_talkman_sensors_
 persist.vendor.talkman.thermalhal             u:object_r:vendor_talkman_thermal_prop:s0 exact enum 0 1
 persist.vendor.talkman.thermal_win            u:object_r:vendor_talkman_thermal_prop:s0 exact enum 0 1
 vendor.talkman.thermal_win.probe              u:object_r:vendor_talkman_thermal_prop:s0 exact enum 0 1
+persist.vendor.sensors.talkman.idle           u:object_r:vendor_talkman_sensors_prop:s0 exact bool
 vendor.sensors.talkman.steps_total            u:object_r:vendor_talkman_steps_total_prop:s0 exact uint
 persist.vendor.sensors.talkman.win_als        u:object_r:vendor_talkman_sensors_prop:s0 exact string

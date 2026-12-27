@@ -166,6 +166,7 @@ static int fake_ppoll(struct pollfd *fds, nfds_t n, const struct timespec *timeo
 #define timerfd_settime fake_timerfd_settime
 #define ppoll fake_ppoll
 #endif
+static int idle, fail_power;
 
 /* AK09912: identity, fuse ROM (only readable in its mode), data registers. */
 static uint8_t g_ak_cntl2;
@@ -208,6 +209,10 @@ static int fake_ioctl(int fd, unsigned long req, void *arg)
     if (m->addr == 0x68)
         advance_chip();
 #endif
+    if (fail_power && x->nmsgs == 1 && m->addr == 0x68 && m->buf[0] == 6) {
+        errno = EIO;
+        return -1;
+    }
     if (m->addr == 0x0c && g_ak_fail > 0) {
         g_ak_fail--;
         errno = EIO;
@@ -398,6 +403,10 @@ int __system_property_get(const char *name, char *value)
     if (strcmp(name, "persist.vendor.sensors.talkman.win_als") == 0) {
         value[0] = '\0';
         return 0;
+    }
+    if (!strcmp(name, "persist.vendor.sensors.talkman.idle")) {
+        strcpy(value, idle ? "1" : "0");
+        return 1;
     }
     if (strcmp(name, "persist.vendor.sensors.talkman.steps") != 0) {
         total_name(name);
@@ -1290,6 +1299,28 @@ static void scenario_stray_dmp(void)
     load_list();
     open_dev();
     CHECK(!DMP_ON() && g_regs[1][0x11] == 0 && g_bank == 0);
+}
+
+/* NOT 1:1 with Windows. Exercise the no-image path on the real HAL. */
+static void scenario_idle(void)
+{
+    idle = 1;
+    load_list();
+    open_dev();
+    CHECK(g_regs[0][6] == ICM_PWR_SLEEP);
+    fail_power = 1;
+    CHECK(act(7, 1) == -EIO && !(g_enabled & IMU_AG_MASK));
+    fail_power = 0;
+    CHECK(!act(7, 1) && g_regs[0][6] == 1);
+    CHECK(!act(8, 1) && !act(7, 0) && g_regs[0][6] == 1);
+    fail_power = 1;
+    CHECK(!act(8, 0) && g_regs[0][6] == 1);
+    fail_power = 0;
+    CHECK(!act(8, 1) && !act(8, 0) && g_regs[0][6] == ICM_PWR_SLEEP);
+    idle = 0;
+    CHECK(!act(7, 1) && !act(7, 0) && g_regs[0][6] == 1);
+    idle = 1;
+    CHECK(!close_sensors(&g_dev->v0.common) && g_regs[0][6] == ICM_PWR_SLEEP);
 }
 
 static uint64_t counted(void)
@@ -2233,6 +2264,7 @@ int main(int argc, char **argv)
         { "batch_coexist_dmp", scenario_batch_coexist_dmp },
 #endif
         { "accel_first_real", scenario_accel_first_real },
+        { "idle", scenario_idle },
         { "warm_reboot", scenario_warm_reboot },
         { "warm_reboot_accel", scenario_warm_reboot_accel },
         { "restart_on", scenario_restart_on },

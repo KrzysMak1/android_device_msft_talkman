@@ -1615,6 +1615,29 @@ static int imu_probe(void)
     return IMU_NONE;
 }
 
+/* NOT 1:1 with Windows. Without a steps image g_ts.bus may be uninitialized. */
+static int imu_idle_enabled(void)
+{
+    char value[PROP_VALUE_MAX] = "";
+
+    __system_property_get("persist.vendor.sensors.talkman.idle", value);
+    return !strcmp(value, "1") || !strcmp(value, "true");
+}
+
+static void imu_idle_locked(void)
+{
+    /* Motion and batching own the chip's power state themselves. */
+    if (g_have_steps || g_motion_en || g_batch_en || g_imu_kind != IMU_ICM
+            || (g_enabled & IMU_AG_MASK) || !imu_idle_enabled())
+        return;
+    if (!imu_icm_bank(ICM_BANK0) ||
+            i2c_write_reg(g_i2c4, IMU_ADDR, ICM_REG_PWR_MGMT_1, ICM_PWR_SLEEP) != 0) {
+        ALOGE("IMU idle sleep failed");
+        return;
+    }
+    g_imu_raw = 0;
+}
+
 static void imu_enable(void)
 {
     if (g_imu_kind == IMU_ICM)
@@ -2440,6 +2463,7 @@ static void ensure_sensor_list(void)
             g_list[g_list_n++] = k_motion;
             g_list[g_list_n++] = k_dev_orient;
         }
+        imu_idle_locked();
     }
 }
 
@@ -2667,10 +2691,19 @@ static int activate(struct sensors_poll_device_t *dev, int handle, int enabled)
             g_motion_direct_next_ns = now_ns();
         }
         if (!g_have_steps && !g_motion_en && !g_batch_en
-                && (handle == HANDLE_ACCEL || handle == HANDLE_GYRO))
+                && (handle == HANDLE_ACCEL || handle == HANDLE_GYRO)) {
             imu_enable();
+            if (!g_imu_raw && imu_idle_enabled()) {
+                g_enabled &= ~(1 << handle);
+                imu_idle_locked();
+                pthread_mutex_unlock(&g_lock);
+                return -EIO;
+            }
+        }
     } else {
         g_enabled &= ~(1 << handle);
+        if (handle == HANDLE_ACCEL || handle == HANDLE_GYRO)
+            imu_idle_locked();
         if (handle == HANDLE_MAG) {
             ak_set_mode(AK_CNTL2_POWER_DOWN);
             mag_cal_store_locked();
@@ -2903,6 +2936,7 @@ static int close_sensors(struct hw_device_t *dev)
     /* Stop a running counter while the bus is open; its total is kept. */
     if (g_have_steps && g_ts.running)
         imu_apply_locked();
+    imu_idle_locked();
     g_ts_mode = -1;
     if (g_i2c4 >= 0) {
         close(g_i2c4);

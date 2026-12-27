@@ -199,7 +199,7 @@ if [ -f "$src/talkman_steps.c" ]; then
         "$tmp/real" "$t"
     done
     for t in accel_first_real warm_reboot warm_reboot_accel restart_on restart_on_accel restart_off restart_low total_64bit total_text total_sign total_huge \
-        preload no_reset_in_use verify_fails restart_settle stray_dmp; do
+        preload no_reset_in_use verify_fails restart_settle stray_dmp idle; do
         "$tmp/real" "$t"
     done
 else

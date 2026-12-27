@@ -485,6 +485,7 @@ PRODUCT_VENDOR_PROPERTIES += \
     persist.radio.snapshot_timer=10
 
 # Sensors — AP I2C HAL (not sensors.qcom / ADSP)
+PRODUCT_VENDOR_PROPERTIES += persist.vendor.sensors.talkman.idle=0
 PRODUCT_PACKAGES += \
     sensors.talkman \
     android.hardware.sensors@1.0-impl
