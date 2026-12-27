@@ -56,6 +56,8 @@
         <device name="SND_DEVICE_IN_UNPROCESSED_STEREO_MIC" acdb_id="33"/>
         <device name="SND_DEVICE_IN_UNPROCESSED_THREE_MIC" acdb_id="145"/>
         <device name="SND_DEVICE_IN_UNPROCESSED_QUAD_MIC" acdb_id="146"/>
+        <!-- NOT 1:1 with Windows. Recording trial only. -->
+        <device name="SND_DEVICE_IN_TALKMAN_QUAD_REC" acdb_id="19"/>
         <!-- Original Windows stereo endpoints, preserving the physical mixer order. -->
         <device name="SND_DEVICE_IN_HANDSET_DMIC_STEREO" acdb_id="33"/>
         <device name="SND_DEVICE_IN_SPEAKER_DMIC_STEREO" acdb_id="34"/>

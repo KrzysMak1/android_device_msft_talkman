@@ -2345,6 +2345,23 @@
         <path name="speaker-qmic" />
     </path>
 
+    <!-- NOT 1:1 with Windows. Logical order only, verify by tapping. -->
+    <path name="talkman-quad-rec">
+        <ctl name="AIF1_CAP Mixer SLIM TX7" value="1" />
+        <ctl name="AIF1_CAP Mixer SLIM TX8" value="1" />
+        <ctl name="AIF1_CAP Mixer SLIM TX9" value="1" />
+        <ctl name="AIF1_CAP Mixer SLIM TX10" value="1" />
+        <ctl name="SLIM_0_TX Channels" value="Four" />
+        <ctl name="SLIM TX7 MUX" value="DEC7" />
+        <ctl name="DEC7 MUX" value="DMIC1" />
+        <ctl name="SLIM TX8 MUX" value="DEC8" />
+        <ctl name="DEC8 MUX" value="DMIC2" />
+        <ctl name="SLIM TX9 MUX" value="DEC10" />
+        <ctl name="DEC10 MUX" value="DMIC3" />
+        <ctl name="SLIM TX10 MUX" value="DEC9" />
+        <ctl name="DEC9 MUX" value="DMIC4" />
+    </path>
+
     <path name="voice-speaker-qmic-cdp">
         <path name="speaker-qmic-cdp" />
     </path>
