@@ -10,6 +10,14 @@ LOCAL_SHARED_LIBRARIES := liblog libm
 LOCAL_HEADER_LIBRARIES := libhardware_headers
 # The calibration must round like the original: no fused multiply-add.
 LOCAL_CFLAGS := -Wall -Wextra -Wno-unused-parameter -ffp-contract=off
+# The Windows step algorithm is not in this repository. Without
+# it the stub is built, which counts no steps.
+ifneq ($(wildcard $(LOCAL_PATH)/talkman_winsteps_algo.c),)
+LOCAL_SRC_FILES += talkman_winsteps.c talkman_winsteps_algo.c
+else
+LOCAL_SRC_FILES += talkman_winsteps_stub.c
+LOCAL_CFLAGS += -DTALKMAN_WINSTEPS_STUB=1
+endif
 include $(BUILD_SHARED_LIBRARY)
 
 # Manual bring-up tool for the step counter. Not in PRODUCT_PACKAGES.

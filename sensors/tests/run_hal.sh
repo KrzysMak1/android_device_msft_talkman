@@ -1,7 +1,5 @@
 #!/bin/sh
-# Host test of the sensors HAL. The baseline is the HAL before the step counter:
-# BASELINE_HAL=<file>, BASE_REV, the parent of the commit that added
-# talkman_steps.h, or HEAD.
+# Compare complete transactions with HEAD, including the optional real DMP.
 set -eu
 dir=$(cd "$(dirname "$0")" && pwd)
 src=$(dirname "$dir")
@@ -122,34 +120,16 @@ H
 if [ -n "${BASELINE_HAL:-}" ]; then
     cp "$BASELINE_HAL" "$tmp/baseline_hal.c" # no git in this tree
 else
-    added=$(git -C "$src" log --diff-filter=A --format=%H -- talkman_steps.h | tail -n 1)
-    base=${BASE_REV:-${added:+$added^}}
-    git -C "$src" show "${base:-HEAD}:sensors/sensors_hal.c" > "$tmp/baseline_hal.c"
-    # The one deliberate change since the baseline: the gyroscope range is +-2000 dps.
-    sed -i -e 's/ICM_REG_GYRO_CONFIG_1, 0x01)/ICM_REG_GYRO_CONFIG_1, 0x07)/' \
-        -e 's|/ 131\.0f|/ 16.4f|g' -e 's/\.resolution = 0\.001f,/.resolution = 0.001064f,/' \
-        "$tmp/baseline_hal.c"
+    git -C "$src" show "${BASE_REV:-HEAD}:sensors/sensors_hal.c" > "$tmp/baseline_hal.c"
 fi
 
 flags="-std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter -ffp-contract=off -I$tmp/inc -I$src"
-$cc $flags -DBASELINE -DHAL_SRC="\"$tmp/baseline_hal.c\"" \
-    "$dir/test_sensors_hal.c" -o "$tmp/base" -lm -lpthread
+flags="$flags -D_GNU_SOURCE ${CFLAGS:-}"
 $cc $flags -fPIC -c "$src/talkman_mag_cal.c" -o "$tmp/mag.o"
+$cc $flags -fPIC -c "$src/talkman_winsteps_stub.c" -o "$tmp/win.o"
 $cc $flags -DHAL_SRC="\"$src/sensors_hal.c\"" \
-    "$dir/test_sensors_hal.c" "$tmp/mag.o" -o "$tmp/new" -lm -lpthread
+    "$dir/test_sensors_hal.c" "$tmp/mag.o" "$tmp/win.o" -o "$tmp/new" -lm -lpthread
 cd "$tmp" # the magnetometer tests write their calibration file here
-
-# The magnetometer has its own tests; its traffic is not part of the baseline.
-"$tmp/base" trace | grep -v '^[RW] 0c: ' > "$tmp/base.txt"
-for args in "" "0" "false" "1 noimage"; do
-    # shellcheck disable=SC2086
-    "$tmp/new" trace $args > "$tmp/new.txt"
-    # The only addition: one read of USER_CTRL, to find a leftover DMP.
-    [ "$(grep -c '^R 68: 03 1$' "$tmp/new.txt")" = 1 ]
-    grep -v -e '^R 68: 03 1$' -e '^[RW] 0c: ' "$tmp/new.txt" > "$tmp/new_rest.txt"
-    diff -u "$tmp/base.txt" "$tmp/new_rest.txt"
-    echo "ok same list and bus trace as baseline: property '${args:-unset}'"
-done
 
 for t in list no_image no_imu modes events start_failure read_failure reopen \
          adopt left_running poll backoff accel_first settle gyro_scale total_writes \
@@ -161,13 +141,25 @@ if [ -f "$src/talkman_steps.c" ]; then
     $cc $flags -c "$src/talkman_steps.c" -o "$tmp/ts.o"
     $cc $flags -c "$src/talkman_steps_probe.c" -o "$tmp/probe.o"
     printf 'int __system_property_get(const char *n, char *v) { *v = 0; return 0; }\nint __system_property_set(const char *n, const char *v) { return 0; }\n' > "$tmp/prop.c"
-    $cc "$tmp/probe.o" "$tmp/ts.o" "$tmp/prop.c" -o "$tmp/probe"
-    $cc -shared -fPIC $flags "$src/sensors_hal.c" "$src/talkman_steps.c" "$tmp/mag.o" "$tmp/prop.c" \
+    $cc $flags "$tmp/probe.o" "$tmp/ts.o" "$tmp/prop.c" -o "$tmp/probe"
+    $cc -shared -fPIC $flags "$src/sensors_hal.c" "$src/talkman_steps.c" "$tmp/mag.o" "$tmp/win.o" "$tmp/prop.c" \
         -Wl,--no-undefined -o "$tmp/hal.so" -lm -lpthread
     echo "ok real talkman_steps.c builds and links with the HAL and the probe"
     $cc $flags -Dfopen=test_fopen -c "$src/talkman_steps.c" -o "$tmp/ts_test.o"
-    $cc $flags -DREAL_TS -DHAL_SRC="\"$src/sensors_hal.c\"" \
-        "$dir/test_sensors_hal.c" "$tmp/ts_test.o" "$tmp/mag.o" -o "$tmp/real" -lm -lpthread
+    $cc $flags -DREAL_TS -DBASELINE -DHAL_SRC="\"$tmp/baseline_hal.c\"" \
+        "$dir/test_sensors_hal.c" "$tmp/ts_test.o" "$tmp/mag.o" -o "$tmp/base" -lm -lpthread
+    $cc $flags -DREAL_TS -DWIN_TEST -DHAL_SRC="\"$src/sensors_hal.c\"" \
+        "$dir/test_sensors_hal.c" "$tmp/ts_test.o" "$tmp/mag.o" "$tmp/win.o" \
+        -Wl,--wrap=talkman_winsteps_push,--wrap=talkman_winsteps_break,--wrap=talkman_winsteps_get \
+        -o "$tmp/real" -lm -lpthread
+    for prop in "" 0 false 1 true; do
+        "$tmp/base" trace "$prop" > "$tmp/base.txt"
+        "$tmp/real" trace "$prop" > "$tmp/new.txt"
+        cmp "$tmp/base.txt" "$tmp/new.txt"
+        echo "ok identical HEAD trace (DMP '${prop:-unset}')"
+    done
+    "$tmp/real" win
+    "$tmp/real" win_priority
     for t in accel_first_real warm_reboot warm_reboot_accel restart_on restart_on_accel restart_off restart_low total_64bit total_text total_sign total_huge \
         preload no_reset_in_use verify_fails restart_settle stray_dmp; do
         "$tmp/real" "$t"

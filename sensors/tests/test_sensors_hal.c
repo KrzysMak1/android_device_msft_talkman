@@ -9,6 +9,7 @@
 #include <linux/i2c.h>
 #include <linux/i2c-dev.h>
 #include <linux/input.h>
+#include <poll.h>
 #include <pthread.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -16,6 +17,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/eventfd.h>
+#include <sys/timerfd.h>
 #include <sys/stat.h>
 #include <sys/system_properties.h>
 #include <time.h>
@@ -24,9 +27,11 @@
 #include <hardware/sensors.h>
 
 #include "talkman_steps.h"
+#include "talkman_winsteps.h"
 
 static char g_trace[1 << 20];
 static size_t g_trace_len;
+static int full_trace;
 
 static void trace(const char *fmt, ...)
 {
@@ -46,6 +51,97 @@ static uint8_t g_who = 0xab;
 static uint8_t g_mem[65536]; /* DMP memory, for the real talkman_steps.c */
 static int g_bad_mem = -1;   /* a DMP address that reads wrong */
 static const char *g_prop = "";
+static const char *g_backend = "";
+static int64_t g_now = 1000000000LL;
+
+#ifdef WIN_TEST
+/* NOT 1:1 with Windows. Host ICM model: bank slots 0 and 1 map to
+ * USER_BANK_0 and USER_BANK_2. Advance only from elapsed BOOTTIME.
+ */
+static uint8_t fifo[512];
+static unsigned fill, generated, overflows;
+static int short_read;
+static int64_t previous, fraction, alarm_at, interval, suspended;
+static int alarms, deny_alarm;
+
+static void advance_chip(void)
+{
+    uint8_t *r = g_regs[0];
+    int64_t elapsed = g_now - previous;
+    previous = g_now;
+    if (!(r[3] & 0x40) || !(r[0x67] & 0x10) || (r[6] & 0x40) || elapsed < 0)
+        return;
+    if (r[0x66] || r[0x67] != 0x10 || r[0x68] || r[0x69] != 1 || r[0x76]
+            || g_regs[1][0x14] != 1)
+        abort();
+    int64_t denom = 1000000000LL * (1 + (g_regs[1][0x10] << 8) + g_regs[1][0x11]);
+    fraction += elapsed * 1125;
+    while (fraction >= denom) {
+        fraction -= denom;
+        generated++;
+        if (fill + 6 > sizeof(fifo)) {
+            r[0x1b] |= 1;
+            overflows++;
+            continue;
+        }
+        int16_t v[] = { (int16_t)generated, -8192, 16384 };
+        for (int j = 0; j < 3; j++) {
+            fifo[fill++] = (uint16_t)v[j] >> 8;
+            fifo[fill++] = (uint8_t)v[j];
+        }
+    }
+}
+
+#define ALARM_FD 3000
+static int fake_timerfd_create(clockid_t id, int flags)
+{
+    if (id != CLOCK_BOOTTIME_ALARM || !(flags & TFD_NONBLOCK))
+        abort();
+    if (deny_alarm) {
+        errno = EPERM;
+        return -1;
+    }
+    return ALARM_FD;
+}
+
+static int fake_timerfd_settime(int fd, int flags, const struct itimerspec *t,
+                                struct itimerspec *old)
+{
+    if (fd != ALARM_FD || flags || old)
+        abort();
+    interval = t->it_interval.tv_sec * 1000000000LL + t->it_interval.tv_nsec;
+    alarm_at = g_now + t->it_value.tv_sec * 1000000000LL + t->it_value.tv_nsec;
+    return 0;
+}
+
+static int fake_ppoll(struct pollfd *fds, nfds_t n, const struct timespec *timeout,
+                      const sigset_t *mask)
+{
+    if (n != 2 || fds[0].fd != ALARM_FD || !interval)
+        abort();
+    if (poll(fds + 1, 1, 0) > 0) /* real eventfd */
+        return 1;
+    if (timeout) {
+        g_now += timeout->tv_sec * 1000000000LL + timeout->tv_nsec;
+        if (g_now < alarm_at)
+            return 0;
+        alarm_at += interval;
+        fds[0].revents = POLLIN;
+        return 1;
+    }
+    if (++alarms > 1200)
+        abort();
+    int64_t wake = alarm_at + (alarms % 2 ? 160000000 : 0);
+    suspended += wake - g_now;
+    g_now = wake;
+    alarm_at += interval;
+    fds[0].revents = POLLIN;
+    return 1;
+}
+#define timerfd_create fake_timerfd_create
+#define timerfd_settime fake_timerfd_settime
+#define ppoll fake_ppoll
+#endif
 
 /* AK09912: identity, fuse ROM (only readable in its mode), data registers. */
 static uint8_t g_ak_cntl2;
@@ -78,6 +174,16 @@ static int fake_ioctl(int fd, unsigned long req, void *arg)
 
     if (req != I2C_RDWR)
         return -1;
+    if (full_trace) {
+        trace("fd %d n %u", fd, x->nmsgs);
+        for (i = 0; i < x->nmsgs; i++)
+            trace(" [%x %x %u]", m[i].addr, m[i].flags, m[i].len);
+        trace("\n");
+    }
+#ifdef WIN_TEST
+    if (m->addr == 0x68)
+        advance_chip();
+#endif
     if (m->addr == 0x0c && g_ak_fail > 0) {
         g_ak_fail--;
         errno = EIO;
@@ -95,6 +201,12 @@ static int fake_ioctl(int fd, unsigned long req, void *arg)
             g_ak_cntl2 = m->buf[1];
         }
         if (m->addr == 0x68) {
+#ifdef WIN_TEST
+            if (m->buf[0] == 0x7f && m->buf[1] != 0 && m->buf[1] != 0x20)
+                abort();
+            if (!g_bank && m->buf[0] == 0x68 && m->buf[1] & 1)
+                fill = fraction = 0;
+#endif
             if (g_bank == 0 && m->buf[0] == 0x7d) {
                 for (i = 1; i < m->len; i++)
                     g_mem[(g_regs[0][0x7e] << 8) | g_regs[0][0x7c]++] = m->buf[i];
@@ -103,9 +215,27 @@ static int fake_ioctl(int fd, unsigned long req, void *arg)
             else
                 g_regs[g_bank][m->buf[0]] = m->buf[1];
         }
-        return 0;
+        return 1;
     }
     trace("R %02x: %02x %u\n", m->addr, m[0].buf[0], (unsigned)m[1].len);
+#ifdef WIN_TEST
+    if (m->addr == 0x68 && !g_bank) {
+        if (m->buf[0] == 0x72) {
+            if (short_read) {
+                short_read = 0;
+                return 1;
+            }
+            if (m[1].len > fill)
+                abort();
+            memcpy(m[1].buf, fifo, m[1].len);
+            fill -= m[1].len;
+            memmove(fifo, fifo + m[1].len, fill);
+            return 2;
+        }
+        g_regs[0][0x70] = fill >> 8;
+        g_regs[0][0x71] = fill;
+    }
+#endif
     memset(m[1].buf, 0, m[1].len);
     if (m[0].addr == 0x0c && m[0].buf[0] == 0x10)
         g_ak_reads++;
@@ -124,10 +254,16 @@ static int fake_ioctl(int fd, unsigned long req, void *arg)
         else
             m[1].buf[i] = (reg & 0x1f) == 0x12 ? 0x39 : 0;
     }
-    return 0;
+    if (m->addr == 0x68 && !g_bank && m->buf[0] == 0x1b)
+        g_regs[0][0x1b] = 0;
+    if (full_trace) {
+        for (i = 0; i < m[1].len; i++)
+            trace(" %02x", m[1].buf[i]);
+        trace("\n");
+    }
+    return 2;
 }
 
-static int64_t g_now = 1000000000LL;
 static int64_t g_last_delta;
 static int g_waits;
 static void (*g_on_wait)(void);
@@ -135,8 +271,13 @@ static void (*g_on_wait)(void);
 static int fake_clock_gettime(clockid_t id, struct timespec *ts)
 {
     (void)id;
-    ts->tv_sec = g_now / 1000000000LL;
-    ts->tv_nsec = g_now % 1000000000LL;
+    int64_t now = g_now;
+#ifdef WIN_TEST
+    if (id == CLOCK_MONOTONIC)
+        now -= suspended;
+#endif
+    ts->tv_sec = now / 1000000000LL;
+    ts->tv_nsec = now % 1000000000LL;
     return 0;
 }
 
@@ -169,6 +310,14 @@ static int fake_open(const char *path, int flags, ...)
 /* Only the Hall GPIO files are read(): no magnet. */
 static long fake_read(int fd, void *buf, size_t n)
 {
+#ifdef WIN_TEST
+    if (fd == ALARM_FD) {
+        *(uint64_t *)buf = 1;
+        return sizeof(uint64_t);
+    }
+    if (fd < 1000)
+        return read(fd, buf, n);
+#endif
     if (fd != 2000 || n < 1)
         return -1;
     memcpy(buf, "1", 1);
@@ -177,6 +326,10 @@ static long fake_read(int fd, void *buf, size_t n)
 
 static int fake_close(int fd)
 {
+#ifdef WIN_TEST
+    if (fd < 1000)
+        return close(fd);
+#endif
     (void)fd;
     return 0;
 }
@@ -188,7 +341,7 @@ static int g_total_sets;
 static void total_name(const char *name)
 {
     if (strcmp(name, "vendor.sensors.talkman.steps_total") != 0 ||
-        (strcmp(g_prop, "1") != 0 && strcmp(g_prop, "true") != 0))
+        (strcmp(g_backend, "win") && strcmp(g_prop, "1") && strcmp(g_prop, "true")))
         abort();
 }
 
@@ -202,6 +355,10 @@ int __system_property_set(const char *name, const char *value)
 
 int __system_property_get(const char *name, char *value)
 {
+    if (!strcmp(name, "persist.vendor.sensors.talkman.steps_backend")) {
+        strcpy(value, g_backend);
+        return (int)strlen(value);
+    }
     if (strcmp(name, "persist.vendor.sensors.talkman.steps") != 0) {
         total_name(name);
         strcpy(value, g_total_prop);
@@ -223,6 +380,7 @@ int __system_property_get(const char *name, char *value)
 #define MAG_CAL_PATH "mag-cal.txt" /* in the scratch directory of the run */
 
 #include HAL_SRC
+#undef ppoll
 
 /* ---- fake talkman_steps, unless the real one is linked (REAL_TS) ---- */
 #ifndef REAL_TS
@@ -377,6 +535,7 @@ static void scenario_trace(void)
     unsigned i;
     int k;
 
+    full_trace = 1;
     load_list();
     for (k = 0; k < g_n; k++)
         trace("sensor %d %d %s\n", g_sensors[k].handle, g_sensors[k].type,
@@ -395,6 +554,8 @@ static void scenario_trace(void)
     (g_dev->v0.common.close)(&g_dev->v0.common);
     open_dev();
     act(8, 1);
+    trace("mag reads %d, saves %d, wait %lld\n", g_ak_reads, g_total_sets,
+          (long long)g_last_delta);
     fputs(g_trace, stdout);
 }
 
@@ -1295,6 +1456,222 @@ static void scenario_poll(void)
 #endif
 #endif
 
+#ifdef WIN_TEST
+static int pushed, breaks, test_hour;
+static int group_first;
+static int64_t last_ms;
+static uint64_t walk_result, run_result;
+
+/* Observe the actual stub. Inject confirmed totals only after checking
+ * its real results, to exercise Android reporting without a step algorithm.
+ */
+void __real_talkman_winsteps_push(talkman_winsteps_state *, const int64_t *,
+                                  const float *, const float *, const float *, size_t);
+void __real_talkman_winsteps_break(talkman_winsteps_state *);
+void __real_talkman_winsteps_get(const talkman_winsteps_state *, uint64_t *,
+                                 uint64_t *, uint64_t *, uint64_t *);
+
+void __wrap_talkman_winsteps_push(talkman_winsteps_state *s, const int64_t *ms,
+                                   const float *x, const float *y, const float *z, size_t n)
+{
+    __real_talkman_winsteps_push(s, ms, x, y, z, n);
+    for (size_t i = 0; i < n; i++) {
+        CHECK(!last_ms || ms[i] == last_ms + 40);
+        CHECK(ms[i] <= g_now / 1000000);
+        last_ms = ms[i];
+        pushed++;
+        if (test_hour)
+            CHECK(x[i] == (int16_t)pushed * ACCEL_SCALE_MS2 - 0.125f);
+        if (group_first) {
+            CHECK(fabsf(x[i] - ((group_first + 4) * ACCEL_SCALE_MS2 - 0.125f)) < 0.00001f);
+            group_first += 9;
+        }
+        CHECK(fabsf(y[i] + 9.80665f / 2 + 0.25f) < 0.00001f);
+        CHECK(fabsf(z[i] - 9.80665f + 0.5f) < 0.00001f);
+    }
+}
+
+void __wrap_talkman_winsteps_break(talkman_winsteps_state *s)
+{
+    __real_talkman_winsteps_break(s);
+    breaks++;
+    last_ms = 0;
+}
+
+void __wrap_talkman_winsteps_get(const talkman_winsteps_state *s, uint64_t *walk,
+                                  uint64_t *run, uint64_t *wm, uint64_t *rm)
+{
+    uint64_t a, b;
+    __real_talkman_winsteps_get(s, walk, run, &a, &b);
+    CHECK(!*walk && !*run && !a && !b);
+    if (pushed == 90000 && test_hour) {
+        walk_result = 7;
+        run_result = 3;
+    }
+    *walk = walk_result;
+    *run = run_result;
+}
+
+static void sharing_table(void)
+{
+    const int periods[] = { 0, 200, 100, 50, 40, 20, 13, 10, 5 };
+    g_ak_drdy = 1;
+    g_accel_calibrated = 1;
+    g_regs[0][0x2d] = 0x40;
+    g_regs[0][0x33] = 0x02;
+    g_regs[0][0x34] = 0x90; /* 656 LSB = 40 dps */
+    for (int mask = 0; mask < 8; mask++) {
+        int steps = mask & 1, gyro = !!(mask & 2), mag = !!(mask & 4);
+        CHECK(!act(10, steps) && !act(8, gyro) && !act(1, mag));
+        CHECK(!g_dev->v0.setDelay(&g_dev->v0, 8, 5000000));
+        CHECK(!g_dev->v0.setDelay(&g_dev->v0, 1, 10000000));
+        for (unsigned i = 0; i < sizeof(periods) / sizeof(periods[0]); i++) {
+            int p = periods[i];
+            clear();
+            if (i <= 1)
+                CHECK(!act(7, p != 0));
+            if (p)
+                CHECK(!g_dev->batch(g_dev, 7, 0, p * 1000000LL, 0));
+            CHECK(!g_bank && !g_regs[1][0x10]);
+            CHECK(g_regs[1][0x11] == (steps ? (p ? 4 : 44) : 0));
+            CHECK(g_regs[0][0x67] == (steps ? 0x10 : 0));
+            CHECK(g_regs[0][3] == (steps ? 0x60 : 0x20));
+            CHECK(g_regs[0][7] == (steps && !gyro ? 7 : 0));
+            CHECK(g_regs[1][1] == 7 && g_regs[1][0x14] == 1);
+            CHECK(g_ak_cntl2 == (mag ? 8 : 0));
+            CHECK(interval == (steps ? (p ? 200000000LL : 3000000000LL) : 0));
+            if (i > 1)
+                CHECK(!g_trace_len);
+            tick(200000000);
+            const sensors_event_t *a = event_of(SENSOR_TYPE_ACCELEROMETER);
+            const sensors_event_t *g = event_of(SENSOR_TYPE_GYROSCOPE);
+            CHECK(!!a == !!p && !!g == gyro);
+            CHECK(!!event_of(SENSOR_TYPE_MAGNETIC_FIELD) == mag);
+            if (a)
+                CHECK(a->acceleration.x == 9.80665f - 0.125f &&
+                      a->acceleration.status == SENSOR_STATUS_ACCURACY_MEDIUM);
+            if (g)
+                CHECK(fabsf(g->gyro.x - 0.6981317f) < 0.00001f);
+            int before = pushed, lost = breaks;
+            int ac = 0, gc = 0, mc = 0;
+            for (int ms = 1; ms <= 400; ms++) {
+                tick(1000000);
+                ac += !!event_of(SENSOR_TYPE_ACCELEROMETER);
+                gc += !!event_of(SENSOR_TYPE_GYROSCOPE);
+                mc += !!event_of(SENSOR_TYPE_MAGNETIC_FIELD);
+                if (steps && !p && !gyro && ms % 200 == 0)
+                    CHECK(!g_dev->flush(g_dev, 10));
+            }
+            CHECK(ac == (p ? 400 / p : 0) && gc == 80 * gyro && mc == 40 * mag);
+            CHECK(pushed - before == 10 * steps && breaks == lost);
+        }
+        CHECK(!act(7, 0));
+    }
+    puts("ok 72 sharing states, calibrated raw rates, compass and 25 Hz output");
+}
+
+static void scenario_win(void)
+{
+    g_backend = "win";
+    strcpy(g_total_prop, "31");
+    g_regs[0][3] = 0x20;
+    load_list();
+    open_dev();
+    g_accel_offset[0] = 0.125f;
+    g_accel_offset[1] = 0.25f;
+    g_accel_offset[2] = 0.5f;
+    deny_alarm = 1;
+    CHECK(act(10, 1) == -EPERM && !g_enabled && !interval);
+    deny_alarm = 0;
+    CHECK(find(SENSOR_TYPE_STEP_COUNTER) && act(10, 1) == 0);
+    CHECK(g_regs[1][0x11] == 44 && g_regs[0][0x67] == 0x10);
+    CHECK(g_regs[0][3] == 0x60 && interval == 3000000000LL);
+    test_hour = 1;
+    int64_t start = g_now;
+    sensors_event_t ev;
+    CHECK(g_dev->v0.poll(&g_dev->v0, &ev, 1) == 1 && ev.u64.step_counter == 31);
+    CHECK(g_dev->v0.poll(&g_dev->v0, &ev, 1) == 1 && ev.u64.step_counter == 41);
+    CHECK(alarms == 1200 && generated == 90000 && pushed == 90000);
+    CHECK(!overflows && !breaks && !fill && last_ms == start / 1000000 + 3600000);
+    CHECK(mono_ns() == start && now_ns() == start + 3600000000000LL);
+    puts("ok 1 h suspended, 1200 alarms, 90000 calibrated frames, 40 ms spacing");
+    test_hour = 0;
+    clear();
+    tick(3600000000LL);
+    CHECK(overflows && breaks == 1 && !fill && pushed == 90000);
+    tick(3000000000LL);
+    CHECK(pushed == 90075 && !g_nev);
+    short_read = 1;
+    tick(3000000000LL);
+    CHECK(breaks == 2 && !fill && pushed == 90075);
+    g_now += 3600000000LL;
+    advance_chip();
+    g_regs[0][0x1b] = 0; /* full snapshot, no latched interrupt */
+    tick(0);
+    CHECK(breaks == 3 && !fill && pushed == 90075);
+    g_regs[0][0x67] = 0; /* stalled source */
+    tick(4040000000LL);
+    CHECK(breaks == 4 && g_regs[0][0x67] == 0x10 && pushed == 90075);
+    puts("ok full snapshot without status, stalled FIFO after 4040 ms");
+    CHECK(act(10, 0) == 0 && !interval && g_regs[0][3] == 0x20);
+    CHECK(act(10, 1) == 0);
+    tick(0);
+    CHECK(g_nev == 1 && g_ev[0].u64.step_counter == 41);
+    CHECK(act(10, 0) == 0);
+    puts("ok alarm denial, overflow, short transfer, recovery and monotonic toggle");
+    generated = 0;
+    CHECK(!act(7, 1) && !act(10, 1));
+    group_first = 1;
+    tick(53000000);
+    tick(51000000);
+    tick(96000000);
+    CHECK(group_first == 46 && generated == 45);
+    group_first = 0;
+    int lost = breaks;
+    g_now -= 100000000;
+    CHECK(!g_dev->flush(g_dev, 10) && breaks == lost + 1);
+    tick(0);
+    walk_result = 9;
+    g_now += 40000000;
+    CHECK(!g_dev->flush(g_dev, 10));
+    CHECK(g_qcount == 2 && g_q[g_qhead].u64.step_counter == 43 &&
+          g_q[(g_qhead + 1) % QMAX].meta_data.what == META_DATA_FLUSH_COMPLETE);
+    tick(0);
+    CHECK(!(g_dev->v0.common.close)(&g_dev->v0.common) && !interval);
+    open_dev();
+    CHECK(!act(10, 1));
+    tick(0);
+    CHECK(g_nev == 1 && g_ev[0].u64.step_counter == 43 && !strcmp(g_total_prop, "43"));
+    puts("ok split 9:1 groups, backward time, flush ordering and reopen");
+    sharing_table();
+    CHECK(!act(1, 0) && !act(8, 0) && !act(7, 1));
+    clear();
+    CHECK(!g_dev->v0.setDelay(&g_dev->v0, 7, 5000000));
+    int before = pushed;
+    for (int i = 0; i <= 200; i++) {
+        CHECK(g_dev->v0.poll(&g_dev->v0, &ev, 1) == 1 && ev.sensor == 7);
+        if (!i)
+            start = ev.timestamp;
+        CHECK(ev.timestamp == start + i * 5000000LL);
+    }
+    CHECK(pushed - before == 25);
+    puts("ok shared poll: 200 Hz delivery, 25 Hz FIFO output");
+    (g_dev->v0.common.close)(&g_dev->v0.common);
+    CHECK(g_regs[1][0x11] == 0 && !interval && !g_regs[0][0x67]);
+}
+
+static void scenario_win_priority(void)
+{
+    g_backend = "win";
+    g_prop = "true";
+    load_list();
+    open_dev();
+    CHECK(!g_steps_image && act(10, 1) == 0 && g_regs[0][3] == 0x40);
+    CHECK(!has("W 68: 7d ") && !has("W 68: 06 80"));
+    (g_dev->v0.common.close)(&g_dev->v0.common);
+}
+#endif
+
 int main(int argc, char **argv)
 {
     CHECK(argc >= 2);
@@ -1309,6 +1686,10 @@ int main(int argc, char **argv)
 #ifndef BASELINE
     static const struct { const char *name; void (*fn)(void); } t[] = {
 #ifdef REAL_TS
+#ifdef WIN_TEST
+        { "win", scenario_win },
+        { "win_priority", scenario_win_priority },
+#endif
         { "accel_first_real", scenario_accel_first_real },
         { "warm_reboot", scenario_warm_reboot },
         { "warm_reboot_accel", scenario_warm_reboot_accel },

@@ -23,19 +23,23 @@
 #include <linux/input.h>
 #include <log/log.h>
 #include <math.h>
+#include <poll.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/eventfd.h>
 #include <sys/ioctl.h>
 #include <sys/system_properties.h>
+#include <sys/timerfd.h>
 #include <time.h>
 #include <unistd.h>
 
 #include <hardware/sensors.h>
 
 #include "talkman_steps.h"
+#include "talkman_winsteps.h"
 
 #include "talkman_als.h"
 
@@ -62,6 +66,7 @@
 #define N_SENSORS 10
 
 #define STEPS_PROPERTY "persist.vendor.sensors.talkman.steps"
+#define STEPS_BACKEND_PROPERTY "persist.vendor.sensors.talkman.steps_backend"
 /* Steps of this boot, for a HAL restart. Volatile: a reboot clears it. */
 #define STEPS_TOTAL_PROPERTY "vendor.sensors.talkman.steps_total"
 #define STEPS_SAVE_NS 60000000000LL
@@ -340,7 +345,7 @@ static const struct sensor_t k_gyro = {
     .flags = SENSOR_FLAG_CONTINUOUS_MODE,
 };
 
-/* Listed only with STEPS_PROPERTY set and a usable DMP program file. */
+/* One on-change handle, owned by exactly one backend. */
 static const struct sensor_t k_steps = {
     .name = "ICM-206xx Step Counter",
     .vendor = "TDK InvenSense",
@@ -414,6 +419,17 @@ static int g_saved;             /* g_saved_total is in the property */
 static uint64_t g_saved_total;
 static int64_t g_save_next_ns;  /* no periodic save before this time */
 
+/* NOT 1:1 with Windows. AP FIFO path, exclusively under g_lock. */
+static int g_win;
+static struct {
+    talkman_winsteps_state state;
+    uint64_t base, total;
+    int alarm, notify;
+    int stride, used, gyro_standby, started;
+    int64_t last_ns, observed_ns;
+    int32_t sum[3];
+} g_fifo = { .alarm = -1, .notify = -1 };
+
 static sensors_event_t g_q[QMAX];
 static int g_qhead;
 static int g_qcount;
@@ -463,8 +479,11 @@ static int i2c_xfer(int fd, uint8_t addr, uint16_t flags,
         .msgs = &msg,
         .nmsgs = 1,
     };
-    if (ioctl(fd, I2C_RDWR, &xfer) < 0)
+    int rc = ioctl(fd, I2C_RDWR, &xfer);
+    if (rc < 0)
         return -errno;
+    if (g_win && addr == IMU_ADDR && rc != 1)
+        return -EIO;
     return 0;
 }
 
@@ -489,8 +508,11 @@ static int i2c_read_regs(int fd, uint8_t addr, uint8_t reg,
     msgs[1].buf = buf;
     xfer.msgs = msgs;
     xfer.nmsgs = 2;
-    if (ioctl(fd, I2C_RDWR, &xfer) < 0)
+    int rc = ioctl(fd, I2C_RDWR, &xfer);
+    if (rc < 0)
         return -errno;
+    if (g_win && addr == IMU_ADDR && rc != 2)
+        return -EIO;
     return 0;
 }
 
@@ -1169,6 +1191,8 @@ static int imu_icm_wake(void)
     int bank_ok = imu_icm_bank(ICM_BANK0);
     g_imu_raw = gyro_rc == 0 && accel_rc == 0 && read_rc == 0 && config == 0x01
         && bank_ok;
+    if (g_win && g_imu_raw)
+        g_fifo.gyro_standby = 0;
     return g_imu_raw;
 }
 
@@ -1215,20 +1239,25 @@ static int parse_total(const char *text, uint64_t *total)
     return 1;
 }
 
-static void save_total_locked(void)
+static void save_count_locked(uint64_t total)
 {
     char value[PROP_VALUE_MAX];
 
     g_save_next_ns = now_ns() + STEPS_SAVE_NS;
-    if (g_saved && g_saved_total == g_ts.total)
+    if (g_saved && g_saved_total == total)
         return;
-    snprintf(value, sizeof(value), "%llu", (unsigned long long)g_ts.total);
+    snprintf(value, sizeof(value), "%llu", (unsigned long long)total);
     if (__system_property_set(STEPS_TOTAL_PROPERTY, value) != 0) {
         ALOGE("cannot set %s", STEPS_TOTAL_PROPERTY);
         return;
     }
     g_saved = 1;
-    g_saved_total = g_ts.total;
+    g_saved_total = total;
+}
+
+static void save_total_locked(void)
+{
+    save_count_locked(g_ts.total);
 }
 
 /* Continue from an earlier HAL process of this boot, if there was one. */
@@ -1240,7 +1269,10 @@ static void load_total(void)
     g_saved = parse_total(value, &g_saved_total);
     if (!g_saved && value[0] != '\0')
         ALOGE("ignoring %s=%s", STEPS_TOTAL_PROPERTY, value);
-    ts_resume(&g_ts, g_saved ? &g_saved_total : NULL);
+    if (g_win)
+        g_fifo.base = g_fifo.total = g_saved ? g_saved_total : 0;
+    else
+        ts_resume(&g_ts, g_saved ? &g_saved_total : NULL);
 }
 
 /* Read the property once and check the program file. No bus access. */
@@ -1258,6 +1290,16 @@ static void load_steps_image(void)
     if (done)
         return;
     done = 1;
+    __system_property_get(STEPS_BACKEND_PROPERTY, value);
+    if (strcmp(value, "win") == 0) {
+        g_win = 1;
+        talkman_winsteps_init(&g_fifo.state);
+        load_total();
+#ifdef TALKMAN_WINSTEPS_STUB
+        ALOGW("win step backend uses a stub: counts no steps");
+#endif
+        return;
+    }
     __system_property_get(STEPS_PROPERTY, value);
     if (strcmp(value, "1") != 0 && strcmp(value, "true") != 0)
         return;
@@ -1468,6 +1510,247 @@ static void ts_deferred_locked(void)
     imu_fallback_locked();
 }
 
+/*
+ * NOT 1:1 with Windows. ICM-20648 DS-000179 rev 1.5, banks 0 and 2.
+ * 1125 / (44 + 1) = 25. With a raw accelerometer client use 1125 / 5
+ * = 225 (above the HAL's 200 Hz maximum), then average groups of nine.
+ * A fixed shared ODR avoids touching the chip on setDelay/batch.
+ */
+#define FIFO_STATUS_2 0x1b
+#define FIFO_EN_1 0x66
+#define FIFO_EN_2 0x67
+#define FIFO_RST 0x68
+#define FIFO_MODE 0x69
+#define FIFO_COUNTH 0x70
+#define FIFO_R_W 0x72
+#define FIFO_CFG 0x76
+#define FIFO_ENABLE 0x40
+#define FIFO_ACCEL 0x10
+#define FIFO_FRAMES (512 / 6)
+#define FIFO_PERIOD_NS (TALKMAN_WINSTEPS_SAMPLE_MS * 1000000LL)
+
+static int fifo_write(uint8_t reg, uint8_t value)
+{
+    return i2c_write_reg(g_i2c4, IMU_ADDR, reg, value);
+}
+
+static int fifo_read(uint8_t reg, uint8_t *data, int n)
+{
+    return i2c_read_regs(g_i2c4, IMU_ADDR, reg, data, n);
+}
+
+/* Never change I2C_MST_EN, bypass, gyro range or the auxiliary bus. */
+static int fifo_config_locked(int stride)
+{
+    uint8_t ctrl, status;
+    int failed;
+
+    if (!imu_icm_bank(ICM_BANK0) || fifo_read(ICM_REG_USER_CTRL, &ctrl, 1)
+            || (ctrl & ICM_USER_CTRL_DMP_EN))
+        return -EIO;
+    ctrl &= ~FIFO_ENABLE;
+    if (fifo_write(ICM_REG_USER_CTRL, ctrl) || fifo_write(FIFO_EN_2, 0)
+            || fifo_write(FIFO_EN_1, 0) || fifo_write(FIFO_CFG, 0)
+            || fifo_write(FIFO_MODE, stride ? 1 : 0)
+            || fifo_write(FIFO_RST, 0x1f) || fifo_write(FIFO_RST, 0)
+            || fifo_read(FIFO_STATUS_2, &status, 1))
+        return -EIO;
+    failed = !imu_icm_bank(ICM_BANK2)
+        || fifo_write(ICM_REG_ACCEL_DIV_1, 0)
+        || fifo_write(ICM_REG_ACCEL_DIV_2, stride ? 45 / stride - 1 : 0);
+    if (!imu_icm_bank(ICM_BANK0) || failed)
+        return -EIO;
+    if (stride && (fifo_write(FIFO_EN_2, FIFO_ACCEL)
+                   || fifo_write(ICM_REG_USER_CTRL, ctrl | FIFO_ENABLE)))
+        return -EIO;
+    return 0;
+}
+
+/* Return only complete, unambiguous frames. Snapshot mode prevents overwrite
+ * while reading. Check for an overflow during the burst before committing it.
+ */
+static int fifo_drain_locked(void)
+{
+    uint8_t data[6 * FIFO_FRAMES], count[2], status, ctrl;
+    float xyz[3][FIFO_FRAMES];
+    int64_t ms[FIFO_FRAMES];
+    int64_t now = now_ns();
+    int n = 0;
+
+    if (now < g_fifo.observed_ns || !imu_icm_bank(ICM_BANK0)
+            || fifo_read(ICM_REG_USER_CTRL, &ctrl, 1)
+            || (ctrl & (ICM_USER_CTRL_DMP_EN | FIFO_ENABLE)) != FIFO_ENABLE
+            || fifo_read(FIFO_STATUS_2, &status, 1) || (status & 0x1f)
+            || fifo_read(FIFO_COUNTH, count, 2))
+        return -EIO;
+    int bytes = ((count[0] & 0x1f) << 8) | count[1];
+    /* No interrupt pin is used. Even without a latched status, a full
+     * snapshot beyond its retention time is ambiguous.
+     */
+    if (bytes > (int)sizeof(data) || bytes % 6
+            || (bytes == (int)sizeof(data) && now - g_fifo.observed_ns >
+                FIFO_FRAMES * FIFO_PERIOD_NS / g_fifo.stride)
+            || (bytes && fifo_read(FIFO_R_W, data, bytes))
+            || fifo_read(FIFO_STATUS_2, &status, 1) || (status & 0x1f))
+        return -EIO;
+
+    /* Count samples, not wakeups. Correct initial phase for a first frame
+     * that arrived early. A clock slip must not splice two different
+     * 40 ms grids into one continuous sequence.
+     */
+    int outputs = (g_fifo.used + bytes / 6) / g_fifo.stride;
+    int64_t end = g_fifo.last_ns + outputs * FIFO_PERIOD_NS;
+    if (now - end > TALKMAN_WINSTEPS_GAP_MS * 1000000LL)
+        return -EIO;
+    if (outputs && (end > now || now - end >= 2 * FIFO_PERIOD_NS)) {
+        if (g_fifo.started)
+            talkman_winsteps_break(&g_fifo.state);
+        g_fifo.last_ns = now - outputs * FIFO_PERIOD_NS;
+    }
+    g_fifo.observed_ns = now;
+    for (int i = 0; i < bytes; i += 6) {
+        for (int j = 0; j < 3; j++)
+            g_fifo.sum[j] += be16(data + i + 2 * j);
+        if (++g_fifo.used < g_fifo.stride)
+            continue;
+        for (int j = 0; j < 3; j++) {
+            xyz[j][n] = g_fifo.sum[j] * ACCEL_SCALE_MS2 / g_fifo.stride
+                - g_accel_offset[j];
+            g_fifo.sum[j] = 0;
+        }
+        g_fifo.used = 0;
+        g_fifo.last_ns += FIFO_PERIOD_NS;
+        ms[n++] = g_fifo.last_ns / 1000000LL;
+    }
+    if (n) {
+        talkman_winsteps_push(&g_fifo.state, ms, xyz[0], xyz[1], xyz[2], n);
+        g_fifo.started = 1;
+    }
+    return 0;
+}
+
+static void fifo_report_locked(void)
+{
+    sensors_event_t ev;
+    uint64_t walk, run;
+
+    talkman_winsteps_get(&g_fifo.state, &walk, &run, NULL, NULL);
+    uint64_t count = UINT64_MAX;
+    if (walk <= UINT64_MAX - g_fifo.base && run <= UINT64_MAX - g_fifo.base - walk)
+        count = g_fifo.base + walk + run;
+    if (count > g_fifo.total) {
+        g_fifo.total = count;
+        save_count_locked(count); /* volatile, cleared by reboot */
+    }
+    if (!(g_enabled & (1 << HANDLE_STEPS))
+            || (g_have_count && g_fifo.total == g_last_count))
+        return;
+    fill_common(&ev, HANDLE_STEPS, SENSOR_TYPE_STEP_COUNTER);
+    ev.u64.step_counter = g_last_count = g_fifo.total;
+    g_have_count = 1;
+    enqueue_locked(&ev);
+}
+
+/* One periodic wake alarm. No ICM interrupt fd exists in this HAL. */
+static int fifo_alarm_locked(int stride)
+{
+    struct itimerspec spec = { 0 };
+
+    if (stride) {
+        if (g_fifo.notify < 0)
+            g_fifo.notify = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+        if (g_fifo.notify < 0)
+            return -errno;
+        if (g_fifo.alarm < 0)
+            g_fifo.alarm = timerfd_create(CLOCK_BOOTTIME_ALARM, TFD_CLOEXEC | TFD_NONBLOCK);
+        if (g_fifo.alarm < 0)
+            return -errno;
+        if (stride == 1)
+            spec.it_interval.tv_sec = 3;
+        else
+            spec.it_interval.tv_nsec = 200000000;
+        spec.it_value = spec.it_interval;
+    }
+    if (g_fifo.alarm >= 0 && timerfd_settime(g_fifo.alarm, 0, &spec, NULL))
+        return -errno;
+    return 0;
+}
+
+static void fifo_break_locked(void)
+{
+    talkman_winsteps_break(&g_fifo.state);
+    g_fifo.started = 0;
+    g_fifo.used = 0;
+    memset(g_fifo.sum, 0, sizeof(g_fifo.sum));
+    g_fifo.stride = 0;
+}
+
+static int fifo_gyro_locked(int standby)
+{
+    if (g_fifo.gyro_standby == standby)
+        return 0;
+    if (!imu_icm_bank(ICM_BANK0) || fifo_write(ICM_REG_PWR_MGMT_2, standby ? 7 : 0))
+        return -EIO;
+    g_fifo.gyro_standby = standby;
+    if (!standby && (g_enabled & (1 << HANDLE_GYRO)))
+        g_next_ns[HANDLE_GYRO] = now_ns() + IMU_SETTLE_NS;
+    return 0;
+}
+
+static int fifo_apply_locked(void)
+{
+    int stride = !(g_enabled & (1 << HANDLE_STEPS)) ? 0
+        : (g_enabled & (1 << HANDLE_ACCEL)) ? 9 : 1;
+    int rc;
+
+    int standby = stride && !(g_enabled & (1 << HANDLE_GYRO));
+    if (stride == g_fifo.stride && !fifo_gyro_locked(standby))
+        return 0;
+    if (g_fifo.stride) {
+        if (!fifo_drain_locked())
+            fifo_report_locked();
+        fifo_break_locked();
+    }
+    rc = fifo_alarm_locked(stride);
+    if (!rc)
+        rc = fifo_gyro_locked(standby);
+    if (!rc)
+        rc = fifo_config_locked(stride);
+    if (rc) {
+        ALOGE("step FIFO setup failed: %d", rc);
+        fifo_alarm_locked(0);
+        if (fifo_config_locked(0))
+            ALOGE("cannot restore raw accelerometer divider");
+        if (fifo_gyro_locked(0))
+            ALOGE("cannot restore gyroscope power");
+        return rc;
+    }
+    g_fifo.stride = stride;
+    g_fifo.last_ns = g_fifo.observed_ns = now_ns();
+    g_next_ns[HANDLE_STEPS] = g_fifo.last_ns;
+    return 0;
+}
+
+static void fifo_sample_locked(void)
+{
+    if (g_fifo.stride && fifo_drain_locked()) {
+        ALOGW("step FIFO discontinuity; restarting");
+        fifo_break_locked();
+        imu_wake_if_needed_locked();
+    }
+    if (!g_fifo.stride && fifo_apply_locked()) {
+        g_next_ns[HANDLE_STEPS] = now_ns() + STEPS_PERIOD_NS;
+        return;
+    }
+    fifo_report_locked();
+    /* Drain opportunistically on other clients' polls. Only the alarm
+     * schedules a wake for the FIFO, even with a slow raw client.
+     */
+    g_next_ns[HANDLE_STEPS] = now_ns() +
+        ((g_enabled & ~(1 << HANDLE_STEPS)) ? FIFO_PERIOD_NS : 3000000000LL);
+}
+
+
 /* With the step counter active, the only place that sets the IMU state. */
 static void imu_apply_locked(void)
 {
@@ -1624,6 +1907,10 @@ static void ensure_sensor_list(void)
     }
     load_steps_image();
     g_imu_kind = imu_probe();
+    if (g_win && g_imu_kind == IMU_ICM && fifo_config_locked(0)) {
+        ALOGE("cannot initialize step FIFO");
+        g_win = 0;
+    }
     g_imu_probed = 1;
     probe_hall_input();
     if (!g_zpa_probed) {
@@ -1641,8 +1928,13 @@ static void ensure_sensor_list(void)
     if (g_imu_kind != IMU_NONE) {
         g_list[g_list_n++] = k_accel;
         g_list[g_list_n++] = k_gyro;
-        if (g_steps_image) {
-            g_list[g_list_n++] = k_steps;
+        if (g_steps_image || g_win) {
+            g_list[g_list_n] = k_steps;
+            if (g_win) {
+                g_list[g_list_n].name = "Talkman CPU Step Counter";
+                g_list[g_list_n].power = k_accel.power;
+            }
+            g_list_n++;
             g_have_steps = 1;
         }
     }
@@ -1720,8 +2012,12 @@ static void sample_locked(void)
         g_next_ns[HANDLE_HALL_BACK] = t + 100000000LL;
     }
     if ((g_enabled & (1 << HANDLE_STEPS)) && t >= g_next_ns[HANDLE_STEPS]) {
-        steps_sample_locked();
-        g_next_ns[HANDLE_STEPS] = t + STEPS_PERIOD_NS;
+        if (g_win) {
+            fifo_sample_locked();
+        } else {
+            steps_sample_locked();
+            g_next_ns[HANDLE_STEPS] = t + STEPS_PERIOD_NS;
+        }
     }
     zpa_sample_locked(t);
 }
@@ -1739,9 +2035,23 @@ static void enqueue_flush_locked(int handle)
     enqueue_locked(&ev);
 }
 
+/* NOT 1:1 with Windows. Wake a poll blocked on either the legacy condition
+ * variable or a suspend-aware alarm. eventfd retains the signal across unlock.
+ */
+static void signal_poll_locked(void)
+{
+    pthread_cond_signal(&g_cv);
+    if (g_fifo.notify >= 0) {
+        uint64_t one = 1;
+        while (write(g_fifo.notify, &one, sizeof(one)) < 0 && errno == EINTR)
+            ;
+    }
+}
+
 static int activate(struct sensors_poll_device_t *dev, int handle, int enabled)
 {
     int idx = handle_index(handle);
+    int rc = 0;
     (void)dev;
     if (idx < 0)
         return -EINVAL;
@@ -1798,12 +2108,27 @@ static int activate(struct sensors_poll_device_t *dev, int handle, int enabled)
             g_have_hall_back = 0;
     }
     if (g_have_steps && (handle == HANDLE_ACCEL || handle == HANDLE_GYRO ||
-                         handle == HANDLE_STEPS))
-        imu_apply_locked();
-    pthread_cond_signal(&g_cv);
+                         handle == HANDLE_STEPS)) {
+        if (g_win) {
+            if (enabled && !g_fifo.stride)
+                imu_wake_if_needed_locked();
+            rc = fifo_apply_locked();
+            if (rc && handle == HANDLE_STEPS && enabled)
+                g_enabled &= ~(1 << HANDLE_STEPS);
+            if (rc && handle != HANDLE_STEPS) {
+                g_next_ns[HANDLE_STEPS] = now_ns() + STEPS_PERIOD_NS;
+                rc = 0; /* keep raw clients running, retry FIFO from poll */
+            }
+        } else {
+            imu_apply_locked();
+        }
+    }
+    if (g_fifo.stride && enabled)
+        g_next_ns[HANDLE_STEPS] = now_ns();
+    signal_poll_locked();
     pthread_mutex_unlock(&g_lock);
     ALOGI("activate handle=%d enabled=%d", handle, enabled);
-    return 0;
+    return rc;
 }
 
 static int set_delay(struct sensors_poll_device_t *dev, int handle,
@@ -1826,8 +2151,34 @@ static int set_delay(struct sensors_poll_device_t *dev, int handle,
     g_period_ns[handle] = period_ns;
     if (handle == HANDLE_MAG && (g_enabled & (1 << HANDLE_MAG)))
         ak_apply_period_locked();
+    if (g_win && g_fifo.stride)
+        signal_poll_locked();
     pthread_mutex_unlock(&g_lock);
     return 0;
+}
+
+static void fifo_wait_locked(int64_t delta)
+{
+    struct pollfd fds[] = {
+        { .fd = g_fifo.alarm, .events = POLLIN },
+        { .fd = g_fifo.notify, .events = POLLIN },
+    };
+    struct timespec timeout = { delta / 1000000000LL, delta % 1000000000LL };
+    int only_steps = g_enabled == (1 << HANDLE_STEPS);
+    uint64_t ticks;
+
+    pthread_mutex_unlock(&g_lock);
+    int ready = ppoll(fds, 2, only_steps ? NULL : &timeout, NULL);
+    pthread_mutex_lock(&g_lock);
+    if (ready <= 0)
+        return;
+    if ((fds[1].revents & POLLIN) && g_fifo.notify == fds[1].fd) {
+        while (read(g_fifo.notify, &ticks, sizeof(ticks)) < 0 && errno == EINTR)
+            ;
+    }
+    if ((fds[0].revents & POLLIN) && g_fifo.alarm == fds[0].fd
+            && read(g_fifo.alarm, &ticks, sizeof(ticks)) == sizeof(ticks))
+        g_next_ns[HANDLE_STEPS] = 0;
 }
 
 static int poll_events(struct sensors_poll_device_t *dev,
@@ -1846,6 +2197,8 @@ static int poll_events(struct sensors_poll_device_t *dev,
         int64_t wake;
         int i;
         for (i = HANDLE_MAG; i <= HANDLE_STEPS; i++) {
+            if (i == HANDLE_STEPS && g_fifo.stride)
+                continue;
             if ((g_enabled & (1 << i)) && g_next_ns[i] > 0) {
                 int64_t d = g_next_ns[i] - now;
                 if (d < delta)
@@ -1859,7 +2212,14 @@ static int poll_events(struct sensors_poll_device_t *dev,
         wake = mono_ns() + delta;
         ts.tv_sec = wake / 1000000000LL;
         ts.tv_nsec = wake % 1000000000LL;
-        pthread_cond_timedwait(&g_cv, &g_lock, &ts);
+        if (g_fifo.stride)
+            fifo_wait_locked(delta);
+        else
+            pthread_cond_timedwait(&g_cv, &g_lock, &ts);
+        if (g_win && !g_opened) {
+            pthread_mutex_unlock(&g_lock);
+            return -ENODEV;
+        }
         sample_locked();
         if (g_qcount == 0 && g_enabled == 0) {
             /* Nothing enabled: wait for activate instead of spinning. */
@@ -1894,7 +2254,11 @@ static int flush_sensor(struct sensors_poll_device_1 *dev, int handle)
         pthread_mutex_unlock(&g_lock);
         return -EINVAL;
     }
+    if (g_win && handle == HANDLE_STEPS)
+        fifo_sample_locked();
     enqueue_flush_locked(handle);
+    if (g_fifo.stride)
+        signal_poll_locked();
     pthread_mutex_unlock(&g_lock);
     return 0;
 }
@@ -1916,6 +2280,16 @@ static int close_sensors(struct hw_device_t *dev)
         mag_cal_store_locked();
     }
     g_enabled = 0;
+    if (g_win) {
+        fifo_apply_locked();
+        signal_poll_locked();
+        if (g_fifo.alarm >= 0)
+            close(g_fifo.alarm);
+        if (g_fifo.notify >= 0)
+            close(g_fifo.notify);
+        g_fifo.alarm = g_fifo.notify = -1;
+        drop_handle_locked(HANDLE_STEPS);
+    }
     /* Stop a running counter while the bus is open; its total is kept. */
     if (g_have_steps && g_ts.running)
         imu_apply_locked();
@@ -1955,7 +2329,9 @@ static int open_sensors(const struct hw_module_t *module, const char *id,
         return err;
     ak_init();
     apds_init();
+    pthread_mutex_lock(&g_lock);
     ensure_sensor_list();
+    pthread_mutex_unlock(&g_lock);
     memset(&g_device, 0, sizeof(g_device));
     g_device.v0.common.tag = HARDWARE_DEVICE_TAG;
     g_device.v0.common.version = SENSORS_DEVICE_API_VERSION_1_3;
@@ -1977,7 +2353,9 @@ static int get_sensors_list(struct sensors_module_t *module,
                             struct sensor_t const **list)
 {
     (void)module;
+    pthread_mutex_lock(&g_lock);
     ensure_sensor_list();
+    pthread_mutex_unlock(&g_lock);
     *list = g_list;
     ALOGI("get_sensors_list n=%d imu=%d", g_list_n, g_imu_kind);
     return g_list_n;

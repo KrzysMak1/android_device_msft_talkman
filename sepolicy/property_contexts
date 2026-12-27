@@ -73,4 +73,5 @@ ro.vendor.talkman.vib.                        u:object_r:vendor_talkman_vibrator
 
 # Motion sensor step counter switch and the count of this boot.
 persist.vendor.sensors.talkman.steps          u:object_r:vendor_talkman_sensors_prop:s0 exact bool
+persist.vendor.sensors.talkman.steps_backend  u:object_r:vendor_talkman_sensors_prop:s0 exact string
 vendor.sensors.talkman.steps_total            u:object_r:vendor_talkman_steps_total_prop:s0 exact uint
