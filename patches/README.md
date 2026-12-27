@@ -22,13 +22,13 @@ working tree, apart from four comments that named private note files.
 
 | Project | Patches | Purpose |
 |---|---|---|
-| `frameworks/base` | 7 | native HAL1 `Camera.openLegacy`; DNG vendor-tag colour profile; app freezer on cgroup v1 (kernel 3.10); Lumia colour profile, Windows colour pipeline (DSPP) + PCC path + Extra dim fix; zygote waits for a memory card used as internal storage; camera key; microG signature spoofing on user builds |
+| `frameworks/base` | 10 | native HAL1 `Camera.openLegacy`; DNG vendor-tag colour profile; app freezer on cgroup v1 (kernel 3.10); Lumia colour profile, Windows colour pipeline (DSPP) + PCC path + Extra dim fix; zygote waits for a memory card used as internal storage; camera key; microG signature spoofing on user builds; optional thermal HAL; opt-in Windows brightness and Glance |
 | `frameworks/av` | 2 | native HAL1 client for `connectLegacy()` (cameraserver, 32-bit); optional AVC level preset |
 | `frameworks/opt/telephony`, `frameworks/opt/net/ims` | 1 + 1 | legacy radio HAL data profiles; IMS binder state reset |
 | `hardware/interfaces` | 1 | audio HAL service: check HIDL transport of optional services |
-| `hardware/qcom/{audio,bt,display,gps,media}` | 1 each | CAF msm8994 HALs for 12L (clang, C++17, vendor partition, headers, Windows ACDB) |
+| `hardware/qcom/{audio,bt,display,gps,media}` | 3, 1, 2, 1, 1 | CAF msm8994 HALs for 12L (clang, C++17, vendor partition, headers, Windows ACDB) |
 | `lineage-sdk`, `vendor/lineage` | 1 + 1 | `CAMERA_LAUNCH` default; charger modules guard |
-| `packages/apps/Settings` | 1 | Display > Screen colours: Windows, Android and custom colours in one list |
+| `packages/apps/Settings` | 3 | Display > Screen colours: Windows, Android and custom colours in one list; fallback Wi-Fi country; brightness percent of the Windows slider |
 | `packages/modules/adb` | 1 | adbd blocking FunctionFS fallback (no AIO on 3.10) |
 | `bionic`, `build/make`, `system/core` | 1 each | unaligned `DT_REL` reads; `BOARD_SKIP_RECOVERY_PATCH`; cgroup v1 freezer |
 | `system/vold` | 1 | mount point of a card used as internal storage is created after the filesystem check |
@@ -51,7 +51,7 @@ Linux 5.15 for the Binder freeze ABI. See `../CREDITS.md`.
   Windows "Color profile" app and are not in the patch. `extract-all.sh` cuts them out of your own
   phone's `displaysettings.appx` into `extract/out/`, and `apply.sh` copies them into
   `res/drawable-nodpi/`. Without them it writes grey placeholder PNGs so Settings still builds.
-* **Colour profile data.** `LumiaColorProfileController` contains constants derived from the
+* **Colour profile data.** `LumiaColorProfileController` and `LumiaSunlightController` contain constants derived from the
   Windows display driver data for this panel model (not per-unit), and reads the unit's own
   factory calibration at run time from `/data/system/lumia/linearDispCalProd.bin` (copied from
   the phone's DPP partition by the device's init script). Nothing per-unit is stored here.

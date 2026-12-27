@@ -75,12 +75,15 @@ phone at run time and checks its structure.
 | Front camera | preview works; image quality work continues |
 | Iris scanner | not supported |
 | Sensors (accelerometer, light, proximity, magnetometer, gyroscope, barometer) | work; calibration of several not verified |
-| Step counter | not working yet. The code for the sensor's own counter (DMP) is in the tree, off by default and **never run on a phone**; see `sensors/README.md` before you switch it on |
+| Step counter | not working yet. A Windows step backend (`persist.vendor.sensors.talkman.steps_backend=win`) has its interface here, but not the Windows algorithm: a stub counts nothing. The code for the sensor's own counter (DMP) is in the tree, off by default and **never run on a phone**; see `sensors/README.md` before you switch it on |
 | NFC (PN547) | enables; tags and HCE not verified |
 | GPS | GNSS engine runs; a fix outdoors is not verified. NMEA text is now read within the length the modem reports |
 | Encryption (FBE) | not enabled |
 | SELinux | permissive (rules are being collected) |
 | Android 13+ | not possible: the 3.10 kernel has no eBPF |
+
+The opt-in functions added on 27 December 2026 (brightness, Glance, camera, sensors, thermal, sound) are listed
+in [changes.md](changes.md#opt-in-windows-functions-2026-12-27-installed-switches-off-not-tried). They are off and not tried yet.
 
 Details and history: [changes.md](changes.md) (written for 18.1, still describes most of the hardware
 work), per-component READMEs (`camera/*/README.md`, `power/README.md`, `telephony/README.md`,

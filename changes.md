@@ -4,6 +4,34 @@ This file is a description of the tree. It is not a procedure.
 
 Purpose, Progress, and differences compared to the community repository stay in [`README.md`](README.md).
 
+### Opt-in Windows functions (2026-12-27, installed, switches off, not tried)
+
+The whole set was built and installed on one RM-1104. The phone boots, Wi-Fi, the front camera and 1080p
+video work with every switch off. **The functions themselves were checked on the host only.** Restart after
+changing a property. `R.` is `persist.vendor.camera.talkman.re16.`.
+
+| Function | Switch |
+|---|---|
+| Windows brightness slider and automatic brightness | `persist.sys.talkman.win_brightness=1`, `persist.vendor.sensors.talkman.win_als=1` |
+| 400 and 550 nits in sunlight | also `persist.sys.talkman.win_hbm=1` |
+| Assertive Display in sunlight, saturation through PA | `persist.sys.talkman.win_sunlight=1`, `persist.sys.talkman.colour_pa=1` |
+| Glance | build with `TALKMAN_GLANCE=true`; `mdss_dsi_panel.lp_mode_enable`, `persist.vendor.display.doze_suspend_enable`, `persist.sys.talkman.glance=1` |
+| Shared memory for focus, exposure and white balance | `persist.camera.talkman.afshm=1`, `persist.vendor.camera.talkman.shm3a=1` |
+| Focus retry and lens position | `persist.camera.talkman.afretry`, `.posturekeep`, `.cafexpnorm` |
+| Frame board in memory, process priorities | `R.frameboard=1`, `R.camsched=1` |
+| Front sharpening, tone index, faces, shading rhythm, focus motion | `R.frontcpp=2`, `R.toneidx=2`, `R.facetrack=1`, `R.lscsched=1`, `R.afmotion=1` |
+| Flash in a photo | `R.flashphoto=1`. 50 mA only; the LEDs can overheat |
+| Motion sensors, batching, idle sleep | `persist.vendor.sensors.talkman.motion`, `.motion_sig`, `.batch`, `.idle`. Without the Windows gesture algorithm (not included) no Windows gesture is recognised |
+| Windows thermal limits | `persist.vendor.talkman.thermal_win=1`. **Do not leave it on**: it powers the phone off at 56 C board, 68 C eMMC or 90 C cpu2, and cpu2 reached 90 C at full load with today's limits |
+| Temperature for Android | `persist.vendor.talkman.thermalhal=1` |
+| Four microphones, Windows speaker processing | `persist.vendor.audio.talkman.quad_rec`, `.quad_raw`, `.spk_windows` |
+| Stronger vibration brake | `persist.vendor.vibrator.talkman.safebrake` |
+
+- USB host is declared to apps only with `TALKMAN_USB_HOST=true`; it was declared although the driver was off.
+- The high brightness node is `fb0/talkman_hbm`. With the name `fb0/hbm` the LineageOS LiveDisplay HAL took it
+  over, exited and the boot looped.
+- This set needs the `lineage-19.1` kernel of the same day.
+
 ### Rear video frame rate, lost preview buffer (2026-12-24, installed on a phone)
 
 - Rear 1080p video had about 18 frames per second. Cause: the colour filter (`re16.yboost`) and Clarity run on the CPU for every frame, and the video buffer is mapped uncached and was read byte by byte. The filter now moves 64-byte blocks (`talkman_blockread.h`), and Clarity reads the GPU result through pixel buffers. Measured on one RM-1104: 29.5 and 29.7 fps with one or two gaps of about 70 ms in 5 s; front camera 30.0 fps, no gap. The colour filter gives the same bytes as before; the Clarity preview can differ by 1 of 255 (rarely 2). The recorded file does not contain Clarity.
