@@ -1,0 +1,186 @@
+--- a/tools/releasetools/common.py
++++ b/tools/releasetools/common.py
+@@ -2047,6 +2047,109 @@
+   return GetNonSparseImage(which, tmpdir, hashtree_info_generator)
+ 
+ 
++def GetDeclaredErofsPartitions(info_dict):
++  """Validate the experimental static, mapless EROFS system/vendor format."""
++  if info_dict is None:
++    return set()
++  result = set()
++  fstab = info_dict.get("fstab") or {}
++  for name in ("system", "vendor", "product", "odm", "system_ext",
++               "vendor_dlkm", "odm_dlkm"):
++    default = info_dict.get("fs_type", "") if name == "system" else ""
++    declared = info_dict.get(name + "_fs_type", default)
++    entry = fstab.get("/" + name)
++    recovery_type = entry.fs_type if entry else ""
++    if not (declared and declared.startswith("erofs") or
++            recovery_type.startswith("erofs")):
++      continue
++    if (name not in ("system", "vendor") or declared != "erofs" or
++        recovery_type != "erofs" or
++        entry.mount_point != "/" + name or entry.slotselect or
++        info_dict.get("use_dynamic_partitions") == "true" or
++        info_dict.get("ab_update") == "true" or
++        info_dict.get("avb_enable") == "true"):
++      raise ValueError("Unsupported or mismatched static EROFS partition: " + name)
++    if (not entry.device.startswith("/dev/block/") or
++        os.path.normpath(entry.device) != entry.device or
++        os.path.basename(entry.device) != name or
++        any(x in entry.device for x in ('"', "'", "\\", "\n", "\r"))):
++      raise ValueError("Unexpected EROFS block device: " + name)
++    verity_dev = info_dict.get(name + "_verity_block_device")
++    if verity_dev and verity_dev != entry.device:
++      raise ValueError("EROFS verity and fstab devices disagree: " + name)
++    if verity_dev and "verity_disable" in info_dict:
++      raise ValueError("Experimental EROFS does not support disabled verity")
++    result.add(name)
++  return result
++
++
++def GetErofsFullImage(which, tmpdir, input_zip, info_dict):
++  """Load an entire EROFS image as raw blocks, not a per-file block map.
++
++  Only for the experimental static non-A/B full-image update path. No filesystem
++  integrity or signature is inferred from checking the filesystem magic.
++  """
++  if which not in GetDeclaredErofsPartitions(info_dict):
++    raise ValueError("Not a declared EROFS partition: " + which)
++  path = os.path.join(tmpdir, "IMAGES", which + ".img")
++  mappath = os.path.join(tmpdir, "IMAGES", which + ".map")
++  if (os.path.lexists(mappath) or
++      "IMAGES/" + which + ".map" in input_zip.namelist()):
++    raise ValueError("Unexpected per-file map for EROFS: " + which)
++  if not os.path.isfile(path) or os.path.islink(path):
++    raise ValueError("Missing or nonregular EROFS image: " + which)
++  # A pre-extracted target-files directory must name the same image bytes as
++  # its archive, rather than a stale image left by an earlier build.
++  image_name = "IMAGES/" + which + ".img"
++  entries = [entry for entry in input_zip.infolist()
++             if entry.filename == image_name]
++  if len(entries) != 1 or entries[0].file_size != os.path.getsize(path):
++    raise ValueError("EROFS target-files image disagrees with archive: " + which)
++  with input_zip.open(entries[0]) as archived, open(path, "rb") as extracted:
++    while True:
++      expected = archived.read(1024 * 1024)
++      actual = extracted.read(1024 * 1024)
++      if expected != actual:
++        raise ValueError("EROFS extracted image disagrees with archive: " + which)
++      if not expected:
++        break
++  limit = int(info_dict[which + "_size"])
++  if limit <= 0 or limit % 4096:
++    raise ValueError("Invalid EROFS partition capacity: " + which)
++
++  with open(path, "rb") as stream:
++    sparse_magic = stream.read(4) == b"\x3a\xff\x26\xed"
++  if sparse_magic:
++    # Parse the official sparse header, bound expansion by the declared GPT
++    # capacity, then use the real libsparse converter. Do not ignore holes.
++    sparse = sparse_img.SparseImage(path, build_map=False)
++    try:
++      expected = sparse.blocksize * sparse.total_blocks
++      if sparse.blocksize != 4096 or expected <= 0 or expected > limit:
++        raise ValueError("Invalid sparse EROFS image extent: " + which)
++    finally:
++      sparse.simg_f.close()
++    raw = MakeTempFile(prefix=which + "-erofs-", suffix=".img")
++    RunAndCheckOutput(["simg2img", path, raw])
++    if os.path.getsize(raw) != expected:
++      raise ValueError("Expanded EROFS image size disagrees with header: " + which)
++  else:
++    raw = path
++  size = os.path.getsize(raw)
++  if size < 4096 or size % 4096 or size > limit:
++    raise ValueError("Invalid raw EROFS image extent: " + which)
++  # This legacy verity route intentionally refuses ambiguous trailing space.
++  # Never change/pad the already-produced verified bytes in the OTA generator.
++  if (info_dict.get("verity") == "true" and
++      info_dict.get(which + "_verity_block_device") and size != limit):
++    raise ValueError("Verified EROFS must cover its declared partition: " + which)
++  with open(raw, "rb") as stream:
++    stream.seek(1024)
++    if stream.read(4) != b"\xe2\xe1\xf5\xe0":
++      raise ValueError("Not an EROFS superblock: " + which)
++  return images.FileImage(raw)
++
++
+ def GetNonSparseImage(which, tmpdir, hashtree_info_generator=None):
+   """Returns a Image object suitable for passing to BlockImageDiff.
+ 
+@@ -3374,7 +3477,8 @@
+     "ext4": "EMMC",
+     "emmc": "EMMC",
+     "f2fs": "EMMC",
+-    "squashfs": "EMMC"
++    "squashfs": "EMMC",
++    "erofs": "EMMC"
+ }
+ 
+ 
+--- a/tools/releasetools/non_ab_ota.py
++++ b/tools/releasetools/non_ab_ota.py
+@@ -31,6 +31,29 @@
+                         device_specific):
+   """Returns a ordered dict of block differences with partition name as key."""
+ 
++  target_erofs = common.GetDeclaredErofsPartitions(target_info)
++  source_erofs = common.GetDeclaredErofsPartitions(source_info)
++  if target_erofs or source_erofs:
++    if source_zip:
++      raise RuntimeError("Incremental EROFS OTA is not supported")
++    if OPTIONS.backuptool:
++      raise RuntimeError("EROFS OTA cannot preserve mutable addon.d")
++    if OPTIONS.no_signing or not OPTIONS.verify:
++      raise RuntimeError("Experimental EROFS OTA requires signing and verification")
++    if target_info.get("verity") != "true":
++      raise RuntimeError("Experimental EROFS OTA requires legacy verity")
++    for partition in target_erofs:
++      # GetDeclaredErofsPartitions checked any present device declaration,
++      # but the full OTA route must also require one to exist for every
++      # immutable partition. Do not select or downgrade verification here.
++      verity_dev = target_info.get(partition + "_verity_block_device")
++      if (not verity_dev or
++          verity_dev != target_info["fstab"]["/" + partition].device):
++        raise RuntimeError("EROFS OTA requires a matching legacy verity device: " +
++                           partition)
++      if not HasPartition(target_zip, partition):
++        raise RuntimeError("Missing declared EROFS partition: " + partition)
++
+   def GetIncrementalBlockDifferenceForPartition(name):
+     if not HasPartition(source_zip, name):
+       raise RuntimeError(
+@@ -80,11 +103,17 @@
+       continue
+     # Full OTA update.
+     if not source_zip:
+-      tgt = common.GetUserImage(partition, OPTIONS.input_tmp, target_zip,
+-                                info_dict=target_info,
+-                                reset_file_map=True)
+-      block_diff_dict[partition] = common.BlockDifference(partition, tgt,
+-                                                          src=None)
++      if partition in target_erofs:
++        tgt = common.GetErofsFullImage(partition, OPTIONS.input_tmp,
++                                       target_zip, target_info)
++        block_diff_dict[partition] = common.BlockDifference(
++            partition, tgt, src=None, disable_imgdiff=True)
++      else:
++        tgt = common.GetUserImage(partition, OPTIONS.input_tmp, target_zip,
++                                  info_dict=target_info,
++                                  reset_file_map=True)
++        block_diff_dict[partition] = common.BlockDifference(partition, tgt,
++                                                            src=None)
+     # Incremental OTA update.
+     else:
+       block_diff_dict[partition] = GetIncrementalBlockDifferenceForPartition(
+@@ -107,6 +136,8 @@
+         "{} is not returning a list of BlockDifference objects".format(
+             function_name)
+     for diff in device_specific_diffs:
++      if diff.partition in target_erofs:
++        raise RuntimeError("Cannot override validated full EROFS block difference")
+       if diff.partition in block_diff_dict:
+         logger.warning("Duplicate block difference found. Device specific block"
+                        " diff for partition '%s' overrides the one in generic"
