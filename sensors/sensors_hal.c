@@ -40,6 +40,7 @@
 
 #include "talkman_steps.h"
 #include "talkman_winsteps.h"
+#include "talkman_motion.h"
 
 #include "talkman_als.h"
 
@@ -63,10 +64,20 @@
 #define HANDLE_GYRO 8
 #define HANDLE_TEMP 9
 #define HANDLE_STEPS 10
-#define N_SENSORS 10
+#define HANDLE_SIG_MOTION 11
+#define HANDLE_PICK_UP 12
+#define HANDLE_STATIONARY 13
+#define HANDLE_MOTION 14
+#define HANDLE_DEV_ORIENT 15
+#define N_SENSORS 15
 
 #define STEPS_PROPERTY "persist.vendor.sensors.talkman.steps"
 #define STEPS_BACKEND_PROPERTY "persist.vendor.sensors.talkman.steps_backend"
+#define MOTION_PROPERTY "persist.vendor.sensors.talkman.motion"
+/* Android's doze keeps significant motion armed all night. Without an interrupt
+ * line that is a wake-up every 3 s, so it has a switch of its own. */
+#define SIG_MOTION_PROPERTY "persist.vendor.sensors.talkman.motion_sig"
+#define BATCH_PROPERTY "persist.vendor.sensors.talkman.batch"
 /* Steps of this boot, for a HAL restart. Volatile: a reboot clears it. */
 #define STEPS_TOTAL_PROPERTY "vendor.sensors.talkman.steps_total"
 #define STEPS_SAVE_NS 60000000000LL
@@ -76,6 +87,11 @@
 /* Accelerometer and gyroscope start-up time (datasheet: 20 and 35 ms). */
 #define IMU_SETTLE_NS 50000000LL
 #define IMU_AG_MASK ((1 << HANDLE_ACCEL) | (1 << HANDLE_GYRO))
+#define IMU_MOTION_MASK ((1 << HANDLE_SIG_MOTION) | (1 << HANDLE_PICK_UP) | \
+                         (1 << HANDLE_STATIONARY) | (1 << HANDLE_MOTION) | \
+                         (1 << HANDLE_DEV_ORIENT))
+#define IMU_ONESHOT_MASK ((1 << HANDLE_SIG_MOTION) | (1 << HANDLE_PICK_UP) | \
+                          (1 << HANDLE_STATIONARY) | (1 << HANDLE_MOTION))
 
 /* OEM measurements: binary Hall state and internal die temperature. */
 #define TYPE_HALL_FRONT (SENSOR_TYPE_DEVICE_PRIVATE_BASE + 1)
@@ -100,6 +116,7 @@
 #define ICM_PWR_SLEEP 0x40
 #define ICM_REG_ACCEL_XOUT_H 0x2d
 #define ICM_REG_GYRO_XOUT_H 0x33
+#define ICM_REG_GYRO_SMPLRT_DIV 0x00 /* bank 2 */
 #define ICM_REG_GYRO_CONFIG_1 0x01
 #define ICM_REG_ACCEL_CONFIG 0x14
 #define ICM_REG_ACCEL_DIV_1 0x10 /* bank 2 */
@@ -121,7 +138,7 @@ _Static_assert(ICM_GYRO_CONFIG_2000DPS == TS_GYRO_CONFIG_1,
 #define HALL_FRONT_PATH "/sys/class/gpio/gpio42/value"
 #define HALL_BACK_PATH "/sys/class/gpio/gpio75/value"
 
-#define QMAX 64
+#define QMAX 256
 
 #define AK_WIA1 0x00
 #define AK_ST1 0x10
@@ -364,11 +381,104 @@ static const struct sensor_t k_steps = {
     .flags = SENSOR_FLAG_ON_CHANGE_MODE,
 };
 
+/* NOT 1:1 with Windows: standard Android motion/gesture sensors fed by the
+ * 25 Hz ICM-20648 FIFO + talkman_wingest/talkman_motion (off by default). */
+static const struct sensor_t k_sig_motion = {
+    .name = "Talkman Significant Motion",
+    .vendor = "Talkman",
+    .version = 1,
+    .handle = HANDLE_SIG_MOTION,
+    .type = SENSOR_TYPE_SIGNIFICANT_MOTION,
+    .maxRange = 1.0f,
+    .resolution = 1.0f,
+    .power = 0.5f,
+    .minDelay = -1,
+    .fifoReservedEventCount = 0,
+    .fifoMaxEventCount = 0,
+    .stringType = SENSOR_STRING_TYPE_SIGNIFICANT_MOTION,
+    .requiredPermission = "",
+    .maxDelay = 0,
+    .flags = SENSOR_FLAG_ONE_SHOT_MODE | SENSOR_FLAG_WAKE_UP,
+};
+
+static const struct sensor_t k_pick_up = {
+    .name = "Talkman Pick-Up Gesture",
+    .vendor = "Talkman",
+    .version = 1,
+    .handle = HANDLE_PICK_UP,
+    .type = SENSOR_TYPE_PICK_UP_GESTURE,
+    .maxRange = 1.0f,
+    .resolution = 1.0f,
+    .power = 0.5f,
+    .minDelay = -1,
+    .fifoReservedEventCount = 0,
+    .fifoMaxEventCount = 0,
+    .stringType = SENSOR_STRING_TYPE_PICK_UP_GESTURE,
+    .requiredPermission = "",
+    .maxDelay = 0,
+    .flags = SENSOR_FLAG_ONE_SHOT_MODE | SENSOR_FLAG_WAKE_UP,
+};
+
+static const struct sensor_t k_stationary = {
+    .name = "Talkman Stationary Detect",
+    .vendor = "Talkman",
+    .version = 1,
+    .handle = HANDLE_STATIONARY,
+    .type = SENSOR_TYPE_STATIONARY_DETECT,
+    .maxRange = 1.0f,
+    .resolution = 1.0f,
+    .power = 0.5f,
+    .minDelay = -1,
+    .fifoReservedEventCount = 0,
+    .fifoMaxEventCount = 0,
+    .stringType = SENSOR_STRING_TYPE_STATIONARY_DETECT,
+    .requiredPermission = "",
+    .maxDelay = 0,
+    .flags = SENSOR_FLAG_ONE_SHOT_MODE | SENSOR_FLAG_WAKE_UP,
+};
+
+static const struct sensor_t k_motion = {
+    .name = "Talkman Motion Detect",
+    .vendor = "Talkman",
+    .version = 1,
+    .handle = HANDLE_MOTION,
+    .type = SENSOR_TYPE_MOTION_DETECT,
+    .maxRange = 1.0f,
+    .resolution = 1.0f,
+    .power = 0.5f,
+    .minDelay = -1,
+    .fifoReservedEventCount = 0,
+    .fifoMaxEventCount = 0,
+    .stringType = SENSOR_STRING_TYPE_MOTION_DETECT,
+    .requiredPermission = "",
+    .maxDelay = 0,
+    .flags = SENSOR_FLAG_ONE_SHOT_MODE | SENSOR_FLAG_WAKE_UP,
+};
+
+static const struct sensor_t k_dev_orient = {
+    .name = "Talkman Device Orientation",
+    .vendor = "Talkman",
+    .version = 1,
+    .handle = HANDLE_DEV_ORIENT,
+    .type = SENSOR_TYPE_DEVICE_ORIENTATION,
+    .maxRange = 3.0f,
+    .resolution = 1.0f,
+    .power = 0.5f,
+    .minDelay = 0,
+    .fifoReservedEventCount = 0,
+    .fifoMaxEventCount = 0,
+    .stringType = SENSOR_STRING_TYPE_DEVICE_ORIENTATION,
+    .requiredPermission = "",
+    .maxDelay = 0,
+    .flags = SENSOR_FLAG_ON_CHANGE_MODE,
+};
+
 static int g_i2c4 = -1;
 static int g_i2c7 = -1;
 static int g_enabled;
 static int64_t g_period_ns[N_SENSORS + 1];
 static int64_t g_next_ns[N_SENSORS + 1];
+static int64_t g_max_latency_ns[N_SENSORS + 1];
 static int g_have_prox;
 static int g_have_light;
 static int g_have_hall_front;
@@ -419,14 +529,47 @@ static int g_saved;             /* g_saved_total is in the property */
 static uint64_t g_saved_total;
 static int64_t g_save_next_ns;  /* no periodic save before this time */
 
-/* NOT 1:1 with Windows. AP FIFO path, exclusively under g_lock. */
+/* NOT 1:1 with Windows. AP FIFO path, exclusively under g_lock.
+ *
+ * One-owner ICM-20648 state table:
+ *   1. OWNER_DMP   : g_steps_image && (g_enabled & STEPS). DMP owns the chip
+ *                    and its internal FIFO; raw accel/gyro read registers;
+ *                    motion sensors (if enabled) poll direct accel at 25 Hz.
+ *   2. OWNER_FIFO  : !OWNER_DMP && any of:
+ *                      - g_win && (g_enabled & STEPS)
+ *                      - g_motion_en && (g_enabled & IMU_MOTION_MASK)
+ *                      - g_batch_en && (ACCEL or GYRO has max_latency > 0)
+ *                    Hardware FIFO runs in snapshot mode (FIFO_MODE=1) at a
+ *                    shared ODR (1125 / (45/stride), stride in {1,3,5,9}) so
+ *                    boxcar averaging produces an exact 25 Hz stream for steps
+ *                    and motion while batched accel/gyro read the same frames.
+ *                    Unbatched accel/gyro coexist via direct register reads.
+ *   3. OWNER_DIRECT: !OWNER_DMP && !OWNER_FIFO && (g_enabled & IMU_AG_MASK).
+ *                    Legacy raw register reads (accel/gyro at 1125 Hz, no FIFO).
+ *   4. OWNER_NONE  : no IMU client enabled. FIFO/alarm off; DMP stopped/slept.
+ */
 static int g_win;
+static int g_motion_en;
+static int g_sig_motion_en;
+static int g_batch_en;
+static struct talkman_motion_state g_motion;
+static int64_t g_motion_direct_next_ns;
 static struct {
     talkman_winsteps_state state;
     uint64_t base, total;
     int alarm, notify;
     int stride, used, gyro_standby, started;
+    uint8_t en2;            /* active FIFO_EN_2 mask: 0, 0x10, 0x0e, 0x1e */
+    int frame_bytes;        /* 6 or 12 */
+    int accel_batch, gyro_batch;
+    int gyro_div_set;       /* 1 if GYRO_SMPLRT_DIV was written non-zero */
+    int oneshot_fired;      /* 1 if a one-shot auto-disabled during drain */
+    int64_t alarm_ns;       /* active timerfd interval (ns) */
+    int64_t next_ns;        /* next opportunistic poll time (ns) */
     int64_t last_ns, observed_ns;
+    int64_t frame_base_ns, frame_seq;
+    int accel_skip, gyro_skip; /* frames until the next batched event */
+    int wake;               /* the timer may wake the phone */
     int32_t sum[3];
 } g_fifo = { .alarm = -1, .notify = -1 };
 
@@ -463,6 +606,10 @@ static int handle_index(int handle)
         return handle;
     if (handle == HANDLE_STEPS && g_have_steps)
         return handle;
+    if (handle >= HANDLE_SIG_MOTION && handle <= HANDLE_DEV_ORIENT
+            && (handle != HANDLE_SIG_MOTION || g_sig_motion_en)
+            && g_motion_en && g_imu_kind == IMU_ICM)
+        return handle;
     return -1;
 }
 
@@ -482,7 +629,7 @@ static int i2c_xfer(int fd, uint8_t addr, uint16_t flags,
     int rc = ioctl(fd, I2C_RDWR, &xfer);
     if (rc < 0)
         return -errno;
-    if (g_win && addr == IMU_ADDR && rc != 1)
+    if ((g_win || g_motion_en || g_batch_en) && addr == IMU_ADDR && rc != 1)
         return -EIO;
     return 0;
 }
@@ -511,7 +658,7 @@ static int i2c_read_regs(int fd, uint8_t addr, uint8_t reg,
     int rc = ioctl(fd, I2C_RDWR, &xfer);
     if (rc < 0)
         return -errno;
-    if (g_win && addr == IMU_ADDR && rc != 2)
+    if ((g_win || g_motion_en || g_batch_en) && addr == IMU_ADDR && rc != 2)
         return -EIO;
     return 0;
 }
@@ -1275,7 +1422,15 @@ static void load_total(void)
         ts_resume(&g_ts, g_saved ? &g_saved_total : NULL);
 }
 
-/* Read the property once and check the program file. No bus access. */
+static int prop_is_true(const char *name)
+{
+    char value[PROP_VALUE_MAX] = "";
+
+    __system_property_get(name, value);
+    return strcmp(value, "1") == 0 || strcmp(value, "true") == 0;
+}
+
+/* Read the properties once and check the program file. No bus access. */
 static void load_steps_image(void)
 {
     static const struct ts_bus bus = {
@@ -1290,6 +1445,13 @@ static void load_steps_image(void)
     if (done)
         return;
     done = 1;
+    if (prop_is_true(MOTION_PROPERTY)) {
+        g_motion_en = 1;
+        g_sig_motion_en = prop_is_true(SIG_MOTION_PROPERTY);
+        talkman_motion_init(&g_motion);
+    }
+    if (prop_is_true(BATCH_PROPERTY))
+        g_batch_en = 1;
     __system_property_get(STEPS_BACKEND_PROPERTY, value);
     if (strcmp(value, "win") == 0) {
         g_win = 1;
@@ -1526,8 +1688,24 @@ static void ts_deferred_locked(void)
 #define FIFO_CFG 0x76
 #define FIFO_ENABLE 0x40
 #define FIFO_ACCEL 0x10
-#define FIFO_FRAMES (512 / 6)
+#define FIFO_GYRO 0x0e
+#define FIFO_BYTES 512
+#define FIFO_FRAMES (FIFO_BYTES / 6)
+#define FIFO_BATCH_RESERVED (FIFO_BYTES / 12) /* 42: accel + gyro shared */
+#define FIFO_BATCH_MAX (FIFO_BYTES / 6)       /* 85: single sensor */
 #define FIFO_PERIOD_NS (TALKMAN_WINSTEPS_SAMPLE_MS * 1000000LL)
+
+static uint32_t motion_bit_for(int handle)
+{
+    switch (handle) {
+    case HANDLE_SIG_MOTION: return TM_SIG_MOTION;
+    case HANDLE_PICK_UP:    return TM_PICK_UP;
+    case HANDLE_STATIONARY: return TM_STATIONARY;
+    case HANDLE_MOTION:     return TM_MOTION;
+    case HANDLE_DEV_ORIENT: return TM_DEV_ORIENT;
+    default:                return 0u;
+    }
+}
 
 static int fifo_write(uint8_t reg, uint8_t value)
 {
@@ -1539,10 +1717,90 @@ static int fifo_read(uint8_t reg, uint8_t *data, int n)
     return i2c_read_regs(g_i2c4, IMU_ADDR, reg, data, n);
 }
 
+static int fifo_plan_locked(int *out_stride, uint8_t *out_en2,
+                            int *out_accel_batch, int *out_gyro_batch,
+                            int64_t *out_alarm_ns)
+{
+    int dmp_active = g_steps_image && (g_enabled & (1 << HANDLE_STEPS));
+    int need_steps = g_win && (g_enabled & (1 << HANDLE_STEPS));
+    int need_motion = g_motion_en && (g_enabled & IMU_MOTION_MASK);
+    int accel_batch = g_batch_en && (g_enabled & (1 << HANDLE_ACCEL))
+        && g_max_latency_ns[HANDLE_ACCEL] > 0;
+    int gyro_batch = g_batch_en && (g_enabled & (1 << HANDLE_GYRO))
+        && g_max_latency_ns[HANDLE_GYRO] > 0;
+    int need_25hz = need_steps || need_motion;
+    int raw_accel = (g_enabled & (1 << HANDLE_ACCEL)) && !accel_batch;
+    uint8_t en2 = 0;
+    int stride = 0;
+    int64_t alarm_ns = 0;
+
+    if (!dmp_active && (need_25hz || accel_batch || gyro_batch)) {
+        if (need_25hz || accel_batch)
+            en2 |= FIFO_ACCEL;
+        if (gyro_batch)
+            en2 |= FIFO_GYRO;
+
+        if (raw_accel) {
+            stride = 9; /* 225 Hz for raw unbatched accel client */
+        } else {
+            int64_t min_p = FIFO_PERIOD_NS;
+            if (accel_batch && g_period_ns[HANDLE_ACCEL] > 0
+                    && g_period_ns[HANDLE_ACCEL] < min_p)
+                min_p = g_period_ns[HANDLE_ACCEL];
+            if (gyro_batch && g_period_ns[HANDLE_GYRO] > 0
+                    && g_period_ns[HANDLE_GYRO] < min_p)
+                min_p = g_period_ns[HANDLE_GYRO];
+            if (min_p >= 40000000LL)
+                stride = 1;       /* 25 Hz (div=44) */
+            else if (min_p >= 13333333LL)
+                stride = 3;       /* 75 Hz (div=14) */
+            else if (min_p >= 8000000LL)
+                stride = 5;       /* 125 Hz (div=8) */
+            else
+                stride = 9;       /* 225 Hz (div=4) */
+        }
+
+        int frame_bytes = ((en2 & FIFO_ACCEL) ? 6 : 0) + ((en2 & FIFO_GYRO) ? 6 : 0);
+        int max_frames = FIFO_BYTES / frame_bytes;
+        int64_t safe_ns;
+        if (frame_bytes == 6 && stride == 1)
+            safe_ns = 3000000000LL;
+        else if (frame_bytes == 6 && stride == 9)
+            safe_ns = 200000000LL;
+        else
+            safe_ns = ((int64_t)max_frames * FIFO_PERIOD_NS / stride) * 3 / 4;
+
+        alarm_ns = safe_ns;
+        if (accel_batch && g_max_latency_ns[HANDLE_ACCEL] < alarm_ns)
+            alarm_ns = g_max_latency_ns[HANDLE_ACCEL];
+        if (gyro_batch && g_max_latency_ns[HANDLE_GYRO] < alarm_ns)
+            alarm_ns = g_max_latency_ns[HANDLE_GYRO];
+        if (need_motion) {
+            int64_t m_lat = (g_enabled & (1 << HANDLE_DEV_ORIENT)) ? 400000000LL
+                : (g_enabled & (1 << HANDLE_PICK_UP)) ? 1000000000LL
+                : 3000000000LL;
+            if (m_lat < alarm_ns)
+                alarm_ns = m_lat;
+        }
+        if (alarm_ns < 20000000LL)
+            alarm_ns = 20000000LL;
+        if (alarm_ns > safe_ns)
+            alarm_ns = safe_ns;
+    }
+
+    if (out_stride)      *out_stride = stride;
+    if (out_en2)         *out_en2 = en2;
+    if (out_accel_batch) *out_accel_batch = (!dmp_active && accel_batch);
+    if (out_gyro_batch)  *out_gyro_batch = (!dmp_active && gyro_batch);
+    if (out_alarm_ns)    *out_alarm_ns = alarm_ns;
+    return stride != 0;
+}
+
 /* Never change I2C_MST_EN, bypass, gyro range or the auxiliary bus. */
-static int fifo_config_locked(int stride)
+static int fifo_config_locked(int stride, uint8_t en2)
 {
     uint8_t ctrl, status;
+    uint8_t div = stride ? (uint8_t)(45 / stride - 1) : 0;
     int failed;
 
     if (!imu_icm_bank(ICM_BANK0) || fifo_read(ICM_REG_USER_CTRL, &ctrl, 1)
@@ -1557,13 +1815,64 @@ static int fifo_config_locked(int stride)
         return -EIO;
     failed = !imu_icm_bank(ICM_BANK2)
         || fifo_write(ICM_REG_ACCEL_DIV_1, 0)
-        || fifo_write(ICM_REG_ACCEL_DIV_2, stride ? 45 / stride - 1 : 0);
+        || fifo_write(ICM_REG_ACCEL_DIV_2, div);
+    if (!failed && (en2 & FIFO_GYRO)) {
+        failed = fifo_write(ICM_REG_GYRO_SMPLRT_DIV, div);
+        if (!failed)
+            g_fifo.gyro_div_set = 1;
+    } else if (!failed && g_fifo.gyro_div_set) {
+        failed = fifo_write(ICM_REG_GYRO_SMPLRT_DIV, 0);
+        if (!failed)
+            g_fifo.gyro_div_set = 0;
+    }
     if (!imu_icm_bank(ICM_BANK0) || failed)
         return -EIO;
-    if (stride && (fifo_write(FIFO_EN_2, FIFO_ACCEL)
-                   || fifo_write(ICM_REG_USER_CTRL, ctrl | FIFO_ENABLE)))
+    if (stride && en2 && (fifo_write(FIFO_EN_2, en2)
+                          || fifo_write(ICM_REG_USER_CTRL, ctrl | FIFO_ENABLE)))
         return -EIO;
     return 0;
+}
+
+static void fifo_emit_motion_locked(const struct talkman_motion_events *mev)
+{
+    static const struct {
+        int handle;
+        int type;
+        uint32_t bit;
+        int oneshot;
+    } map[5] = {
+        { HANDLE_SIG_MOTION, SENSOR_TYPE_SIGNIFICANT_MOTION, TM_SIG_MOTION, 1 },
+        { HANDLE_PICK_UP,    SENSOR_TYPE_PICK_UP_GESTURE,    TM_PICK_UP,    1 },
+        { HANDLE_STATIONARY, SENSOR_TYPE_STATIONARY_DETECT,  TM_STATIONARY, 1 },
+        { HANDLE_MOTION,     SENSOR_TYPE_MOTION_DETECT,      TM_MOTION,     1 },
+        { HANDLE_DEV_ORIENT, SENSOR_TYPE_DEVICE_ORIENTATION, TM_DEV_ORIENT, 0 },
+    };
+
+    if (!mev || !mev->fired)
+        return;
+    for (int i = 0; i < 5; i++) {
+        int h = map[i].handle;
+        if (!(mev->fired & map[i].bit) || !(g_enabled & (1 << h)))
+            continue;
+        sensors_event_t ev;
+        fill_common(&ev, h, map[i].type);
+        ev.timestamp = mev->ts_ns[i];
+        ev.data[0] = (h == HANDLE_DEV_ORIENT) ? (float)mev->orientation : 1.0f;
+        enqueue_locked(&ev);
+        if (map[i].oneshot) {
+            g_enabled &= ~(1 << h);
+            g_fifo.oneshot_fired = 1;
+        }
+    }
+}
+
+/* Every how many frames a batched client gets one: evenly spaced and never
+ * slower than it asked for. */
+static int fifo_decimate(int handle)
+{
+    int64_t n = (g_period_ns[handle] + 500000LL) * g_fifo.stride / FIFO_PERIOD_NS;
+
+    return n < 1 ? 1 : n > 1000 ? 1000 : (int)n;
 }
 
 /* Return only complete, unambiguous frames. Snapshot mode prevents overwrite
@@ -1571,13 +1880,19 @@ static int fifo_config_locked(int stride)
  */
 static int fifo_drain_locked(void)
 {
-    uint8_t data[6 * FIFO_FRAMES], count[2], status, ctrl;
+    uint8_t data[FIFO_BYTES], count[2], status, ctrl;
     float xyz[3][FIFO_FRAMES];
     int64_t ms[FIFO_FRAMES];
     int64_t now = now_ns();
+    int fbytes = g_fifo.frame_bytes;
+    int max_frames = fbytes ? FIFO_BYTES / fbytes : 0;
+    int max_bytes = max_frames * fbytes;
+    int need_25hz = (g_win && (g_enabled & (1 << HANDLE_STEPS)))
+        || (g_motion_en && (g_enabled & IMU_MOTION_MASK));
+    const float dps_to_rad = 3.14159265f / 180.0f;
     int n = 0;
 
-    if (now < g_fifo.observed_ns || !imu_icm_bank(ICM_BANK0)
+    if (!fbytes || now < g_fifo.observed_ns || !imu_icm_bank(ICM_BANK0)
             || fifo_read(ICM_REG_USER_CTRL, &ctrl, 1)
             || (ctrl & (ICM_USER_CTRL_DMP_EN | FIFO_ENABLE)) != FIFO_ENABLE
             || fifo_read(FIFO_STATUS_2, &status, 1) || (status & 0x1f)
@@ -1587,43 +1902,107 @@ static int fifo_drain_locked(void)
     /* No interrupt pin is used. Even without a latched status, a full
      * snapshot beyond its retention time is ambiguous.
      */
-    if (bytes > (int)sizeof(data) || bytes % 6
-            || (bytes == (int)sizeof(data) && now - g_fifo.observed_ns >
-                FIFO_FRAMES * FIFO_PERIOD_NS / g_fifo.stride)
+    if (bytes > max_bytes || bytes % fbytes
+            || (bytes == max_bytes && now - g_fifo.observed_ns >
+                (int64_t)max_frames * FIFO_PERIOD_NS / g_fifo.stride)
             || (bytes && fifo_read(FIFO_R_W, data, bytes))
             || fifo_read(FIFO_STATUS_2, &status, 1) || (status & 0x1f))
         return -EIO;
 
     /* Count samples, not wakeups. Correct initial phase for a first frame
-     * that arrived early. A clock slip must not splice two different
-     * 40 ms grids into one continuous sequence.
+     * that arrived early. A clock slip must not splice two different grids
+     * into one continuous sequence.
      */
-    int outputs = (g_fifo.used + bytes / 6) / g_fifo.stride;
-    int64_t end = g_fifo.last_ns + outputs * FIFO_PERIOD_NS;
+    int frames = bytes / fbytes;
+    int64_t end = g_fifo.frame_base_ns +
+        ((g_fifo.frame_seq + frames) * FIFO_PERIOD_NS) / g_fifo.stride;
     if (now - end > TALKMAN_WINSTEPS_GAP_MS * 1000000LL)
         return -EIO;
-    if (outputs && (end > now || now - end >= 2 * FIFO_PERIOD_NS)) {
-        if (g_fifo.started)
-            talkman_winsteps_break(&g_fifo.state);
-        g_fifo.last_ns = now - outputs * FIFO_PERIOD_NS;
+    if (frames && (end > now || now - end >= 2 * FIFO_PERIOD_NS)) {
+        if (g_fifo.started) {
+            if (g_win)
+                talkman_winsteps_break(&g_fifo.state);
+            if (g_motion_en)
+                talkman_motion_break(&g_motion);
+        }
+        g_fifo.frame_base_ns = now - ((int64_t)frames * FIFO_PERIOD_NS) / g_fifo.stride;
+        g_fifo.frame_seq = 0;
+        g_fifo.last_ns = g_fifo.frame_base_ns;
     }
     g_fifo.observed_ns = now;
-    for (int i = 0; i < bytes; i += 6) {
-        for (int j = 0; j < 3; j++)
-            g_fifo.sum[j] += be16(data + i + 2 * j);
-        if (++g_fifo.used < g_fifo.stride)
-            continue;
-        for (int j = 0; j < 3; j++) {
-            xyz[j][n] = g_fifo.sum[j] * ACCEL_SCALE_MS2 / g_fifo.stride
-                - g_accel_offset[j];
-            g_fifo.sum[j] = 0;
+
+    for (int f = 0; f < frames; f++) {
+        const uint8_t *p = data + f * fbytes;
+        g_fifo.frame_seq++;
+        int64_t f_ts = g_fifo.frame_base_ns +
+            (g_fifo.frame_seq * FIFO_PERIOD_NS) / g_fifo.stride;
+
+        if (g_fifo.en2 & FIFO_ACCEL) {
+            int16_t raw_a[3];
+            for (int j = 0; j < 3; j++)
+                raw_a[j] = be16(p + 2 * j);
+            p += 6;
+
+            if (g_fifo.accel_batch && (g_enabled & (1 << HANDLE_ACCEL))) {
+                if (g_fifo.accel_skip-- <= 0) {
+                    sensors_event_t ev;
+                    fill_common(&ev, HANDLE_ACCEL, SENSOR_TYPE_ACCELEROMETER);
+                    ev.timestamp = f_ts;
+                    ev.acceleration.x = raw_a[0] * ACCEL_SCALE_MS2 - g_accel_offset[0];
+                    ev.acceleration.y = raw_a[1] * ACCEL_SCALE_MS2 - g_accel_offset[1];
+                    ev.acceleration.z = raw_a[2] * ACCEL_SCALE_MS2 - g_accel_offset[2];
+                    ev.acceleration.status = g_accel_calibrated
+                        ? SENSOR_STATUS_ACCURACY_MEDIUM : SENSOR_STATUS_UNRELIABLE;
+                    enqueue_locked(&ev);
+                    g_fifo.accel_skip = fifo_decimate(HANDLE_ACCEL) - 1;
+                }
+            }
+            if (need_25hz) {
+                for (int j = 0; j < 3; j++)
+                    g_fifo.sum[j] += raw_a[j];
+                if (++g_fifo.used >= g_fifo.stride) {
+                    for (int j = 0; j < 3; j++) {
+                        xyz[j][n] = g_fifo.sum[j] * ACCEL_SCALE_MS2 / g_fifo.stride
+                            - g_accel_offset[j];
+                        g_fifo.sum[j] = 0;
+                    }
+                    g_fifo.used = 0;
+                    g_fifo.last_ns = f_ts;
+                    ms[n++] = f_ts / 1000000LL;
+                }
+            }
         }
-        g_fifo.used = 0;
-        g_fifo.last_ns += FIFO_PERIOD_NS;
-        ms[n++] = g_fifo.last_ns / 1000000LL;
+
+        if (g_fifo.en2 & FIFO_GYRO) {
+            int16_t raw_g[3];
+            for (int j = 0; j < 3; j++)
+                raw_g[j] = be16(p + 2 * j);
+            if (g_fifo.gyro_batch && (g_enabled & (1 << HANDLE_GYRO))) {
+                if (g_fifo.gyro_skip-- <= 0) {
+                    sensors_event_t ev;
+                    fill_common(&ev, HANDLE_GYRO, SENSOR_TYPE_GYROSCOPE);
+                    ev.timestamp = f_ts;
+                    ev.gyro.x = raw_g[0] / ICM_GYRO_LSB_PER_DPS * dps_to_rad;
+                    ev.gyro.y = raw_g[1] / ICM_GYRO_LSB_PER_DPS * dps_to_rad;
+                    ev.gyro.z = raw_g[2] / ICM_GYRO_LSB_PER_DPS * dps_to_rad;
+                    ev.gyro.status = SENSOR_STATUS_ACCURACY_MEDIUM;
+                    enqueue_locked(&ev);
+                    g_fifo.gyro_skip = fifo_decimate(HANDLE_GYRO) - 1;
+                }
+            }
+        }
     }
+
     if (n) {
-        talkman_winsteps_push(&g_fifo.state, ms, xyz[0], xyz[1], xyz[2], n);
+        if (g_win && (g_enabled & (1 << HANDLE_STEPS)))
+            talkman_winsteps_push(&g_fifo.state, ms, xyz[0], xyz[1], xyz[2], n);
+        if (g_motion_en && (g_enabled & IMU_MOTION_MASK)) {
+            struct talkman_motion_events mev;
+            talkman_motion_push(&g_motion, ms, xyz[0], xyz[1], xyz[2], n, &mev);
+            fifo_emit_motion_locked(&mev);
+        }
+        g_fifo.started = 1;
+    } else if (frames) {
         g_fifo.started = 1;
     }
     return 0;
@@ -1634,6 +2013,8 @@ static void fifo_report_locked(void)
     sensors_event_t ev;
     uint64_t walk, run;
 
+    if (!g_win)
+        return;
     talkman_winsteps_get(&g_fifo.state, &walk, &run, NULL, NULL);
     uint64_t count = UINT64_MAX;
     if (walk <= UINT64_MAX - g_fifo.base && run <= UINT64_MAX - g_fifo.base - walk)
@@ -1651,38 +2032,63 @@ static void fifo_report_locked(void)
     enqueue_locked(&ev);
 }
 
+/* Only wake-up sensors, and the counter that would lose steps, may wake the
+ * phone. For the others the frames of a long sleep are lost, as Android
+ * expects of a non-wake-up sensor. */
+static int fifo_wake_locked(void)
+{
+    return (g_win && (g_enabled & (1 << HANDLE_STEPS)))
+        || (g_motion_en && (g_enabled & IMU_ONESHOT_MASK));
+}
+
 /* One periodic wake alarm. No ICM interrupt fd exists in this HAL. */
-static int fifo_alarm_locked(int stride)
+static int fifo_alarm_locked(int64_t alarm_ns)
 {
     struct itimerspec spec = { 0 };
+    int wake = fifo_wake_locked();
 
-    if (stride) {
+    if (alarm_ns > 0) {
+        /* A poll still waiting on the old timer is woken by the caller. */
+        if (g_fifo.alarm >= 0 && wake != g_fifo.wake) {
+            close(g_fifo.alarm);
+            g_fifo.alarm = -1;
+        }
         if (g_fifo.notify < 0)
             g_fifo.notify = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
         if (g_fifo.notify < 0)
             return -errno;
         if (g_fifo.alarm < 0)
-            g_fifo.alarm = timerfd_create(CLOCK_BOOTTIME_ALARM, TFD_CLOEXEC | TFD_NONBLOCK);
+            g_fifo.alarm = timerfd_create(wake ? CLOCK_BOOTTIME_ALARM : CLOCK_BOOTTIME,
+                                          TFD_CLOEXEC | TFD_NONBLOCK);
         if (g_fifo.alarm < 0)
             return -errno;
-        if (stride == 1)
-            spec.it_interval.tv_sec = 3;
-        else
-            spec.it_interval.tv_nsec = 200000000;
+        g_fifo.wake = wake;
+        spec.it_interval.tv_sec = alarm_ns / 1000000000LL;
+        spec.it_interval.tv_nsec = alarm_ns % 1000000000LL;
         spec.it_value = spec.it_interval;
     }
     if (g_fifo.alarm >= 0 && timerfd_settime(g_fifo.alarm, 0, &spec, NULL))
         return -errno;
+    g_fifo.alarm_ns = alarm_ns;
     return 0;
 }
 
 static void fifo_break_locked(void)
 {
-    talkman_winsteps_break(&g_fifo.state);
+    if (g_win)
+        talkman_winsteps_break(&g_fifo.state);
+    if (g_motion_en)
+        talkman_motion_break(&g_motion);
     g_fifo.started = 0;
     g_fifo.used = 0;
     memset(g_fifo.sum, 0, sizeof(g_fifo.sum));
     g_fifo.stride = 0;
+    g_fifo.en2 = 0;
+    g_fifo.frame_bytes = 0;
+    g_fifo.accel_batch = 0;
+    g_fifo.gyro_batch = 0;
+    g_fifo.accel_skip = 0;
+    g_fifo.gyro_skip = 0;
 }
 
 static int fifo_gyro_locked(int standby)
@@ -1699,55 +2105,92 @@ static int fifo_gyro_locked(int standby)
 
 static int fifo_apply_locked(void)
 {
-    int stride = !(g_enabled & (1 << HANDLE_STEPS)) ? 0
-        : (g_enabled & (1 << HANDLE_ACCEL)) ? 9 : 1;
+    int stride = 0, accel_batch = 0, gyro_batch = 0;
+    uint8_t en2 = 0;
+    int64_t alarm_ns = 0;
     int rc;
 
+    fifo_plan_locked(&stride, &en2, &accel_batch, &gyro_batch, &alarm_ns);
     int standby = stride && !(g_enabled & (1 << HANDLE_GYRO));
-    if (stride == g_fifo.stride && !fifo_gyro_locked(standby))
+    if (stride == g_fifo.stride && en2 == g_fifo.en2
+            && accel_batch == g_fifo.accel_batch && gyro_batch == g_fifo.gyro_batch
+            && alarm_ns == g_fifo.alarm_ns
+            && (!stride || g_fifo.wake == fifo_wake_locked()) && !fifo_gyro_locked(standby))
         return 0;
     if (g_fifo.stride) {
         if (!fifo_drain_locked())
             fifo_report_locked();
+        /* Re-plan if a one-shot auto-disabled during the drain. */
+        if (g_fifo.oneshot_fired) {
+            g_fifo.oneshot_fired = 0;
+            fifo_plan_locked(&stride, &en2, &accel_batch, &gyro_batch, &alarm_ns);
+            standby = stride && !(g_enabled & (1 << HANDLE_GYRO));
+        }
         fifo_break_locked();
     }
-    rc = fifo_alarm_locked(stride);
+    rc = fifo_alarm_locked(alarm_ns);
     if (!rc)
         rc = fifo_gyro_locked(standby);
     if (!rc)
-        rc = fifo_config_locked(stride);
+        rc = fifo_config_locked(stride, en2);
     if (rc) {
-        ALOGE("step FIFO setup failed: %d", rc);
+        ALOGE("IMU FIFO setup failed: %d", rc);
         fifo_alarm_locked(0);
-        if (fifo_config_locked(0))
+        if (fifo_config_locked(0, 0))
             ALOGE("cannot restore raw accelerometer divider");
         if (fifo_gyro_locked(0))
             ALOGE("cannot restore gyroscope power");
         return rc;
     }
     g_fifo.stride = stride;
-    g_fifo.last_ns = g_fifo.observed_ns = now_ns();
+    g_fifo.en2 = en2;
+    g_fifo.frame_bytes = ((en2 & FIFO_ACCEL) ? 6 : 0) + ((en2 & FIFO_GYRO) ? 6 : 0);
+    g_fifo.accel_batch = accel_batch;
+    g_fifo.gyro_batch = gyro_batch;
+    g_fifo.last_ns = g_fifo.observed_ns = g_fifo.frame_base_ns = now_ns();
+    g_fifo.frame_seq = 0;
+    g_fifo.next_ns = g_fifo.last_ns;
     g_next_ns[HANDLE_STEPS] = g_fifo.last_ns;
     return 0;
 }
 
+static int fifo_owned_mask_locked(void)
+{
+    int m = 0;
+    if (g_win && g_fifo.stride)
+        m |= (1 << HANDLE_STEPS);
+    if (g_motion_en && g_fifo.stride)
+        m |= IMU_MOTION_MASK;
+    if (g_fifo.accel_batch)
+        m |= (1 << HANDLE_ACCEL);
+    if (g_fifo.gyro_batch)
+        m |= (1 << HANDLE_GYRO);
+    return m;
+}
+
 static void fifo_sample_locked(void)
 {
+    g_fifo.oneshot_fired = 0;
     if (g_fifo.stride && fifo_drain_locked()) {
-        ALOGW("step FIFO discontinuity; restarting");
+        ALOGW("IMU FIFO discontinuity; restarting");
         fifo_break_locked();
         imu_wake_if_needed_locked();
     }
-    if (!g_fifo.stride && fifo_apply_locked()) {
-        g_next_ns[HANDLE_STEPS] = now_ns() + STEPS_PERIOD_NS;
-        return;
+    if (!g_fifo.stride || g_fifo.oneshot_fired) {
+        g_fifo.oneshot_fired = 0;
+        if (fifo_apply_locked()) {
+            g_fifo.next_ns = now_ns() + STEPS_PERIOD_NS;
+            g_next_ns[HANDLE_STEPS] = g_fifo.next_ns;
+            return;
+        }
     }
     fifo_report_locked();
-    /* Drain opportunistically on other clients' polls. Only the alarm
-     * schedules a wake for the FIFO, even with a slow raw client.
+    /* Drain opportunistically on other non-FIFO clients' polls. Only the alarm
+     * schedules a wake for FIFO-only clients.
      */
-    g_next_ns[HANDLE_STEPS] = now_ns() +
-        ((g_enabled & ~(1 << HANDLE_STEPS)) ? FIFO_PERIOD_NS : 3000000000LL);
+    int non_fifo = g_enabled & ~fifo_owned_mask_locked();
+    g_fifo.next_ns = now_ns() + (non_fifo ? FIFO_PERIOD_NS : g_fifo.alarm_ns);
+    g_next_ns[HANDLE_STEPS] = g_fifo.next_ns;
 }
 
 
@@ -1907,9 +2350,12 @@ static void ensure_sensor_list(void)
     }
     load_steps_image();
     g_imu_kind = imu_probe();
-    if (g_win && g_imu_kind == IMU_ICM && fifo_config_locked(0)) {
-        ALOGE("cannot initialize step FIFO");
+    if ((g_win || ((g_motion_en || g_batch_en) && !g_steps_image))
+            && g_imu_kind == IMU_ICM && fifo_config_locked(0, 0)) {
+        ALOGE("cannot initialize IMU FIFO");
         g_win = 0;
+        g_motion_en = 0;
+        g_batch_en = 0;
     }
     g_imu_probed = 1;
     probe_hall_input();
@@ -1926,8 +2372,18 @@ static void ensure_sensor_list(void)
         g_list[g_list_n++] = k_list[i];
     }
     if (g_imu_kind != IMU_NONE) {
-        g_list[g_list_n++] = k_accel;
-        g_list[g_list_n++] = k_gyro;
+        g_list[g_list_n] = k_accel;
+        if (g_batch_en && g_imu_kind == IMU_ICM) {
+            g_list[g_list_n].fifoReservedEventCount = FIFO_BATCH_RESERVED;
+            g_list[g_list_n].fifoMaxEventCount = FIFO_BATCH_MAX;
+        }
+        g_list_n++;
+        g_list[g_list_n] = k_gyro;
+        if (g_batch_en && g_imu_kind == IMU_ICM) {
+            g_list[g_list_n].fifoReservedEventCount = FIFO_BATCH_RESERVED;
+            g_list[g_list_n].fifoMaxEventCount = FIFO_BATCH_MAX;
+        }
+        g_list_n++;
         if (g_steps_image || g_win) {
             g_list[g_list_n] = k_steps;
             if (g_win) {
@@ -1936,6 +2392,14 @@ static void ensure_sensor_list(void)
             }
             g_list_n++;
             g_have_steps = 1;
+        }
+        if (g_motion_en && g_imu_kind == IMU_ICM) {
+            if (g_sig_motion_en)
+                g_list[g_list_n++] = k_sig_motion;
+            g_list[g_list_n++] = k_pick_up;
+            g_list[g_list_n++] = k_stationary;
+            g_list[g_list_n++] = k_motion;
+            g_list[g_list_n++] = k_dev_orient;
         }
     }
 }
@@ -1964,12 +2428,14 @@ static void sample_locked(void)
     int64_t t = now_ns();
     sensors_event_t ev;
 
-    if ((g_enabled & (1 << HANDLE_ACCEL)) && t >= g_next_ns[HANDLE_ACCEL]) {
+    if ((g_enabled & (1 << HANDLE_ACCEL)) && !g_fifo.accel_batch
+            && t >= g_next_ns[HANDLE_ACCEL]) {
         if (imu_read_accel(&ev) > 0)
             enqueue_locked(&ev);
         g_next_ns[HANDLE_ACCEL] = t + g_period_ns[HANDLE_ACCEL];
     }
-    if ((g_enabled & (1 << HANDLE_GYRO)) && t >= g_next_ns[HANDLE_GYRO]) {
+    if ((g_enabled & (1 << HANDLE_GYRO)) && !g_fifo.gyro_batch
+            && t >= g_next_ns[HANDLE_GYRO]) {
         if (imu_read_gyro(&ev) > 0)
             enqueue_locked(&ev);
         g_next_ns[HANDLE_GYRO] = t + g_period_ns[HANDLE_GYRO];
@@ -2011,13 +2477,28 @@ static void sample_locked(void)
             enqueue_locked(&ev);
         g_next_ns[HANDLE_HALL_BACK] = t + 100000000LL;
     }
-    if ((g_enabled & (1 << HANDLE_STEPS)) && t >= g_next_ns[HANDLE_STEPS]) {
-        if (g_win) {
-            fifo_sample_locked();
-        } else {
-            steps_sample_locked();
-            g_next_ns[HANDLE_STEPS] = t + STEPS_PERIOD_NS;
+    if (g_steps_image && (g_enabled & (1 << HANDLE_STEPS))
+            && t >= g_next_ns[HANDLE_STEPS]) {
+        steps_sample_locked();
+        g_next_ns[HANDLE_STEPS] = t + STEPS_PERIOD_NS;
+    }
+    if (g_motion_en && (g_enabled & IMU_MOTION_MASK)
+            && g_steps_image && (g_enabled & (1 << HANDLE_STEPS))
+            && t >= g_motion_direct_next_ns) {
+        /* DMP owns the chip: feed motion detectors from 25 Hz direct accel. */
+        if (imu_read_accel(&ev) > 0) {
+            int64_t ms = t / 1000000LL;
+            struct talkman_motion_events mev;
+            talkman_motion_push(&g_motion, &ms,
+                                &ev.acceleration.x, &ev.acceleration.y,
+                                &ev.acceleration.z, 1, &mev);
+            fifo_emit_motion_locked(&mev);
         }
+        g_motion_direct_next_ns = t + FIFO_PERIOD_NS;
+    }
+    if ((g_fifo.stride || fifo_plan_locked(NULL, NULL, NULL, NULL, NULL))
+            && t >= g_fifo.next_ns) {
+        fifo_sample_locked();
     }
     zpa_sample_locked(t);
 }
@@ -2048,10 +2529,60 @@ static void signal_poll_locked(void)
     }
 }
 
+static int imu_reconfigure_locked(int handle, int enabled)
+{
+    int rc = 0;
+    int want_fifo = fifo_plan_locked(NULL, NULL, NULL, NULL, NULL);
+
+    if (g_steps_image) {
+        if (g_enabled & (1 << HANDLE_STEPS)) {
+            if (g_fifo.stride)
+                fifo_apply_locked();
+            imu_apply_locked();
+            if (g_motion_en && (g_enabled & IMU_MOTION_MASK))
+                g_motion_direct_next_ns = now_ns();
+            return 0;
+        }
+        if (g_ts.running || g_dmp_may_run)
+            ts_stop_locked();
+        if (want_fifo || g_fifo.stride) {
+            if (want_fifo && !g_fifo.stride)
+                imu_wake_if_needed_locked();
+            rc = fifo_apply_locked();
+            if (rc && enabled && (motion_bit_for(handle) != 0u)) {
+                g_enabled &= ~(1 << handle);
+                talkman_motion_set_enabled(&g_motion, motion_bit_for(handle), 0);
+            }
+            if (!want_fifo)
+                imu_apply_locked();
+            return rc;
+        }
+        imu_apply_locked();
+        return 0;
+    }
+
+    if (g_win || g_motion_en || g_batch_en) {
+        if ((enabled || want_fifo) && !g_fifo.stride)
+            imu_wake_if_needed_locked();
+        rc = fifo_apply_locked();
+        if (rc && enabled && (handle == HANDLE_STEPS || motion_bit_for(handle) != 0u)) {
+            g_enabled &= ~(1 << handle);
+            if (motion_bit_for(handle))
+                talkman_motion_set_enabled(&g_motion, motion_bit_for(handle), 0);
+        } else if (rc && handle != HANDLE_STEPS && !motion_bit_for(handle)) {
+            g_fifo.next_ns = now_ns() + STEPS_PERIOD_NS;
+            g_next_ns[HANDLE_STEPS] = g_fifo.next_ns;
+            rc = 0; /* keep raw clients running, retry FIFO from poll */
+        }
+    }
+    return rc;
+}
+
 static int activate(struct sensors_poll_device_t *dev, int handle, int enabled)
 {
     int idx = handle_index(handle);
     int rc = 0;
+    uint32_t mbit = motion_bit_for(handle);
     (void)dev;
     if (idx < 0)
         return -EINVAL;
@@ -2092,7 +2623,12 @@ static int activate(struct sensors_poll_device_t *dev, int handle, int enabled)
             g_retry_ns = 0;
             g_ts_failures = 0;
         }
-        if (!g_have_steps && (handle == HANDLE_ACCEL || handle == HANDLE_GYRO))
+        if (mbit) {
+            talkman_motion_set_enabled(&g_motion, mbit, 1);
+            g_motion_direct_next_ns = now_ns();
+        }
+        if (!g_have_steps && !g_motion_en && !g_batch_en
+                && (handle == HANDLE_ACCEL || handle == HANDLE_GYRO))
             imu_enable();
     } else {
         g_enabled &= ~(1 << handle);
@@ -2106,25 +2642,18 @@ static int activate(struct sensors_poll_device_t *dev, int handle, int enabled)
             g_have_hall_front = 0;
         if (handle == HANDLE_HALL_BACK)
             g_have_hall_back = 0;
+        if (mbit)
+            talkman_motion_set_enabled(&g_motion, mbit, 0);
     }
-    if (g_have_steps && (handle == HANDLE_ACCEL || handle == HANDLE_GYRO ||
-                         handle == HANDLE_STEPS)) {
-        if (g_win) {
-            if (enabled && !g_fifo.stride)
-                imu_wake_if_needed_locked();
-            rc = fifo_apply_locked();
-            if (rc && handle == HANDLE_STEPS && enabled)
-                g_enabled &= ~(1 << HANDLE_STEPS);
-            if (rc && handle != HANDLE_STEPS) {
-                g_next_ns[HANDLE_STEPS] = now_ns() + STEPS_PERIOD_NS;
-                rc = 0; /* keep raw clients running, retry FIFO from poll */
-            }
-        } else {
-            imu_apply_locked();
-        }
+    if ((g_have_steps || g_motion_en || g_batch_en)
+            && (handle == HANDLE_ACCEL || handle == HANDLE_GYRO ||
+                handle == HANDLE_STEPS || mbit)) {
+        rc = imu_reconfigure_locked(handle, enabled);
     }
-    if (g_fifo.stride && enabled)
-        g_next_ns[HANDLE_STEPS] = now_ns();
+    if (g_fifo.stride && enabled) {
+        g_fifo.next_ns = now_ns();
+        g_next_ns[HANDLE_STEPS] = g_fifo.next_ns;
+    }
     signal_poll_locked();
     pthread_mutex_unlock(&g_lock);
     ALOGI("activate handle=%d enabled=%d", handle, enabled);
@@ -2151,7 +2680,10 @@ static int set_delay(struct sensors_poll_device_t *dev, int handle,
     g_period_ns[handle] = period_ns;
     if (handle == HANDLE_MAG && (g_enabled & (1 << HANDLE_MAG)))
         ak_apply_period_locked();
-    if (g_win && g_fifo.stride)
+    if (g_batch_en && (handle == HANDLE_ACCEL || handle == HANDLE_GYRO)
+            && (g_enabled & (1 << handle)) && g_max_latency_ns[handle] > 0)
+        imu_reconfigure_locked(handle, 1);
+    if ((g_win || g_motion_en || g_batch_en) && g_fifo.stride)
         signal_poll_locked();
     pthread_mutex_unlock(&g_lock);
     return 0;
@@ -2164,11 +2696,11 @@ static void fifo_wait_locked(int64_t delta)
         { .fd = g_fifo.notify, .events = POLLIN },
     };
     struct timespec timeout = { delta / 1000000000LL, delta % 1000000000LL };
-    int only_steps = g_enabled == (1 << HANDLE_STEPS);
+    int only_fifo = (g_enabled & ~fifo_owned_mask_locked()) == 0;
     uint64_t ticks;
 
     pthread_mutex_unlock(&g_lock);
-    int ready = ppoll(fds, 2, only_steps ? NULL : &timeout, NULL);
+    int ready = ppoll(fds, 2, only_fifo ? NULL : &timeout, NULL);
     pthread_mutex_lock(&g_lock);
     if (ready <= 0)
         return;
@@ -2177,8 +2709,10 @@ static void fifo_wait_locked(int64_t delta)
             ;
     }
     if ((fds[0].revents & POLLIN) && g_fifo.alarm == fds[0].fd
-            && read(g_fifo.alarm, &ticks, sizeof(ticks)) == sizeof(ticks))
+            && read(g_fifo.alarm, &ticks, sizeof(ticks)) == sizeof(ticks)) {
+        g_fifo.next_ns = 0;
         g_next_ns[HANDLE_STEPS] = 0;
+    }
 }
 
 static int poll_events(struct sensors_poll_device_t *dev,
@@ -2192,18 +2726,27 @@ static int poll_events(struct sensors_poll_device_t *dev,
     while (g_qcount == 0) {
         struct timespec ts;
         int64_t now = now_ns();
+        int fifo_mask = fifo_owned_mask_locked();
         int64_t delta = g_enabled == (1 << HANDLE_STEPS)
             ? STEPS_PERIOD_NS : 200000000LL;
         int64_t wake;
         int i;
-        for (i = HANDLE_MAG; i <= HANDLE_STEPS; i++) {
-            if (i == HANDLE_STEPS && g_fifo.stride)
+        for (i = HANDLE_MAG; i <= N_SENSORS; i++) {
+            if (fifo_mask & (1 << i))
+                continue;
+            if (motion_bit_for(i))
                 continue;
             if ((g_enabled & (1 << i)) && g_next_ns[i] > 0) {
                 int64_t d = g_next_ns[i] - now;
                 if (d < delta)
                     delta = d;
             }
+        }
+        if (g_motion_en && (g_enabled & IMU_MOTION_MASK)
+                && g_steps_image && (g_enabled & (1 << HANDLE_STEPS))) {
+            int64_t d = g_motion_direct_next_ns - now;
+            if (d < delta)
+                delta = d;
         }
         if (g_zpa_busy && g_zpa_poll_ns - now < delta)
             delta = g_zpa_poll_ns - now;
@@ -2216,7 +2759,7 @@ static int poll_events(struct sensors_poll_device_t *dev,
             fifo_wait_locked(delta);
         else
             pthread_cond_timedwait(&g_cv, &g_lock, &ts);
-        if (g_win && !g_opened) {
+        if ((g_win || g_motion_en || g_batch_en) && !g_opened) {
             pthread_mutex_unlock(&g_lock);
             return -ENODEV;
         }
@@ -2238,9 +2781,23 @@ static int poll_events(struct sensors_poll_device_t *dev,
 static int batch(struct sensors_poll_device_1 *dev, int handle, int flags,
                  int64_t period_ns, int64_t max_latency_ns)
 {
+    int rc;
     (void)flags;
-    (void)max_latency_ns;
-    return set_delay(&dev->v0, handle, period_ns);
+    if (max_latency_ns < 0)
+        return -EINVAL;
+    rc = set_delay(&dev->v0, handle, period_ns);
+    if (rc != 0)
+        return rc;
+    if (g_batch_en && (handle == HANDLE_ACCEL || handle == HANDLE_GYRO)) {
+        pthread_mutex_lock(&g_lock);
+        g_max_latency_ns[handle] = max_latency_ns;
+        if (g_enabled & (1 << handle)) {
+            rc = imu_reconfigure_locked(handle, 1);
+            signal_poll_locked();
+        }
+        pthread_mutex_unlock(&g_lock);
+    }
+    return rc;
 }
 
 static int flush_sensor(struct sensors_poll_device_1 *dev, int handle)
@@ -2249,12 +2806,16 @@ static int flush_sensor(struct sensors_poll_device_1 *dev, int handle)
     (void)dev;
     if (idx < 0)
         return -EINVAL;
+    if ((1 << handle) & IMU_ONESHOT_MASK)
+        return -EINVAL; /* Android HAL 1.3: one-shot sensors cannot be flushed */
     pthread_mutex_lock(&g_lock);
     if ((g_enabled & (1 << handle)) == 0) {
         pthread_mutex_unlock(&g_lock);
         return -EINVAL;
     }
-    if (g_win && handle == HANDLE_STEPS)
+    if (g_fifo.stride && ((1 << handle) & fifo_owned_mask_locked()))
+        fifo_sample_locked();
+    else if (g_win && handle == HANDLE_STEPS)
         fifo_sample_locked();
     enqueue_flush_locked(handle);
     if (g_fifo.stride)
@@ -2280,7 +2841,9 @@ static int close_sensors(struct hw_device_t *dev)
         mag_cal_store_locked();
     }
     g_enabled = 0;
-    if (g_win) {
+    if (g_motion_en)
+        talkman_motion_init(&g_motion);
+    if (g_win || g_motion_en || g_batch_en) {
         fifo_apply_locked();
         signal_poll_locked();
         if (g_fifo.alarm >= 0)
@@ -2289,6 +2852,14 @@ static int close_sensors(struct hw_device_t *dev)
             close(g_fifo.notify);
         g_fifo.alarm = g_fifo.notify = -1;
         drop_handle_locked(HANDLE_STEPS);
+        for (int h = HANDLE_SIG_MOTION; h <= HANDLE_DEV_ORIENT; h++)
+            drop_handle_locked(h);
+        if (g_batch_en) {
+            drop_handle_locked(HANDLE_ACCEL);
+            drop_handle_locked(HANDLE_GYRO);
+            g_max_latency_ns[HANDLE_ACCEL] = 0;
+            g_max_latency_ns[HANDLE_GYRO] = 0;
+        }
     }
     /* Stop a running counter while the bus is open; its total is kept. */
     if (g_have_steps && g_ts.running)

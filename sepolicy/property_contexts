@@ -71,7 +71,10 @@ vendor.camera.talkman.arcboost                u:object_r:vendor_talkman_camera_b
 # Vibrator tuning.
 ro.vendor.talkman.vib.                        u:object_r:vendor_talkman_vibrator_prop:s0 prefix string
 
-# Motion sensor step counter switch and the count of this boot.
+# Motion sensor step counter, motion/gesture, and FIFO batching switches.
 persist.vendor.sensors.talkman.steps          u:object_r:vendor_talkman_sensors_prop:s0 exact bool
 persist.vendor.sensors.talkman.steps_backend  u:object_r:vendor_talkman_sensors_prop:s0 exact string
+persist.vendor.sensors.talkman.motion         u:object_r:vendor_talkman_sensors_prop:s0 exact bool
+persist.vendor.sensors.talkman.motion_sig     u:object_r:vendor_talkman_sensors_prop:s0 exact bool
+persist.vendor.sensors.talkman.batch          u:object_r:vendor_talkman_sensors_prop:s0 exact bool
 vendor.sensors.talkman.steps_total            u:object_r:vendor_talkman_steps_total_prop:s0 exact uint

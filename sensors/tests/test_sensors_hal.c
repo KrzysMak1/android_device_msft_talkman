@@ -52,6 +52,9 @@ static uint8_t g_mem[65536]; /* DMP memory, for the real talkman_steps.c */
 static int g_bad_mem = -1;   /* a DMP address that reads wrong */
 static const char *g_prop = "";
 static const char *g_backend = "";
+static const char *g_motion_prop = "";
+static const char *g_sig_prop = "";
+static const char *g_batch_prop = "";
 static int64_t g_now = 1000000000LL;
 
 #ifdef WIN_TEST
@@ -63,40 +66,61 @@ static unsigned fill, generated, overflows;
 static int short_read;
 static int64_t previous, fraction, alarm_at, interval, suspended;
 static int alarms, deny_alarm;
+static void (*g_fifo_gen_cb)(unsigned idx, int16_t accel[3], int16_t gyro[3]);
 
 static void advance_chip(void)
 {
     uint8_t *r = g_regs[0];
     int64_t elapsed = g_now - previous;
     previous = g_now;
-    if (!(r[3] & 0x40) || !(r[0x67] & 0x10) || (r[6] & 0x40) || elapsed < 0)
+    uint8_t en2 = r[0x67];
+    int has_a = (en2 & 0x10) != 0;
+    int has_g = (en2 & 0x0e) == 0x0e;
+    if (!(r[3] & 0x40) || !(has_a || has_g) || (r[6] & 0x40) || elapsed < 0)
         return;
-    if (r[0x66] || r[0x67] != 0x10 || r[0x68] || r[0x69] != 1 || r[0x76]
-            || g_regs[1][0x14] != 1)
+    if (r[0x66] || (en2 & ~0x1e) || ((en2 & 0x0e) && !has_g)
+            || r[0x68] || r[0x69] != 1 || r[0x76] || g_regs[1][0x14] != 1)
         abort();
-    int64_t denom = 1000000000LL * (1 + (g_regs[1][0x10] << 8) + g_regs[1][0x11]);
+    int div = has_a ? ((g_regs[1][0x10] << 8) + g_regs[1][0x11]) : g_regs[1][0x00];
+    if (has_a && has_g && g_regs[1][0x00] != div)
+        abort();
+    unsigned fbytes = (has_a ? 6u : 0u) + (has_g ? 6u : 0u);
+    int64_t denom = 1000000000LL * (1 + div);
     fraction += elapsed * 1125;
     while (fraction >= denom) {
         fraction -= denom;
         generated++;
-        if (fill + 6 > sizeof(fifo)) {
+        if (fill + fbytes > sizeof(fifo)) {
             r[0x1b] |= 1;
             overflows++;
             continue;
         }
-        int16_t v[] = { (int16_t)generated, -8192, 16384 };
-        for (int j = 0; j < 3; j++) {
-            fifo[fill++] = (uint16_t)v[j] >> 8;
-            fifo[fill++] = (uint8_t)v[j];
+        int16_t va[3] = { (int16_t)generated, -8192, 16384 };
+        int16_t vg[3] = { 164, -328, 492 };
+        if (g_fifo_gen_cb)
+            g_fifo_gen_cb(generated, va, vg);
+        if (has_a) {
+            for (int j = 0; j < 3; j++) {
+                fifo[fill++] = (uint16_t)va[j] >> 8;
+                fifo[fill++] = (uint8_t)va[j];
+            }
+        }
+        if (has_g) {
+            for (int j = 0; j < 3; j++) {
+                fifo[fill++] = (uint16_t)vg[j] >> 8;
+                fifo[fill++] = (uint8_t)vg[j];
+            }
         }
     }
 }
 
 #define ALARM_FD 3000
+static clockid_t alarm_clock;
 static int fake_timerfd_create(clockid_t id, int flags)
 {
-    if (id != CLOCK_BOOTTIME_ALARM || !(flags & TFD_NONBLOCK))
+    if ((id != CLOCK_BOOTTIME_ALARM && id != CLOCK_BOOTTIME) || !(flags & TFD_NONBLOCK))
         abort();
+    alarm_clock = id;
     if (deny_alarm) {
         errno = EPERM;
         return -1;
@@ -357,6 +381,18 @@ int __system_property_get(const char *name, char *value)
 {
     if (!strcmp(name, "persist.vendor.sensors.talkman.steps_backend")) {
         strcpy(value, g_backend);
+        return (int)strlen(value);
+    }
+    if (!strcmp(name, "persist.vendor.sensors.talkman.motion")) {
+        strcpy(value, g_motion_prop);
+        return (int)strlen(value);
+    }
+    if (!strcmp(name, "persist.vendor.sensors.talkman.motion_sig")) {
+        strcpy(value, g_sig_prop);
+        return (int)strlen(value);
+    }
+    if (!strcmp(name, "persist.vendor.sensors.talkman.batch")) {
+        strcpy(value, g_batch_prop);
         return (int)strlen(value);
     }
     if (strcmp(name, "persist.vendor.sensors.talkman.steps") != 0) {
@@ -1456,7 +1492,7 @@ static void scenario_poll(void)
 #endif
 #endif
 
-#ifdef WIN_TEST
+#if defined(WIN_TEST) && !defined(BASELINE)
 static int pushed, breaks, test_hour;
 static int group_first;
 static int64_t last_ms;
@@ -1486,8 +1522,10 @@ void __wrap_talkman_winsteps_push(talkman_winsteps_state *s, const int64_t *ms,
             CHECK(fabsf(x[i] - ((group_first + 4) * ACCEL_SCALE_MS2 - 0.125f)) < 0.00001f);
             group_first += 9;
         }
-        CHECK(fabsf(y[i] + 9.80665f / 2 + 0.25f) < 0.00001f);
-        CHECK(fabsf(z[i] - 9.80665f + 0.5f) < 0.00001f);
+        if (!g_fifo_gen_cb && !full_trace) {
+            CHECK(fabsf(y[i] + 9.80665f / 2 + 0.25f) < 0.00001f);
+            CHECK(fabsf(z[i] - 9.80665f + 0.5f) < 0.00001f);
+        }
     }
 }
 
@@ -1670,6 +1708,495 @@ static void scenario_win_priority(void)
     CHECK(!has("W 68: 7d ") && !has("W 68: 06 80"));
     (g_dev->v0.common.close)(&g_dev->v0.common);
 }
+
+/* ---- Motion, gesture, and FIFO batching scenarios ---- */
+
+static int16_t g_to_lsb(float g)
+{
+    float v = g * 16384.0f;
+    if (v > 32767.0f) v = 32767.0f;
+    if (v < -32768.0f) v = -32768.0f;
+    return (int16_t)v;
+}
+
+static int g_wave_mode;
+static unsigned g_wave_base;
+
+static void motion_wave_cb(unsigned idx, int16_t a[3], int16_t g[3])
+{
+    unsigned k = idx - g_wave_base;
+    float x = 0.0f, y = 0.0f, z = 1.0f;
+    g[0] = 164; g[1] = -328; g[2] = 492; /* +10, -20, +30 dps */
+
+    switch (g_wave_mode) {
+    case 0: /* Flat still face-up */
+        break;
+    case 1: /* Table vibration (+/- 0.08 g alternating jitter) */
+        x = (k & 1) ? 0.08f : -0.08f;
+        y = (k & 2) ? 0.05f : -0.05f;
+        z = 1.0f + ((k & 1) ? 0.04f : -0.04f);
+        break;
+    case 2: /* Slow yaw/tilt turn (constant |a| = 1.0 g, ~12 deg/s) */
+    {
+        float ang = (float)k * 0.008f;
+        x = 0.35f * sinf(ang);
+        y = 0.35f * cosf(ang);
+        z = sqrtf(1.0f - x * x - y * y);
+        break;
+    }
+    case 3: /* Walking (2 Hz dynamic vertical/forward steps, +/- 0.55 g) */
+    {
+        float ph = (float)k * 0.50f;
+        x = 0.15f * sinf(ph);
+        y = 0.85f + 0.45f * sinf(ph);
+        z = 0.25f + 0.30f * cosf(ph);
+        break;
+    }
+    case 4: /* Pick-up from flat table to portrait viewing angle (45-65 deg) */
+        if (k < 25) {
+            x = 0.0f; y = 0.0f; z = 1.0f; /* 1 s flat rest */
+        } else if (k < 40) {
+            float u = (float)(k - 25) / 15.0f;
+            float ang = u * 1.05f; /* 0 -> 60 deg */
+            float boost = 0.30f * sinf(u * 3.14159265f);
+            x = 0.05f;
+            y = sinf(ang) * (1.0f + boost);
+            z = cosf(ang) * (1.0f + boost);
+        } else {
+            x = 0.02f; y = 0.82f; z = 0.57f; /* settled viewing angle */
+        }
+        break;
+    case 5: /* Portrait upright (0) */
+        x = 0.0f; y = 0.98f; z = 0.18f;
+        break;
+    case 6: /* Landscape left (1) */
+        x = 0.98f; y = 0.0f; z = 0.18f;
+        break;
+    case 7: /* Reverse portrait (2) */
+        x = 0.0f; y = -0.98f; z = 0.18f;
+        break;
+    case 8: /* Landscape right (3) */
+        x = -0.98f; y = 0.0f; z = 0.18f;
+        break;
+    case 9: /* Near 45-deg deadband between portrait(0) and landscape-right(3) */
+        x = -0.68f; y = 0.72f; z = 0.10f;
+        break;
+    case 10: /* Brief single 0.4 s bump on table */
+        if (k >= 10 && k < 20) {
+            x = 0.4f; y = -0.3f; z = 1.3f;
+        }
+        break;
+    }
+    a[0] = g_to_lsb(x);
+    a[1] = g_to_lsb(y);
+    a[2] = g_to_lsb(z);
+}
+
+static void set_wave(int mode)
+{
+    g_wave_mode = mode;
+    g_wave_base = generated;
+}
+
+static int drain_events_for(int type, int64_t total_ms, int64_t step_ms, float *last_val)
+{
+    int count = 0;
+    for (int64_t t = 0; t < total_ms; t += step_ms) {
+        tick(step_ms * 1000000LL);
+        for (int i = 0; i < g_nev; i++) {
+            if (g_ev[i].type == type) {
+                count++;
+                if (last_val)
+                    *last_val = g_ev[i].data[0];
+            }
+        }
+    }
+    return count;
+}
+
+static void scenario_motion_false_triggers(void)
+{
+    g_motion_prop = g_sig_prop = "1";
+    g_fifo_gen_cb = motion_wave_cb;
+    load_list();
+    open_dev();
+
+    CHECK(find(SENSOR_TYPE_SIGNIFICANT_MOTION));
+    CHECK(find(SENSOR_TYPE_PICK_UP_GESTURE));
+    CHECK(find(SENSOR_TYPE_STATIONARY_DETECT));
+    CHECK(find(SENSOR_TYPE_MOTION_DETECT));
+    CHECK(find(SENSOR_TYPE_DEVICE_ORIENTATION));
+    /* Batch switch is off: accel/gyro still report 0 FIFO. */
+    CHECK(find(SENSOR_TYPE_ACCELEROMETER)->fifoMaxEventCount == 0);
+    CHECK(find(SENSOR_TYPE_GYROSCOPE)->fifoMaxEventCount == 0);
+
+    /* 1. Table vibration for 8 s: no false triggers on SMD, pick-up, motion, or orientation. */
+    set_wave(1);
+    CHECK(!act(HANDLE_SIG_MOTION, 1));
+    CHECK(!act(HANDLE_PICK_UP, 1));
+    CHECK(!act(HANDLE_MOTION, 1));
+    CHECK(!act(HANDLE_DEV_ORIENT, 1));
+    CHECK(drain_events_for(SENSOR_TYPE_SIGNIFICANT_MOTION, 8000, 500, NULL) == 0);
+    CHECK((g_enabled & (1 << HANDLE_SIG_MOTION)) != 0);
+    CHECK((g_enabled & (1 << HANDLE_PICK_UP)) != 0);
+    CHECK((g_enabled & (1 << HANDLE_MOTION)) != 0);
+
+    /* 2. Slow turn for 8 s: no false triggers, AND stationary_detect must NOT fire while turning. */
+    CHECK(!act(HANDLE_STATIONARY, 1));
+    set_wave(2);
+    for (int i = 0; i < 16; i++) {
+        tick(500000000LL);
+        CHECK(!event_of(SENSOR_TYPE_SIGNIFICANT_MOTION));
+        CHECK(!event_of(SENSOR_TYPE_PICK_UP_GESTURE));
+        CHECK(!event_of(SENSOR_TYPE_MOTION_DETECT));
+        CHECK(!event_of(SENSOR_TYPE_STATIONARY_DETECT));
+    }
+
+    /* 3. Brief single bump (< 0.5 s) on flat table: no false SMD/motion. */
+    set_wave(10);
+    for (int i = 0; i < 6; i++) {
+        tick(500000000LL);
+        CHECK(!event_of(SENSOR_TYPE_SIGNIFICANT_MOTION));
+        CHECK(!event_of(SENSOR_TYPE_MOTION_DETECT));
+        CHECK(!event_of(SENSOR_TYPE_PICK_UP_GESTURE));
+    }
+
+    (g_dev->v0.common.close)(&g_dev->v0.common);
+    CHECK(!interval && !g_regs[0][0x67]);
+}
+
+static void scenario_motion_oneshot_and_orient(void)
+{
+    float val = -1.0f;
+
+    g_motion_prop = g_sig_prop = "1";
+    g_fifo_gen_cb = motion_wave_cb;
+    load_list();
+    open_dev();
+
+    /* One-shot sensors must reject flush() with -EINVAL (Android HAL 1.3). */
+    CHECK(!act(HANDLE_SIG_MOTION, 1));
+    CHECK(g_dev->flush(g_dev, HANDLE_SIG_MOTION) == -EINVAL);
+
+    /* SIGNIFICANT_MOTION: triggers once on walking, auto-disables, stops FIFO.
+     * Note rare 3 s wake alarm when only SIGNIFICANT_MOTION is enabled. */
+    CHECK(interval == 3000000000LL);
+    set_wave(3);
+    CHECK(drain_events_for(SENSOR_TYPE_SIGNIFICANT_MOTION, 4000, 500, &val) == 1);
+    CHECK(val == 1.0f);
+    CHECK((g_enabled & (1 << HANDLE_SIG_MOTION)) == 0);
+    CHECK(!g_fifo.stride && !interval); /* FIFO + alarm shut down once idle! */
+    /* Continuing to walk must not fire again. */
+    CHECK(drain_events_for(SENSOR_TYPE_SIGNIFICANT_MOTION, 4000, 500, NULL) == 0);
+
+    /* PICK_UP_GESTURE: flat -> lift -> settled portrait viewing angle -> fires once. */
+    CHECK(!act(HANDLE_PICK_UP, 1));
+    CHECK(g_dev->flush(g_dev, HANDLE_PICK_UP) == -EINVAL);
+    CHECK(interval == 1000000000LL);
+    set_wave(4);
+    val = 0.0f;
+    CHECK(drain_events_for(SENSOR_TYPE_PICK_UP_GESTURE, 3500, 500, &val) == 1);
+    CHECK(val == 1.0f);
+    CHECK((g_enabled & (1 << HANDLE_PICK_UP)) == 0);
+    CHECK(!g_fifo.stride && !interval);
+
+    /* STATIONARY_DETECT: 5 s still -> fires once and auto-disables. */
+    CHECK(!act(HANDLE_STATIONARY, 1));
+    CHECK(g_dev->flush(g_dev, HANDLE_STATIONARY) == -EINVAL);
+    set_wave(0);
+    val = 0.0f;
+    CHECK(drain_events_for(SENSOR_TYPE_STATIONARY_DETECT, 7000, 500, &val) == 1);
+    CHECK(val == 1.0f);
+    CHECK((g_enabled & (1 << HANDLE_STATIONARY)) == 0);
+
+    /* MOTION_DETECT: 5 s walking -> fires once and auto-disables. */
+    CHECK(!act(HANDLE_MOTION, 1));
+    CHECK(g_dev->flush(g_dev, HANDLE_MOTION) == -EINVAL);
+    set_wave(3);
+    val = 0.0f;
+    CHECK(drain_events_for(SENSOR_TYPE_MOTION_DETECT, 7000, 500, &val) == 1);
+    CHECK(val == 1.0f);
+    CHECK((g_enabled & (1 << HANDLE_MOTION)) == 0);
+
+    /* DEVICE_ORIENTATION (on-change): 0 -> 1 -> 2 -> 3 -> flat (holds 3) -> deadband (holds 3). */
+    CHECK(!act(HANDLE_DEV_ORIENT, 1));
+    set_wave(5);
+    CHECK(drain_events_for(SENSOR_TYPE_DEVICE_ORIENTATION, 1000, 200, &val) == 1 && val == 0.0f);
+    set_wave(6);
+    CHECK(drain_events_for(SENSOR_TYPE_DEVICE_ORIENTATION, 1000, 200, &val) == 1 && val == 1.0f);
+    set_wave(7);
+    CHECK(drain_events_for(SENSOR_TYPE_DEVICE_ORIENTATION, 1000, 200, &val) == 1 && val == 2.0f);
+    set_wave(8);
+    CHECK(drain_events_for(SENSOR_TYPE_DEVICE_ORIENTATION, 1000, 200, &val) == 1 && val == 3.0f);
+    /* Flat: holds last orientation, emits 0 events. */
+    set_wave(0);
+    CHECK(drain_events_for(SENSOR_TYPE_DEVICE_ORIENTATION, 1200, 200, NULL) == 0);
+    /* Deadband near 45 deg: hysteresis prevents chatter. */
+    set_wave(9);
+    CHECK(drain_events_for(SENSOR_TYPE_DEVICE_ORIENTATION, 1200, 200, NULL) == 0);
+    /* flush() on on-change DEVICE_ORIENTATION must succeed with FLUSH_COMPLETE. */
+    CHECK(g_dev->flush(g_dev, HANDLE_DEV_ORIENT) == 0);
+    tick(0);
+    CHECK(event_of(SENSOR_TYPE_META_DATA) &&
+          event_of(SENSOR_TYPE_META_DATA)->meta_data.sensor == HANDLE_DEV_ORIENT);
+
+    (g_dev->v0.common.close)(&g_dev->v0.common);
+}
+
+static void scenario_motion_disable_during_event(void)
+{
+    g_motion_prop = g_sig_prop = "1";
+    g_fifo_gen_cb = motion_wave_cb;
+    load_list();
+    open_dev();
+
+    CHECK(!act(HANDLE_PICK_UP, 1));
+    set_wave(4);
+    /* Advance chip and drain into HAL queue without consuming via poll(). */
+    for (int i = 0; i < 6; i++) {
+        g_now += 500000000LL;
+        sample_locked();
+        if (g_qcount > 0)
+            break;
+    }
+    CHECK(g_qcount == 1 && g_q[g_qhead].type == SENSOR_TYPE_PICK_UP_GESTURE);
+    /* Client disables sensor before reading the queued event: must be dropped! */
+    CHECK(!act(HANDLE_PICK_UP, 0));
+    CHECK(g_qcount == 0);
+
+    (g_dev->v0.common.close)(&g_dev->v0.common);
+}
+
+static void scenario_motion_overflow_and_suspend(void)
+{
+    g_motion_prop = g_sig_prop = "1";
+    g_fifo_gen_cb = motion_wave_cb;
+    load_list();
+    open_dev();
+
+    CHECK(!act(HANDLE_SIG_MOTION, 1));
+    CHECK(!act(HANDLE_STATIONARY, 1));
+
+    /* 1. FIFO overflow while still: must break & recover without false trigger. */
+    set_wave(0);
+    tick(2000000000LL);
+    tick(4000000000LL); /* > 3.4 s -> overflows 512 B FIFO */
+    CHECK(overflows > 0);
+    CHECK(!event_of(SENSOR_TYPE_SIGNIFICANT_MOTION));
+    CHECK(!event_of(SENSOR_TYPE_STATIONARY_DETECT));
+    CHECK((g_enabled & (1 << HANDLE_SIG_MOTION)) != 0);
+    CHECK((g_enabled & (1 << HANDLE_STATIONARY)) != 0);
+
+    /* 2. Suspend gap (> 4 s jump while monotonic clock stopped): break & recover, no false trigger. */
+    suspended += 10000000000LL;
+    g_now += 10000000000LL;
+    tick(0);
+    CHECK(!event_of(SENSOR_TYPE_SIGNIFICANT_MOTION));
+    CHECK(!event_of(SENSOR_TYPE_STATIONARY_DETECT));
+    /* After recovery, 5 s continuous stillness triggers STATIONARY_DETECT cleanly. */
+    float val = 0.0f;
+    CHECK(drain_events_for(SENSOR_TYPE_STATIONARY_DETECT, 7000, 500, &val) == 1 && val == 1.0f);
+    /* And walking triggers SIGNIFICANT_MOTION cleanly. */
+    set_wave(3);
+    CHECK(drain_events_for(SENSOR_TYPE_SIGNIFICANT_MOTION, 4000, 500, &val) == 1 && val == 1.0f);
+
+    (g_dev->v0.common.close)(&g_dev->v0.common);
+}
+
+static void scenario_batch_accel_gyro(void)
+{
+    g_batch_prop = "1";
+    g_motion_prop = g_sig_prop = "1";
+    g_backend = "win";
+    g_fifo_gen_cb = motion_wave_cb;
+    g_accel_calibrated = 1;
+    g_accel_offset[0] = 0.1f;
+    g_accel_offset[1] = 0.2f;
+    g_accel_offset[2] = 0.3f;
+    load_list();
+    open_dev();
+
+    /* Advertised FIFO counts: accel & gyro > 0; compass unchanged (0). */
+    CHECK(find(SENSOR_TYPE_ACCELEROMETER)->fifoReservedEventCount == 42);
+    CHECK(find(SENSOR_TYPE_ACCELEROMETER)->fifoMaxEventCount == 85);
+    CHECK(find(SENSOR_TYPE_GYROSCOPE)->fifoReservedEventCount == 42);
+    CHECK(find(SENSOR_TYPE_GYROSCOPE)->fifoMaxEventCount == 85);
+    CHECK(find(SENSOR_TYPE_MAGNETIC_FIELD)->fifoMaxEventCount == 0);
+
+    /* Negative max_latency rejected. */
+    CHECK(g_dev->batch(g_dev, HANDLE_ACCEL, 0, 40000000LL, -1) == -EINVAL);
+
+    /* 1. Accel-only batching at 25 Hz, max_latency = 600 ms. */
+    set_wave(5);
+    CHECK(!g_dev->batch(g_dev, HANDLE_ACCEL, 0, 40000000LL, 600000000LL));
+    CHECK(!act(HANDLE_ACCEL, 1));
+    CHECK(g_regs[0][0x67] == 0x10 && g_regs[1][0x11] == 44 && interval == 600000000LL);
+    tick(600000000LL);
+    int ac = 0;
+    int64_t prev_ts = 0;
+    for (int i = 0; i < g_nev; i++) {
+        if (g_ev[i].type == SENSOR_TYPE_ACCELEROMETER) {
+            if (prev_ts)
+                CHECK(g_ev[i].timestamp == prev_ts + 40000000LL);
+            CHECK(g_ev[i].timestamp <= g_now);
+            CHECK(fabsf(g_ev[i].acceleration.y - (0.98f * 9.80665f - 0.2f)) < 0.02f);
+            prev_ts = g_ev[i].timestamp;
+            ac++;
+        }
+    }
+    CHECK(ac == 15);
+    /* Flush drains pending batched frames BEFORE FLUSH_COMPLETE. */
+    g_now += 200000000LL;
+    CHECK(!g_dev->flush(g_dev, HANDLE_ACCEL));
+    tick(0);
+    int fl_idx = -1, last_a_idx = -1, flushed_a = 0;
+    for (int i = 0; i < g_nev; i++) {
+        if (g_ev[i].type == SENSOR_TYPE_ACCELEROMETER) { last_a_idx = i; flushed_a++; }
+        if (g_ev[i].type == SENSOR_TYPE_META_DATA &&
+            g_ev[i].meta_data.sensor == HANDLE_ACCEL) fl_idx = i;
+    }
+    CHECK(flushed_a == 5 && fl_idx > last_a_idx);
+
+    /* 2. Shared Accel + Gyro batching at 75 Hz (stride=3, div=14, 12 B/frame). */
+    CHECK(!g_dev->batch(g_dev, HANDLE_ACCEL, 0, 13333333LL, 300000000LL));
+    CHECK(!g_dev->batch(g_dev, HANDLE_GYRO, 0, 13333333LL, 300000000LL));
+    CHECK(!act(HANDLE_GYRO, 1));
+    CHECK(g_regs[0][0x67] == 0x1e && g_regs[1][0x11] == 14 && g_regs[1][0x00] == 14);
+    CHECK(g_regs[0][7] == 0); /* gyro awake */
+    tick(300000000LL);
+    int gc = 0;
+    ac = 0;
+    for (int i = 0; i < g_nev; i++) {
+        if (g_ev[i].type == SENSOR_TYPE_ACCELEROMETER) ac++;
+        if (g_ev[i].type == SENSOR_TYPE_GYROSCOPE) {
+            CHECK(fabsf(g_ev[i].gyro.x - (10.0f * 3.14159265f / 180.0f)) < 0.01f);
+            gc++;
+        }
+    }
+    CHECK(ac >= 20 && gc >= 20 && ac == gc);
+
+    /* 3. Coexistence: winsteps + motion + batched accel + batched gyro + compass! */
+    g_ak_drdy = 1;
+    CHECK(!act(HANDLE_STEPS, 1));
+    CHECK(!act(HANDLE_DEV_ORIENT, 1));
+    CHECK(!act(HANDLE_MAG, 1));
+    int before_push = pushed;
+    set_wave(6); /* landscape left */
+    int saw_orient = 0, saw_mag = 0;
+    for (int i = 0; i < 4; i++) {
+        tick(200000000LL);
+        if (event_of(SENSOR_TYPE_DEVICE_ORIENTATION)) saw_orient = 1;
+        if (event_of(SENSOR_TYPE_MAGNETIC_FIELD)) saw_mag = 1;
+    }
+    CHECK(pushed - before_push >= 18); /* ~20 samples at 25 Hz in 800 ms */
+    CHECK(saw_orient && saw_mag);
+
+    /* 4. Switching gyro back to direct (max_latency=0) restores GYRO_SMPLRT_DIV=0. */
+    CHECK(!g_dev->batch(g_dev, HANDLE_GYRO, 0, 20000000LL, 0));
+    CHECK(g_regs[0][0x67] == 0x10 && g_regs[1][0x00] == 0);
+
+    /* 5. Batch FIFO overflow recovery. */
+    unsigned ov_before = overflows;
+    tick(2000000000LL); /* > 1.13 s at 75 Hz -> overflows 512 B FIFO */
+    CHECK(overflows > ov_before);
+    tick(200000000LL);
+    CHECK(event_of(SENSOR_TYPE_ACCELEROMETER) != NULL);
+
+    (g_dev->v0.common.close)(&g_dev->v0.common);
+    CHECK(g_regs[1][0x11] == 0 && g_regs[1][0x00] == 0 && !g_regs[0][0x67] && !interval);
+}
+
+/* A non-wake-up client must not wake the phone, every wake-up one must. */
+static void scenario_batch_no_wake(void)
+{
+    g_batch_prop = g_motion_prop = "1";
+    g_backend = "win";
+    g_fifo_gen_cb = motion_wave_cb;
+    load_list();
+    open_dev();
+    /* significant motion has a switch of its own: doze would hold it all night */
+    CHECK(!find(SENSOR_TYPE_SIGNIFICANT_MOTION));
+    CHECK(act(HANDLE_SIG_MOTION, 1) == -EINVAL);
+    CHECK(!g_dev->batch(g_dev, HANDLE_ACCEL, 0, 40000000LL, 60000000000LL));
+    CHECK(!act(HANDLE_ACCEL, 1));
+    CHECK(interval && alarm_clock == CLOCK_BOOTTIME);
+    CHECK(!act(HANDLE_PICK_UP, 1));
+    CHECK(interval && alarm_clock == CLOCK_BOOTTIME_ALARM);
+    CHECK(!act(HANDLE_PICK_UP, 0));
+    CHECK(interval && alarm_clock == CLOCK_BOOTTIME);
+    CHECK(!act(HANDLE_STEPS, 1));
+    CHECK(interval && alarm_clock == CLOCK_BOOTTIME_ALARM);
+    CHECK(!act(HANDLE_STEPS, 0) && !act(HANDLE_ACCEL, 0) && !interval);
+    CHECK(!act(HANDLE_DEV_ORIENT, 1));
+    CHECK(interval && alarm_clock == CLOCK_BOOTTIME);
+    (g_dev->v0.common.close)(&g_dev->v0.common);
+}
+
+/* Delivered rate: never below the request, less than twice above it unless
+ * the request is under the 25 Hz floor, and evenly spaced. */
+static void scenario_batch_rates(void)
+{
+    const int us[] = { 5000, 6000, 8000, 10000, 12000, 15000, 20000, 25000,
+                       30000, 33333, 40000, 50000, 66667, 100000, 200000 };
+
+    g_batch_prop = "1";
+    g_fifo_gen_cb = motion_wave_cb;
+    load_list();
+    open_dev();
+    for (unsigned i = 0; i < sizeof(us) / sizeof(us[0]); i++) {
+        int64_t per = us[i] * 1000LL, prev = 0, dmin = INT64_MAX, dmax = 0;
+        CHECK(!g_dev->batch(g_dev, HANDLE_ACCEL, 0, per, 200000000LL));
+        CHECK(!g_dev->batch(g_dev, HANDLE_GYRO, 0, per, 200000000LL));
+        CHECK(!act(HANDLE_ACCEL, 1) && !act(HANDLE_GYRO, 1));
+        int gyro = 0, accel = 0;
+        for (int k = 0; k < 20; k++) {
+            tick(100000000LL);
+            for (int e = 0; e < g_nev; e++) {
+                gyro += g_ev[e].type == SENSOR_TYPE_GYROSCOPE;
+                if (g_ev[e].type != SENSOR_TYPE_ACCELEROMETER)
+                    continue;
+                accel++;
+                int64_t d = g_ev[e].timestamp - prev;
+                if (prev && d < dmin) dmin = d;
+                if (prev && d > dmax) dmax = d;
+                prev = g_ev[e].timestamp;
+            }
+        }
+        CHECK(accel > 5 && accel == gyro);
+        CHECK(dmax <= per + 1000000LL && dmin * 2 > per);
+        CHECK(dmax - dmin <= 1);
+        CHECK(!act(HANDLE_ACCEL, 0) && !act(HANDLE_GYRO, 0));
+    }
+    (g_dev->v0.common.close)(&g_dev->v0.common);
+}
+
+static void scenario_batch_coexist_dmp(void)
+{
+    /* Verify one-owner rule when DMP step counter is enabled alongside motion+batch. */
+    g_prop = "1";
+    g_motion_prop = g_sig_prop = "1";
+    g_batch_prop = "1";
+    g_fifo_gen_cb = motion_wave_cb;
+    load_list();
+    open_dev();
+
+    /* Enable DMP step counter: DMP owns the chip. */
+    CHECK(!act(HANDLE_STEPS, 1));
+    CHECK(DMP_ON());
+    /* Enabling batched accel while DMP runs must NOT enable raw FIFO over DMP! */
+    CHECK(!g_dev->batch(g_dev, HANDLE_ACCEL, 0, 40000000LL, 500000000LL));
+    CHECK(!act(HANDLE_ACCEL, 1));
+    CHECK(DMP_ON() && !g_fifo.stride);
+    /* Direct accel still delivers while DMP owns chip. */
+    g_regs[0][0x2d] = 0x40;
+    tick(100000000LL);
+    CHECK(event_of(SENSOR_TYPE_ACCELEROMETER) != NULL);
+    /* Stopping DMP hands ownership cleanly to hardware FIFO for batched accel! */
+    CHECK(!act(HANDLE_STEPS, 0));
+    CHECK(!DMP_ON() && g_fifo.stride == 1 && g_regs[0][0x67] == 0x10);
+
+    (g_dev->v0.common.close)(&g_dev->v0.common);
+}
 #endif
 
 int main(int argc, char **argv)
@@ -1677,6 +2204,9 @@ int main(int argc, char **argv)
     CHECK(argc >= 2);
     if (strcmp(argv[1], "trace") == 0) {
         g_prop = argc > 2 ? argv[2] : "";
+        g_motion_prop = argc > 3 ? argv[3] : "";
+        g_batch_prop = argc > 4 ? argv[4] : "";
+        g_backend = argc > 5 ? argv[5] : "";
 #ifndef REAL_TS
         g_load_rc = argc > 3 ? -ENOENT : 0;
 #endif
@@ -1689,6 +2219,14 @@ int main(int argc, char **argv)
 #ifdef WIN_TEST
         { "win", scenario_win },
         { "win_priority", scenario_win_priority },
+        { "motion_false_triggers", scenario_motion_false_triggers },
+        { "motion_oneshot_and_orient", scenario_motion_oneshot_and_orient },
+        { "motion_disable_during_event", scenario_motion_disable_during_event },
+        { "motion_overflow_and_suspend", scenario_motion_overflow_and_suspend },
+        { "batch_accel_gyro", scenario_batch_accel_gyro },
+        { "batch_no_wake", scenario_batch_no_wake },
+        { "batch_rates", scenario_batch_rates },
+        { "batch_coexist_dmp", scenario_batch_coexist_dmp },
 #endif
         { "accel_first_real", scenario_accel_first_real },
         { "warm_reboot", scenario_warm_reboot },
