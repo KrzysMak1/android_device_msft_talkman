@@ -90,6 +90,8 @@ genfscon sysfs /devices/pci0000:00/0000:00:00.0/0000:01:00.0/net/wlan0   u:objec
 genfscon sysfs /devices/virtual/graphics/fb0                             u:object_r:sysfs_graphics:s0
 genfscon sysfs /devices/virtual/graphics/fb0/pcc_matrix                  u:object_r:sysfs_livedisplay_tuneable:s0
 genfscon sysfs /devices/virtual/graphics/fb0/pcc_format                  u:object_r:sysfs_livedisplay_tuneable:s0
+# /devices/virtual/graphics/fb0/hbm is already labeled sysfs_livedisplay_tuneable in
+# device/lineage/sepolicy/common/dynamic/genfs_contexts (do not duplicate genfscon).
 genfscon sysfs /devices/virtual/graphics/fb1                             u:object_r:sysfs_graphics:s0
 # qpnp-* suffix is an SPMI IDA id (spmi_add_device), not a DT unit address.
 # Talkman nodes: qcom,qpnp-smbcharger, qcom,qpnp-fg (mmo charger.dtsi / pmi8994).
@@ -143,3 +145,4 @@ genfscon sysfs /devices/soc.0/f9824900.sdhci/mmc_host/mmc0/mmc0:0001/raw_rpmb_si
 # MSM BCL exports /sys/class/power_supply/fg_adc through this sysfs node.
 genfscon sysfs /devices/soc.0/msm-bcl-15/power_supply                                       u:object_r:sysfs_batteryinfo:s0
 genfscon sysfs /module/msm_sensor/parameters/talkman_cci_ack_last u:object_r:sysfs_camera:s0
+genfscon sysfs /module/mdss_fb/parameters/hbm_allow               u:object_r:sysfs_mdss_hbm_allow:s0

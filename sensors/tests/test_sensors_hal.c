@@ -395,6 +395,10 @@ int __system_property_get(const char *name, char *value)
         strcpy(value, g_batch_prop);
         return (int)strlen(value);
     }
+    if (strcmp(name, "persist.vendor.sensors.talkman.win_als") == 0) {
+        value[0] = '\0';
+        return 0;
+    }
     if (strcmp(name, "persist.vendor.sensors.talkman.steps") != 0) {
         total_name(name);
         strcpy(value, g_total_prop);

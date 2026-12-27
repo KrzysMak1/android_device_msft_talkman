@@ -149,6 +149,10 @@ on init
     chown system system /sys/devices/virtual/graphics/fb0/pcc_format
     chmod 0660 /sys/devices/virtual/graphics/fb0/pcc_format
 
+    # Talkman Duke HBM node (off by default behind persist.sys.talkman.win_hbm)
+    chown system system /sys/devices/virtual/graphics/fb0/hbm
+    chmod 0660 /sys/devices/virtual/graphics/fb0/hbm
+
     # Use the kernel's built-in default (LZO). This driver can accept an
     # unavailable compressor name and then fail when setting disksize.
     write /sys/block/zram0/max_comp_streams 4
@@ -770,3 +774,13 @@ on property:init.svc.cnd=restarting
 # (hwservicemanager can start it again on the next request).
 on property:init.svc.vendor.drm-clearkey-hal-1-4=restarting
     stop vendor.drm-clearkey-hal-1-4
+
+# Talkman Duke HBM kernel gate (default 0). Enable only when both switches are 1.
+on property:persist.sys.talkman.win_brightness=1 && property:persist.sys.talkman.win_hbm=1
+    write /sys/module/mdss_fb/parameters/hbm_allow 1
+
+on property:persist.sys.talkman.win_hbm=0
+    write /sys/module/mdss_fb/parameters/hbm_allow 0
+
+on property:persist.sys.talkman.win_brightness=0
+    write /sys/module/mdss_fb/parameters/hbm_allow 0

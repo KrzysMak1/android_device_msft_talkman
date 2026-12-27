@@ -78,6 +78,8 @@
  * line that is a wake-up every 3 s, so it has a switch of its own. */
 #define SIG_MOTION_PROPERTY "persist.vendor.sensors.talkman.motion_sig"
 #define BATCH_PROPERTY "persist.vendor.sensors.talkman.batch"
+/* Opt-in Windows ALS timing (18 cycles / 49 ms) and gain thresholds; OFF by default. */
+#define WIN_ALS_PROPERTY "persist.vendor.sensors.talkman.win_als"
 /* Steps of this boot, for a HAL restart. Volatile: a reboot clears it. */
 #define STEPS_TOTAL_PROPERTY "vendor.sensors.talkman.steps_total"
 #define STEPS_SAVE_NS 60000000000LL
@@ -199,8 +201,11 @@ _Static_assert(ICM_GYRO_CONFIG_2000DPS == TS_GYRO_CONFIG_1,
 #define APDS_ID_VAL 0x39
 #define APDS_PROX_NEAR 80
 #define APDS_ATIME_CYCLES 37            /* ATIME 0xdb, about 101 ms */
+#define APDS_ATIME_CYCLES_WIN 18        /* ATIME 0xee, 18 * 2.72 ms = 48.96 ms (Windows) */
 #define APDS_CONTROL_BASE 0x20          /* 100 mA LED, CH1 photodiode, PGAIN 1x */
 #define APDS_ALS_SETTLE_NS 250000000LL
+/* 49 ms integration + PTIME/WTIME (~55 ms); ready by the next 100 ms poll, no extra I2C. */
+#define APDS_ALS_SETTLE_WIN_NS 60000000LL
 #define APDS_ALS_CAL_PATH "/data/system/lumia/als_qpds_t900.bin"
 
 static const struct sensor_t k_list[] = {
@@ -486,6 +491,7 @@ static int g_have_hall_back;
 static float g_last_prox;
 static float g_last_light;
 static struct als_cal g_als_cal;
+static int g_als_win_mode;              /* 0 = stock HAL, 1 = Windows 49 ms + 2-step gain */
 static unsigned g_als_gain = 2;         /* 16x, as Windows starts */
 static unsigned g_als_want_gain = 2;
 static int g_als_restart;               /* the ALS still has to be (re)started */
@@ -1176,9 +1182,29 @@ static void load_als_calibration(void)
         ALOGW("ALS: no valid DPP calibration (%zu bytes), using driver defaults", n);
 }
 
+static int apds_als_atime_cycles(void)
+{
+    return g_als_win_mode ? APDS_ATIME_CYCLES_WIN : APDS_ATIME_CYCLES;
+}
+
+static int64_t apds_als_settle_duration_ns(void)
+{
+    return g_als_win_mode ? APDS_ALS_SETTLE_WIN_NS : APDS_ALS_SETTLE_NS;
+}
+
+static void load_als_win_mode(void)
+{
+    char value[PROP_VALUE_MAX] = "";
+    __system_property_get(WIN_ALS_PROPERTY, value);
+    g_als_win_mode = (strcmp(value, "1") == 0 || strcmp(value, "true") == 0);
+    if (g_als_win_mode)
+        ALOGI("ALS: Windows timing/gain mode enabled (18 cycles / 49 ms)");
+}
+
 static int apds_init(void)
 {
     uint8_t id = 0;
+    load_als_win_mode();
     load_als_calibration();
     if (i2c_read_regs(g_i2c7, APDS_ADDR, (uint8_t)(APDS_CMD | APDS_ID), &id, 1) != 0)
         return -1;
@@ -1187,7 +1213,7 @@ static int apds_init(void)
     else
         ALOGI("APDS-9930 ID ok");
     apds_write(APDS_ENABLE, 0x00);
-    apds_write(APDS_ATIME, (uint8_t)(256 - APDS_ATIME_CYCLES));
+    apds_write(APDS_ATIME, (uint8_t)(256 - apds_als_atime_cycles()));
     apds_write(APDS_PTIME, 0xff);
     apds_write(APDS_WTIME, 0xff);
     apds_write(APDS_PPULSE, 0x08);
@@ -1214,7 +1240,7 @@ static void apds_restart_als(void)
 {
     g_als_restart = 1;
     if (apds_write_retry(APDS_ENABLE, APDS_ENABLE_PON | APDS_ENABLE_PEN) != 0 ||
-        apds_write_retry(APDS_ATIME, (uint8_t)(256 - APDS_ATIME_CYCLES)) != 0 ||
+        apds_write_retry(APDS_ATIME, (uint8_t)(256 - apds_als_atime_cycles())) != 0 ||
         apds_write_retry(APDS_CONTROL,
                          (uint8_t)(APDS_CONTROL_BASE | g_als_want_gain)) != 0)
         return;
@@ -1223,7 +1249,7 @@ static void apds_restart_als(void)
                                       APDS_ENABLE_PEN) != 0)
         return;
     g_als_restart = 0;
-    g_als_settle_ns = now_ns() + APDS_ALS_SETTLE_NS;
+    g_als_settle_ns = now_ns() + apds_als_settle_duration_ns();
 }
 
 static int apds_read_both(int *got_prox, sensors_event_t *prox,
@@ -1235,6 +1261,8 @@ static int apds_read_both(int *got_prox, sensors_event_t *prox,
     float lux;
     float step;
     unsigned next_gain;
+    int skip = 0;
+    int atime_cycles = apds_als_atime_cycles();
     *got_prox = 0;
     *got_light = 0;
     if (g_als_restart)
@@ -1256,13 +1284,24 @@ static int apds_read_both(int *got_prox, sensors_event_t *prox,
     if (!(g_enabled & (1 << HANDLE_LIGHT)) || g_als_restart ||
         now_ns() < g_als_settle_ns)
         return 0;
-    next_gain = als_next_gain(ch0, ch1, APDS_ATIME_CYCLES, g_als_gain);
-    if (!als_skip_sample(ch0, ch1, APDS_ATIME_CYCLES, g_als_gain) &&
-        als_lux(&g_als_cal, &g_als_state, ch0, ch1, APDS_ATIME_CYCLES,
+    if (g_als_win_mode) {
+        next_gain = als_win_gain_step(ch0, atime_cycles, g_als_gain, &skip);
+    } else {
+        next_gain = als_next_gain(ch0, ch1, atime_cycles, g_als_gain);
+        skip = als_skip_sample(ch0, ch1, atime_cycles, g_als_gain);
+    }
+    if (!skip &&
+        als_lux(&g_als_cal, &g_als_state, ch0, ch1, atime_cycles,
                 g_als_gain, &lux) == 0) {
-        /* Near darkness the brightness curve is steep: report smaller steps. */
-        step = lux < 2.0f || g_last_light < 2.0f ? 0.1f : 1.0f;
-        if (!g_have_light || fabsf(lux - g_last_light) >= step) {
+        int report;
+        if (g_als_win_mode) {
+            report = als_win_should_report(g_have_light, g_last_light, lux);
+        } else {
+            /* Near darkness the brightness curve is steep: report smaller steps. */
+            step = lux < 2.0f || g_last_light < 2.0f ? 0.1f : 1.0f;
+            report = !g_have_light || fabsf(lux - g_last_light) >= step;
+        }
+        if (report) {
             fill_common(light, HANDLE_LIGHT, SENSOR_TYPE_LIGHT);
             light->light = lux;
             g_last_light = lux;

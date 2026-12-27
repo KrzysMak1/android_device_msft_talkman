@@ -123,6 +123,10 @@
          Software implementation will be used if config_hardware_auto_brightness_available is not set -->
     <bool name="config_automatic_brightness_available">true</bool>
 
+    <!-- Device capability opt-in for Windows-style brightness slider. Remains OFF by default
+         unless persist.sys.talkman.win_brightness=1 is set at boot. -->
+    <bool name="config_windowsBrightnessSlider">true</bool>
+
     <!-- Automatic brightness as in Windows 10 Mobile on this phone.
          Source: MmoPanel\Parameters\Settings\LIGHT_LuxToNitD_* (lux to nit, piecewise
          linear: 0:16 2:32 10:60 40:90 100:130 250:160 500:180 1000:225 3000:300 and above)

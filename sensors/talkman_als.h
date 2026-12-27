@@ -314,4 +314,69 @@ static inline int als_skip_sample(unsigned ch0, unsigned ch1, int atime_cycles,
     return next > gain_idx && ch0 <= (unsigned)atime_cycles;
 }
 
+/*
+ * Exact Windows 10 Mobile AlsPrxAlphamon.dll auto-gain thresholds and step rules
+ * (FUN_1000837c + FUN_10002850, verified against ARM binary in Unicorn for 18 cycles):
+ *   decr2 = cycles * 1024           (18432 for 18 cycles) -> gain -= 2
+ *   decr1 = (cycles * 768000)/1000  (13824 for 18 cycles, 75%) -> gain -= 1
+ *   incr1 = (cycles * 10240)/1000   (184   for 18 cycles, 1.0%) -> gain += 1
+ *   incr2 = (cycles * 1024)/1000    (18    for 18 cycles, 0.1%) -> gain += 2
+ *
+ * Returns the next gain index [0..3], and sets *skip_out = 1 when FUN_10002850
+ * returns 0xc00000a3 (skip sample because gain decreased at >= decr1, or gain
+ * increased at <= incr2). Note: a 1-step increase (incr2 < ch0 <= incr1) keeps
+ * the current sample while stepping gain up for the next integration.
+ */
+static inline unsigned als_win_gain_step(unsigned ch0, int atime_cycles,
+                                         unsigned gain_idx, int *skip_out)
+{
+    int decr2 = atime_cycles * 1024;
+    int decr1 = (int)(((int64_t)atime_cycles * 768000LL) / 1000LL);
+    int incr1 = (int)(((int64_t)atime_cycles * 10240LL) / 1000LL);
+    int incr2 = (atime_cycles * 1024) / 1000;
+    int g = (int)gain_idx;
+    int c = (int)ch0;
+    int skip = 0;
+
+    if (c < decr2) {
+        if (c < decr1) {
+            if (c <= incr2)
+                g += 2;
+            else if (c <= incr1)
+                g += 1;
+        } else {
+            g -= 1;
+        }
+    } else {
+        g -= 2;
+    }
+
+    if (g < 0)
+        g = 0;
+    else if (g > 3)
+        g = 3;
+
+    if (((unsigned)g < gain_idx && c >= decr1) ||
+        ((unsigned)g > gain_idx && c <= incr2))
+        skip = 1;
+
+    if (skip_out)
+        *skip_out = skip;
+    return (unsigned)g;
+}
+
+/*
+ * Windows AlsPrxAlphamon.dll FUN_10002a70 change-sensitivity check (0x848 = 5.0%):
+ * first valid sample always reports; subsequent samples report when last == 0 and
+ * lux != 0, or |lux - last| * 100 / last >= 5.0%.
+ */
+static inline int als_win_should_report(int have_last, float last_lux, float lux)
+{
+    if (!have_last)
+        return 1;
+    if (last_lux == 0.0f)
+        return lux != 0.0f;
+    return fabsf(((lux - last_lux) * 100.0f) / last_lux) >= 5.0f;
+}
+
 #endif

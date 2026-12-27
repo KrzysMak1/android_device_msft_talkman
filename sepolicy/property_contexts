@@ -78,3 +78,4 @@ persist.vendor.sensors.talkman.motion         u:object_r:vendor_talkman_sensors_
 persist.vendor.sensors.talkman.motion_sig     u:object_r:vendor_talkman_sensors_prop:s0 exact bool
 persist.vendor.sensors.talkman.batch          u:object_r:vendor_talkman_sensors_prop:s0 exact bool
 vendor.sensors.talkman.steps_total            u:object_r:vendor_talkman_steps_total_prop:s0 exact uint
+persist.vendor.sensors.talkman.win_als        u:object_r:vendor_talkman_sensors_prop:s0 exact string
