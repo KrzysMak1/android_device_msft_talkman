@@ -3,11 +3,15 @@
 # nfc_nci.msm8992.so defaults to /dev/pn54x if NXP_NFC_DEV_NODE is rejected.
 # Talkman has no eSE. Do not swap the chipset.
 
+on init
+    # The legacy HAL alias may be needed before zygote starts.
+    # The target can appear later; ueventd owns its permissions.
+    symlink /dev/pn547 /dev/pn54x
+
 on boot
     chmod 0660 /dev/pn547
     chown nfc nfc /dev/pn547
     restorecon /dev/pn547
-    symlink /dev/pn547 /dev/pn54x
     chmod 0660 /dev/pn54x
     chown nfc nfc /dev/pn54x
     setprop debug.nfc.fw_download true
@@ -15,8 +19,8 @@ on boot
 
 # Android 11 host_init_verifier rejects '/' in trigger names, so
 # `on device-added-/dev/pn547` cannot be used. Permissions for /dev/pn547
-# are in ueventd.talkman.rc (0660 nfc nfc). The on boot stanza above
-# creates the /dev/pn54x symlink the HAL still opens.
+# are in ueventd.talkman.rc (0660 nfc nfc). The on init stanza above
+# provides the legacy /dev/pn54x alias before framework startup.
 
 on post-fs-data
     mkdir /data/nfc 0770 nfc nfc
