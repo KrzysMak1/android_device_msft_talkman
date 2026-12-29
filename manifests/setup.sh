@@ -80,6 +80,9 @@ python3 "$here/apply-audio-hwdep-close.py" "$PWD/hardware/qcom/audio"
 # Do not load optional undeclared HIDL audio implementations.
 python3 "$here/apply-audio-optional-hidl.py" "$PWD/hardware/interfaces"
 
+# Claim the legacy static RGB triggers only on an explicit lit framework state.
+python3 "$here/apply-rgb-static-trigger.py" "$PWD/hardware/lineage/interfaces"
+
 # Recheck the concrete checkout selected before applying patches. In particular,
 # a selected branch must not silently resolve to a different commit by the end.
 if [[ -n $device_head ]]; then

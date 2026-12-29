@@ -29,6 +29,24 @@ final explicit-ref checks. Unexpected source or incompatible base stops
 setup. This is a source review only, not a confirmed 24 ACDB fault or
 physical audio improvement.
 
+## Legacy static RGB trigger ownership
+
+The selected LineageOS AIDL lights implementation in `hardware/lineage/interfaces`
+is pinned to `17defbdde35213d2fe2cb64815b128b0b690b10f`. Talkman's RGB PWM
+LEDs use legacy default triggers but have no native timer, QCOM timed or breath
+interface in the selected kernel source. A static brightness write alone does
+not detach an active default trigger. The accepted 19.1 HAL explicitly claimed
+all three triggers.
+
+`apply-rgb-static-trigger.py` requires the pinned history and exact old or
+patched file content. It applies the RGB claim only when the existing AIDL
+fallback selects STATIC, the framework state is lit, all three devices have
+the exact red/green/blue names and each independently lacks all timed and
+breath modes. Existing AIDL arbitration and brightness writes remain unchanged.
+The first OFF state without a previous lit state retains its old behavior;
+trigger-write failures do not prevent brightness writes. This is not a full
+battery-off policy fix, software blinking implementation, or handset result.
+
 ## Offline regression tests
 
 From the device tree, point the fixtures at an existing local checkout of the public display project containing the pinned commit. Only disposable clones are modified. A host C++ compiler, Git and Python 3 are needed.
@@ -37,6 +55,7 @@ From the device tree, point the fixtures at an existing local checkout of the pu
 export TALKMAN_TEST_DISPLAY_GIT=/absolute/path/to/hardware_qcom_display
 export TALKMAN_TEST_AUDIO_GIT=/absolute/path/to/android_hardware_qcom_audio
 export TALKMAN_TEST_INTERFACES_GIT=/absolute/path/to/android_hardware_interfaces
+export TALKMAN_TEST_LINEAGE_INTERFACES_GIT=/absolute/path/to/android_hardware_lineage_interfaces
 python3 -B -m unittest discover -s manifests/tests -p 'test_*.py'
 ```
 

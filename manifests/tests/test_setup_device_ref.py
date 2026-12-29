@@ -177,14 +177,14 @@ class DeviceRefTests(unittest.TestCase):
         # The local patch stages have their own integration tests.
         for helper in ("apply-vsync-poll.py", "apply-installd-copy-fallback.py",
                        "apply-audio-gain-cal.py", "apply-audio-hwdep-close.py",
-                       "apply-audio-optional-hidl.py"):
+                       "apply-audio-optional-hidl.py", "apply-rgb-static-trigger.py"):
             (bootstrap / helper).write_text("print('completed " + helper + "')\n")
         result = subprocess.run([bootstrap / "setup.sh", self.top,
                                  "--device-ref", BRANCH, "--kernel-ref", kernel],
                                 env=self.env, text=True, capture_output=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr)
         lines = result.stdout.splitlines()
-        last_stage = lines.index("completed apply-audio-optional-hidl.py")
+        last_stage = lines.index("completed apply-rgb-static-trigger.py")
         self.assertLess(lines.index(f"Verified device/msft/talkman: {device} (refs/heads/{BRANCH})"),
                         last_stage)
         self.assertGreater(lines.index(f"Verified device/msft/talkman: {device} ({device})"),
