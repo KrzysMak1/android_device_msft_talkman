@@ -134,8 +134,9 @@ class Core {
     bool usable() const { return mUsable; }
     bool hasAmplitude() const { return mHasAmplitude; }
 
-    // done is called once, when the vibration ends by itself. It is dropped if
-    // off() or a new request comes first. It runs without the core's lock.
+    // An accepted callback is completed once on natural completion, off(), or
+    // replacement after the request deadline. Active overlap is undefined by
+    // AIDL; service shutdown discards a pending callback. Invocation is unlocked.
     Result on(uint32_t timeoutMs, Callback done = nullptr);
     Result off();
     Result setAmplitude(int amplitude);  // 1..255
@@ -162,7 +163,8 @@ class Core {
     bool startPulseLocked(int64_t now, int ms, int amplitude);
     bool writeLevelLocked(int mv);
     bool writeEnableLocked(int ms);
-    void clearTimersLocked();
+    // Detach the old callback while clearing its timers; release/run it unlocked.
+    Callback clearTimersLocked();
 
     const std::shared_ptr<NodeIo> mIo;
     const std::shared_ptr<Clock> mClock;

@@ -191,10 +191,11 @@ Core::Core(std::shared_ptr<NodeIo> io, std::shared_ptr<Clock> clock, const Confi
 }
 
 Core::~Core() {
+    Callback abandoned;
     {
         std::lock_guard<std::mutex> lock(mLock);
         mStop = true;
-        mDone = nullptr;
+        abandoned.swap(mDone);
         if (mEnd > mClock->nowMs()) writeEnableLocked(0);
     }
     mWake.notifyAll();
@@ -224,10 +225,12 @@ bool Core::writeEnableLocked(int ms) {
     return false;
 }
 
-void Core::clearTimersLocked() {
+Core::Callback Core::clearTimersLocked() {
     mKickAt = mStepAt = mDoneAt = -1;
-    mDone = nullptr;
+    Callback previous;
+    previous.swap(mDone);
     mFollow = false;
+    return previous;
 }
 
 // Level first: the kernel starts the motor from a work item after enable.
@@ -253,22 +256,28 @@ Result Core::on(uint32_t timeoutMs, Callback done) {
 
     if (!mConfig.legacy && ms > 0 && ms < mConfig.minPulseMs) ms = mConfig.minPulseMs;
     const bool stretched = ms != requested;
+    const bool completePrevious = mRequestEnd >= 0 && now >= mRequestEnd;
+    Callback previous;
+    auto finish = [&](Result result) {
+        lock.unlock();
+        if (result == Result::OK) mWake.notifyAll();
+        if (completePrevious && previous) previous();
+        return result;
+    };
 
     // A short request while a stretched pulse runs, or right after it, would
     // merge the two into one buzz. Keep the gap and leave this one out.
     if (stretched && mStretchedEnd >= 0 && now < mStretchedEnd + kMinGapMs) {
-        clearTimersLocked();
+        previous = clearTimersLocked();
         mRequestEnd = now + requested;
         if (done) {
             mDone = std::move(done);
             mDoneAt = now + requested + kCallbackSlackMs;
         }
-        lock.unlock();
-        mWake.notifyAll();
-        return Result::OK;
+        return finish(Result::OK);
     }
 
-    clearTimersLocked();
+    previous = clearTimersLocked();
     mStretchedEnd = -1;
 
     bool ok = true;
@@ -283,16 +292,14 @@ Result Core::on(uint32_t timeoutMs, Callback done) {
         mFollow = ok && ms > mConfig.kickMs;
         if (ok && stretched) mStretchedEnd = now + ms;
     }
-    if (!ok) return Result::IO_ERROR;
+    if (!ok) return finish(Result::IO_ERROR);
 
     mRequestEnd = now + requested;
     if (done) {
         mDone = std::move(done);
         mDoneAt = now + ms + kCallbackSlackMs;
     }
-    lock.unlock();
-    mWake.notifyAll();
-    return Result::OK;
+    return finish(Result::OK);
 }
 
 Result Core::off() {
@@ -302,10 +309,10 @@ Result Core::off() {
 
     // An off() after the requested time is the caller's clean-up, not a cancel:
     // let a stretched pulse finish, or it would not be felt. At most
-    // minPulseMs longer. The callback is dropped either way.
+    // minPulseMs longer. The accepted callback is completed either way.
     const bool keepTail = mStretchedEnd >= 0 && now >= mRequestEnd && now < mStretchedEnd;
 
-    clearTimersLocked();
+    Callback completed = clearTimersLocked();
     if (!mConfig.legacy) mAmplitude = kFullAmplitude;
     bool ok = true;
     if (!keepTail) {
@@ -316,6 +323,7 @@ Result Core::off() {
     }
     lock.unlock();
     mWake.notifyAll();
+    if (completed) completed();
     return ok ? Result::OK : Result::IO_ERROR;
 }
 
@@ -352,7 +360,14 @@ Result Core::perform(int32_t effect, int32_t strength, uint32_t* totalMs, Callba
     std::unique_lock<std::mutex> lock(mLock);
     if (!mUsable) return Result::IO_ERROR;
     const int64_t now = mClock->nowMs();
-    clearTimersLocked();
+    const bool completePrevious = mRequestEnd >= 0 && now >= mRequestEnd;
+    Callback previous = clearTimersLocked();
+    auto finish = [&](Result result) {
+        lock.unlock();
+        if (result == Result::OK) mWake.notifyAll();
+        if (completePrevious && previous) previous();
+        return result;
+    };
     mStretchedEnd = -1;
 
     int total = 0;
@@ -360,16 +375,16 @@ Result Core::perform(int32_t effect, int32_t strength, uint32_t* totalMs, Callba
         static constexpr int kLegacyAmplitude[] = {64, 128, 255};
         total = kLegacyClickMs;
         if (mHasAmplitude && !writeLevelLocked(levelFor(kLegacyAmplitude[strength]))) {
-            return Result::IO_ERROR;
+            return finish(Result::IO_ERROR);
         }
-        if (!writeEnableLocked(total)) return Result::IO_ERROR;
+        if (!writeEnableLocked(total)) return finish(Result::IO_ERROR);
         mEnd = now + total;
     } else {
         const int ms = std::max(kShortestEffectMs,
                                 (entry->ms[strength] * mConfig.effectScalePct + 50) / 100);
         const int amplitude = entry->amplitude[strength];
         mAmplitude = kFullAmplitude;
-        if (!startPulseLocked(now, ms, amplitude)) return Result::IO_ERROR;
+        if (!startPulseLocked(now, ms, amplitude)) return finish(Result::IO_ERROR);
         total = ms;
         if (entry->repeatGapMs > 0) {
             mStep = {ms, amplitude};
@@ -384,9 +399,7 @@ Result Core::perform(int32_t effect, int32_t strength, uint32_t* totalMs, Callba
         mDone = std::move(done);
         mDoneAt = now + total + kCallbackSlackMs;
     }
-    lock.unlock();
-    mWake.notifyAll();
-    return Result::OK;
+    return finish(Result::OK);
 }
 
 int64_t Core::nextDeadlineLocked() const {

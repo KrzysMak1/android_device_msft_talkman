@@ -223,10 +223,11 @@ void cancelEverywhere() {
         f.advance(at);
         f.take();
         CHECK(f.core->off() == Result::OK);
+        CHECK_EQ(f.done, 1);
         EXPECT_LOG(f, "enable=0");
         f.advance(1000);
         EXPECT_LOG(f);  // no late level write
-        CHECK_EQ(f.done, 0);
+        CHECK_EQ(f.done, 1);
     }
     // Between and during the two halves of a double click.
     for (int at : {10, 70, 149, 150, 170}) {
@@ -236,11 +237,115 @@ void cancelEverywhere() {
         f.advance(at);
         f.take();
         f.core->off();
+        CHECK_EQ(f.done, 1);
         EXPECT_LOG(f, "enable=0");
         f.advance(1000);
         EXPECT_LOG(f);
-        CHECK_EQ(f.done, 0);
+        CHECK_EQ(f.done, 1);
     }
+}
+
+void cancelledAndExpiredCallbacks() {
+    // Natural completion and off() each consume only one accepted callback.
+    Fixture f;
+    int first = 0, second = 0;
+    CHECK(f.core->on(100, [&] { ++first; }) == Result::OK);
+    f.advance(100);  // request expired, callback slack remains
+    CHECK_EQ(first, 0);
+    CHECK(f.core->on(100, [&] { ++second; }) == Result::OK);
+    CHECK_EQ(first, 1);
+    CHECK_EQ(second, 0);
+    CHECK(f.core->off() == Result::OK);
+    CHECK_EQ(second, 1);
+    CHECK(f.core->off() == Result::OK);
+    f.advance(1000);
+    CHECK_EQ(first, 1);
+    CHECK_EQ(second, 1);
+
+    // The existing short-pulse gap suppression still performs no new
+    // motor write, but both accepted logical requests complete independently.
+    Fixture shortPulse;
+    CHECK(shortPulse.core->on(5, shortPulse.count()) == Result::OK);
+    shortPulse.advance(5);
+    shortPulse.take();
+    CHECK(shortPulse.core->on(5, shortPulse.count()) == Result::OK);
+    CHECK_EQ(shortPulse.done, 1);
+    EXPECT_LOG(shortPulse);
+    shortPulse.advance(1000);
+    CHECK_EQ(shortPulse.done, 2);
+
+    // Replacing an expired request with a failed start still completes only
+    // the accepted old callback, never the rejected new one.
+    Fixture g;
+    uint32_t ms = 0;
+    CHECK(g.core->perform(0, 1, &ms, g.count()) == Result::OK);
+    g.advance(ms);
+    CHECK_EQ(g.done, 0);
+    g.io->readOnly.insert("enable");
+    CHECK(g.core->on(100, g.count()) == Result::IO_ERROR);
+    CHECK_EQ(g.done, 1);
+    g.advance(1000);
+    CHECK_EQ(g.done, 1);
+
+    Fixture h;
+    CHECK(h.core->on(100, h.count()) == Result::OK);
+    h.advance(100);
+    h.io->readOnly.insert("enable");
+    CHECK(h.core->perform(0, 1, &ms, h.count()) == Result::IO_ERROR);
+    CHECK_EQ(h.done, 1);
+    CHECK_EQ(ms, 0);
+    h.advance(1000);
+    CHECK_EQ(h.done, 1);
+
+    // Validation that rejects a request before clearing timers leaves the
+    // old callback pending for its ordinary natural completion.
+    Fixture invalid;
+    CHECK(invalid.core->on(100, invalid.count()) == Result::OK);
+    invalid.advance(100);
+    CHECK(invalid.core->perform(-1, 1, &ms, invalid.count()) == Result::UNSUPPORTED);
+    CHECK_EQ(invalid.done, 0);
+    invalid.advance(kCallbackSlackMs);
+    CHECK_EQ(invalid.done, 1);
+
+    // Failed off() still relinquishes the previously accepted callback;
+    // the existing IO_ERROR and hardware behavior are unchanged.
+    Fixture j;
+    CHECK(j.core->on(100, j.count()) == Result::OK);
+    j.io->readOnly.insert("enable");
+    CHECK(j.core->off() == Result::IO_ERROR);
+    CHECK_EQ(j.done, 1);
+    j.advance(1000);
+    CHECK_EQ(j.done, 1);
+
+    // An off callback can reenter and start a new request without a lock.
+    Fixture k;
+    CHECK(k.core->on(100, [&] {
+        ++k.done;
+        CHECK(k.core->on(100, k.count()) == Result::OK);
+    }) == Result::OK);
+    CHECK(k.core->off() == Result::OK);
+    CHECK_EQ(k.done, 1);
+    k.advance(1000);
+    CHECK_EQ(k.done, 2);
+
+    // Replacement dispatch happens after installing the new request. An
+    // old callback may reenter off() and complete the new callback once.
+    Fixture m;
+    CHECK(m.core->on(100, [&] {
+        ++m.done;
+        CHECK(m.core->off() == Result::OK);
+    }) == Result::OK);
+    m.advance(100);
+    CHECK(m.core->perform(0, 1, &ms, m.count()) == Result::OK);
+    CHECK_EQ(m.done, 2);
+    m.advance(1000);
+    CHECK_EQ(m.done, 2);
+
+    // Service shutdown is not an AIDL off(): pending callback is discarded.
+    Fixture n;
+    CHECK(n.core->on(100, n.count()) == Result::OK);
+    n.core.reset();
+    CHECK_EQ(n.done, 0);
 }
 
 void overlappingRequests() {
@@ -306,9 +411,10 @@ void minimumPulse() {
     g.advance(5);
     g.take();
     g.core->off();
+    CHECK_EQ(g.done, 1);
     EXPECT_LOG(g);
     g.advance(100);
-    CHECK_EQ(g.done, 0);
+    CHECK_EQ(g.done, 1);
     // An off() before that is a real cancel.
     g.core->on(5);
     g.advance(100);
@@ -562,7 +668,7 @@ void threaded() {
         core.on(5000, [&] { ++cancelled; });
         core.off();
         usleep(10000);
-        CHECK_EQ(cancelled.load(), 0);
+        CHECK_EQ(cancelled.load(), 1);
 
         std::vector<std::thread> threads;
         for (int t = 0; t < 4; ++t) {
@@ -585,10 +691,11 @@ void threaded() {
             });
         }
         for (auto& thread : threads) thread.join();
-        const int before = fired;
-        core.on(10, [&fired] { ++fired; });
-        for (int i = 0; i < 200 && fired == before; ++i) usleep(5000);
-        CHECK_EQ(fired.load(), before + 1);
+        // An expired earlier callback may still be dispatched independently.
+        auto finalOnce = std::make_shared<std::atomic<int>>(0);
+        core.on(10, [finalOnce] { ++*finalOnce; });
+        for (int i = 0; i < 200 && *finalOnce == 0; ++i) usleep(5000);
+        CHECK_EQ(finalOnce->load(), 1);
         core.on(5000, [&] { ++cancelled; });  // destroyed while running
     }
     CHECK_EQ(io->log.back() == "enable=0", 1);
@@ -631,7 +738,8 @@ struct Test {
 #define T(name) {#name, name}
 const Test kTests[] = {
         T(weakAmplitude),       T(mappingBounds),        T(kickTiming),
-        T(shortPulsesRunAtFullLevel), T(cancelEverywhere), T(overlappingRequests),
+        T(shortPulsesRunAtFullLevel), T(cancelEverywhere), T(cancelledAndExpiredCallbacks),
+        T(overlappingRequests),
         T(zeroAndBadAmplitude), T(offResetsAmplitude),   T(minimumPulse),
         T(shortGapsDoNotMerge), T(missingAndReadOnlyNodes), T(properties),
         T(oldBehaviour),        T(effects),              T(lateSecondClick),
