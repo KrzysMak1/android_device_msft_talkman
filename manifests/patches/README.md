@@ -10,6 +10,25 @@ The [19.1 first-boot report, 2026-11-26](https://github.com/KrzysMak1/talkman-po
 
 `apply-audio-gain-cal.py` patches `hardware/qcom/audio` (history must include `e54c7e9`, `hal/msm8974/platform.c` unchanged). `platform_send_gain_dep_cal` returns early when the ACDB loader did not initialize; the function runs on every calibration step change and otherwise calls into the loader regardless. On 19.1 a mismatched loader crash-looped the audio HAL in this call. 24 uses the Cityman loader and tables, so this is a guard, not an observed 24 failure. The 19.1 change that selects the Lumia 950 ACDB loader ABI (`TALKMAN_WINDOWS_ACDB`) is deliberately not ported.
 
+## Optional HIDL audio service transport
+
+The selected R1 `android.hardware.audio.service` module in
+`hardware/interfaces` (commit `a0221f11248a924532444fc7de85d41998b9fe1e`)
+registers optional HIDL implementations in the same manner as the 19.1
+service. On 19.1 the owner guarded this registration against opening
+implementations without a declared transport. Port that guard only:
+required audio/effects and the separate R1 external AIDL factory loop
+remain unchanged. The final owner VINTF manifest is evaluated by the
+standard service manager at runtime; no manifest declaration is added or
+removed. The public device tree lacks a SoundTrigger HAL declaration
+but the owner-local final manifest is not qualified here.
+
+`setup.sh` applies the exact pinned source patch with
+`apply-audio-optional-hidl.py` after the other local stages, before the
+final explicit-ref checks. Unexpected source or incompatible base stops
+setup. This is a source review only, not a confirmed 24 ACDB fault or
+physical audio improvement.
+
 ## Offline regression tests
 
 From the device tree, point the fixtures at an existing local checkout of the public display project containing the pinned commit. Only disposable clones are modified. A host C++ compiler, Git and Python 3 are needed.
@@ -17,6 +36,7 @@ From the device tree, point the fixtures at an existing local checkout of the pu
 ```sh
 export TALKMAN_TEST_DISPLAY_GIT=/absolute/path/to/hardware_qcom_display
 export TALKMAN_TEST_AUDIO_GIT=/absolute/path/to/android_hardware_qcom_audio
+export TALKMAN_TEST_INTERFACES_GIT=/absolute/path/to/android_hardware_interfaces
 python3 -B -m unittest discover -s manifests/tests -p 'test_*.py'
 ```
 

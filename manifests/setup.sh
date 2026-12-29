@@ -77,6 +77,9 @@ python3 "$here/apply-audio-gain-cal.py" "$PWD/hardware/qcom/audio"
 # Release an already-open HWDEP descriptor if the loader lacks its optional callback.
 python3 "$here/apply-audio-hwdep-close.py" "$PWD/hardware/qcom/audio"
 
+# Do not load optional undeclared HIDL audio implementations.
+python3 "$here/apply-audio-optional-hidl.py" "$PWD/hardware/interfaces"
+
 # Recheck the concrete checkout selected before applying patches. In particular,
 # a selected branch must not silently resolve to a different commit by the end.
 if [[ -n $device_head ]]; then
