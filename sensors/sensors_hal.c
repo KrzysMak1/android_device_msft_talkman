@@ -1555,7 +1555,9 @@ static int poll_events(struct sensors_poll_device_t *dev,
         pthread_cond_timedwait(&g_cv, &g_lock, &ts);
         if (!g_opened || session != g_poll_session)
             goto closed;
-        sample_locked();
+        /* Drain queued events before adding new software-polled samples. */
+        if (g_qcount == 0)
+            sample_locked();
         if (g_qcount == 0 && g_enabled == 0) {
             /* Nothing enabled: wait for activate instead of spinning. */
             pthread_cond_wait(&g_cv, &g_lock);
