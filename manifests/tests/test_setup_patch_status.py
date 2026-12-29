@@ -1,6 +1,7 @@
 """Offline integration checks for manifests/setup.sh's patch status contract."""
 
 import os
+import runpy
 import shutil
 from pathlib import Path
 import subprocess
@@ -14,8 +15,9 @@ SETUP = Path(__file__).resolve().parents[1] / "setup.sh"
 REPO_STUB = """#!/usr/bin/env bash
 set -eu
 case "$1" in
-    init) mkdir -p .repo/manifests ;;
+    init) printf '%s\\n' "repo: orchestration init"; mkdir -p .repo/manifests ;;
     sync)
+        printf '%s\\n' "repo: orchestration sync"
         if [[ -n ${TALKMAN_TEST_DEVICE_GIT:-} ]]; then
             git clone -q --no-hardlinks --no-checkout -o gh "$TALKMAN_TEST_DEVICE_GIT" device/msft/talkman
             git -C device/msft/talkman checkout -q --detach "${TALKMAN_TEST_DEVICE_AT:?}"
@@ -73,19 +75,52 @@ exit "$PATCH_RC"
 """
 
 
+def fixture_env():
+    # Keep baseline offline tests independent of inherited Git redirection.
+    guard = runpy.run_path(str(SETUP.with_name("verify-patch-sources.py")))
+    return {key: value for key, value in os.environ.items()
+            if key not in guard["REDIRECT_GIT_ENV"]
+            and not key.startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"))}
+
+
+def stub_patch_source_guard(bootstrap):
+    # Only the temporary copy is stubbed. Early environment validation still
+    # runs real code; post-sync proof is tested by test_verify_patch_sources.py.
+    checker = bootstrap / "verify-patch-sources.py"
+    real = bootstrap / "verify-patch-sources-real.py"
+    checker.rename(real)
+    checker.write_text(
+        'from pathlib import Path\n'
+        'import os, runpy, sys\n'
+        'if sys.argv[1:] == ["--check-environment"]:\n'
+        '    runpy.run_path(str(Path(__file__).with_name("verify-patch-sources-real.py")), '
+        'run_name="__main__")\n'
+        'else:\n'
+        '    if len(sys.argv) != 2 or Path(sys.argv[1]).resolve() != Path.cwd():\n'
+        '        sys.exit("patch-sources: unexpected orchestration fixture root")\n'
+        '    if not Path("talkman-manifests/lineageos-24/apply-patches.sh").is_file():\n'
+        '        sys.exit("patch-sources: orchestration fixture has no stub patcher")\n'
+        '    if os.environ.get("PATCH_SOURCE_STUB_FAIL") == "1":\n'
+        '        sys.exit("patch-sources: orchestration refusal")\n'
+        '    print("patch-sources: orchestration stub", flush=True)\n')
+
+
 class SetupPatchStatusTest(unittest.TestCase):
-    def run_setup(self, stdout="", stderr="", code=0, latest=False, stub_gcc=True):
+    def run_setup(self, stdout="", stderr="", code=0, latest=False, stub_gcc=True,
+                  guard_fail=False):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             repo, patcher = root / "repo", root / "patcher-stub"
             for name, script in ((repo, REPO_STUB), (patcher, PATCH_STUB)):
                 name.write_text(script)
                 name.chmod(0o755)
-            env = dict(os.environ, PATH=d + os.pathsep + os.environ["PATH"],
+            env = dict(fixture_env(), PATH=d + os.pathsep + os.environ["PATH"],
                        PATCH_STUB=str(patcher), PATCH_OUT=stdout, PATCH_ERR=stderr,
-                       PATCH_RC=str(code), TALKMAN_NO_SYNC="")
+                       PATCH_RC=str(code), TALKMAN_NO_SYNC="",
+                       PATCH_SOURCE_STUB_FAIL="1" if guard_fail else "0")
             bootstrap = root / "bootstrap"
             shutil.copytree(SETUP.parent, bootstrap)
+            stub_patch_source_guard(bootstrap)
             # This fixture checks orchestration, not the separate exact vendor proof.
             if stub_gcc:
                 (bootstrap / "verify-kernel-gcc-restore.sh").write_text(
@@ -129,6 +164,22 @@ class SetupPatchStatusTest(unittest.TestCase):
                     self.assertIn("vsync-poll:", result.stderr)
                 self.assertIn(report, result.stdout)
                 self.assertIn("gcc-restore: orchestration stub", result.stdout)
+                lines = result.stdout.splitlines()
+                self.assertLess(lines.index("repo: orchestration sync"),
+                                lines.index("patch-sources: orchestration stub"))
+                self.assertLess(lines.index("patch-sources: orchestration stub"),
+                                lines.index(status + "prj/0002.patch"))
+                self.assertLess(lines.index(status + "prj/0002.patch"),
+                                lines.index("gcc-restore: orchestration stub"))
+
+    def test_patch_source_refusal_stops_before_patcher(self):
+        report = "OK    prj/0001.patch"
+        result = self.run_setup(report, guard_fail=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("repo: orchestration sync", result.stdout)
+        self.assertIn("patch-sources: orchestration refusal", result.stderr)
+        self.assertNotIn(report, result.stdout)
+        self.assertNotIn("gcc-restore: orchestration stub", result.stdout)
 
     def test_latest_does_not_invoke_pinned_check(self):
         result = self.run_setup("OK    prj/0001.patch", latest=True)

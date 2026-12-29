@@ -25,6 +25,8 @@ while (($#)); do
         *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
 done
+# Refuse inherited Git overrides before repo can select or update projects.
+python3 "$here/verify-patch-sources.py" --check-environment
 mkdir -p "$top"; cd "$top"
 repo init -u https://github.com/LineageOS/android.git -b lineage-24.0 --git-lfs --depth=1 -g default,-darwin,-mips
 mkdir -p .repo/local_manifests
@@ -48,6 +50,9 @@ if [[ -n $kernel_ref ]]; then
     kernel_head=$(python3 "$here/device-ref.py" verify-kernel-head "$PWD" "$kernel_ref")
     printf 'Verified kernel/mmo/msm8994: %s (%s)\n' "$kernel_head" "$kernel_ref"
 fi
+# Verify the pinned patch sources themselves before the external patcher walks them.
+python3 "$here/verify-patch-sources.py" "$PWD"
+
 # At talkman-manifests@87a37bb the patcher reports some failures with "FAIL"
 # but exits 0. Keep live output and the original nonzero exit (pipefail above).
 patch_log=$(mktemp)
