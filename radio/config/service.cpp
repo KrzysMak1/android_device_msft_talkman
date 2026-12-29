@@ -24,7 +24,10 @@ int main() {
 
     sp<V1_1::IRadioConfig> radioConfig = new RadioConfig;
     status_t status = radioConfig->registerAsService();
-    ALOGW_IF(status != OK, "Could not register IRadioConfig");
+    if (status != OK) {
+        ALOGE("Could not register IRadioConfig: %d", status);
+        return 1;
+    }
     ALOGD("Default service is ready.");
 
     joinRpcThreadpool();
