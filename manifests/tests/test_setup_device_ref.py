@@ -176,14 +176,15 @@ class DeviceRefTests(unittest.TestCase):
         # Keep this fixture offline: only verify the selected revision contract.
         # The local patch stages have their own integration tests.
         for helper in ("apply-vsync-poll.py", "apply-installd-copy-fallback.py",
-                       "apply-audio-gain-cal.py", "apply-audio-hwdep-close.py"):
+                       "apply-audio-gain-cal.py", "apply-audio-hwdep-close.py",
+                       "apply-audio-optional-hidl.py"):
             (bootstrap / helper).write_text("print('completed " + helper + "')\n")
         result = subprocess.run([bootstrap / "setup.sh", self.top,
                                  "--device-ref", BRANCH, "--kernel-ref", kernel],
                                 env=self.env, text=True, capture_output=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr)
         lines = result.stdout.splitlines()
-        last_stage = lines.index("completed apply-audio-hwdep-close.py")
+        last_stage = lines.index("completed apply-audio-optional-hidl.py")
         self.assertLess(lines.index(f"Verified device/msft/talkman: {device} (refs/heads/{BRANCH})"),
                         last_stage)
         self.assertGreater(lines.index(f"Verified device/msft/talkman: {device} ({device})"),

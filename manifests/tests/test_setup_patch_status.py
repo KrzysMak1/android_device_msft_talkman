@@ -45,6 +45,12 @@ case "$1" in
             git clone -q --shared --no-checkout "$TALKMAN_TEST_AUDIO_GIT" "$audio"
             git -C "$audio" checkout -q --detach e54c7e978741afce8251acfd738696f48b3f9d68
         fi
+        interfaces=hardware/interfaces
+        if [[ -n ${TALKMAN_TEST_INTERFACES_GIT:-} ]]; then
+            git clone -q --shared --no-checkout "$TALKMAN_TEST_INTERFACES_GIT" "$interfaces"
+            git -C "$interfaces" sparse-checkout set audio/common/all-versions/default/service
+            git -C "$interfaces" checkout -q --detach a0221f11248a924532444fc7de85d41998b9fe1e
+        fi
         mkdir -p talkman-manifests/lineageos-24
         cp "$PATCH_STUB" talkman-manifests/lineageos-24/apply-patches.sh
         ;;
@@ -85,7 +91,12 @@ class SetupPatchStatusTest(unittest.TestCase):
                         self.assertNotEqual(result.returncode, 0)
                         self.assertIn("installd-copy-fallback:", result.stderr)
                     elif os.environ.get("TALKMAN_TEST_AUDIO_GIT"):
-                        self.assertEqual(result.returncode, 0, result.stderr)
+                        if os.environ.get("TALKMAN_TEST_INTERFACES_GIT"):
+                            self.assertEqual(result.returncode, 0, result.stderr)
+                            self.assertIn("audio-optional-hidl: applied", result.stdout)
+                        else:
+                            self.assertNotEqual(result.returncode, 0)
+                            self.assertIn("audio-optional-hidl:", result.stderr)
                         self.assertIn("installd-copy-fallback: applied", result.stdout)
                         self.assertIn("audio-gain-cal: applied", result.stdout)
                         self.assertIn("audio-hwdep-close: applied", result.stdout)
