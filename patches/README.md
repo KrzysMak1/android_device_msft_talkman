@@ -30,7 +30,8 @@ working tree, apart from four comments that named private note files.
 | `lineage-sdk`, `vendor/lineage` | 1 + 1 | `CAMERA_LAUNCH` default; charger modules guard |
 | `packages/apps/Settings` | 4 | Display > Screen colours: Windows, Android and custom colours in one list; Display > Glance; fallback Wi-Fi country; brightness percent of the Windows slider |
 | `packages/modules/adb` | 1 | adbd blocking FunctionFS fallback (no AIO on 3.10) |
-| `bionic`, `build/make`, `system/core` | 1 each | unaligned `DT_REL` reads; `BOARD_SKIP_RECOVERY_PATCH`; cgroup v1 freezer |
+| `bionic`, `build/make`, `system/core` | 1, 2, 2 | unaligned `DT_REL` reads; `BOARD_SKIP_RECOVERY_PATCH` and optional EROFS images; cgroup v1 freezer and F2FS format without quota files |
+| `external/erofs-utils` | 1 | erofs-utils 1.8.4 as separate host tools (`mkfs.erofs.modern`) for the optional EROFS images |
 | `system/vold` | 1 | mount point of a card used as internal storage is created after the filesystem check |
 | `system/bpf`, `system/netd` | 1 + 1 | no-eBPF path (iptables + xt_qtaguid) for kernel 3.10 |
 

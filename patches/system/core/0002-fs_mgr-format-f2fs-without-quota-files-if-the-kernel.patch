@@ -1,0 +1,37 @@
+From 7d289ef9be12844ac3d12314594baf11b4d024b4 Mon Sep 17 00:00:00 2001
+From: KrzysMak1 <181881039+KrzysMak1@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 19:43:01 +0100
+Subject: [PATCH] fs_mgr: format f2fs without quota files if the kernel has no
+ quota
+
+-g android creates quota inodes. A kernel without CONFIG_QUOTA leaves them stale and fsck
+reports them as damaged.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ fs_mgr/fs_mgr_format.cpp | 9 ++++++++-
+ 1 file changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/fs_mgr/fs_mgr_format.cpp b/fs_mgr/fs_mgr_format.cpp
+index 301c907..2466104 100644
+--- a/fs_mgr/fs_mgr_format.cpp
++++ b/fs_mgr/fs_mgr_format.cpp
+@@ -136,7 +136,14 @@ static int format_f2fs(const std::string& fs_blkdev, uint64_t dev_sz, bool crypt
+ 
+     std::string size_str = std::to_string(dev_sz / 4096);
+ 
+-    std::vector<const char*> args = {"/system/bin/make_f2fs", "-g", "android"};
++    std::vector<const char*> args = {"/system/bin/make_f2fs"};
++    if (access("/proc/sys/fs/quota", F_OK) == 0) {
++        args.insert(args.end(), {"-g", "android"});
++    } else {
++        // "-g android" also creates quota files. A kernel without quota support never
++        // updates them, so every later fsck reports a damaged filesystem.
++        args.insert(args.end(), {"-f", "-d1", "-w", "4096", "-R", "0:0"});
++    }
+     if (needs_projid) {
+         args.push_back("-O");
+         args.push_back("project_quota,extra_attr");
+-- 
+2.56.1
+

@@ -340,12 +340,12 @@ PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/rootdir/etc/talkman-uim-start.sh:$(TARGET_COPY_OUT_VENDOR)/bin/talkman-uim-start.sh \
     $(LOCAL_PATH)/rootdir/etc/talkman-lid-default.sh:$(TARGET_COPY_OUT_VENDOR)/bin/talkman-lid-default.sh \
     $(LOCAL_PATH)/rootdir/etc/init.qcom.devwait.sh:$(TARGET_COPY_OUT_VENDOR)/bin/init.qcom.devwait.sh \
-    $(LOCAL_PATH)/rootdir/etc/init.qcom.devstart.sh:$(TARGET_COPY_OUT_VENDOR)/bin/init.qcom.devstart.sh \
-    $(LOCAL_PATH)/recovery.fstab:recovery/root/system/etc/recovery.fstab
+    $(LOCAL_PATH)/rootdir/etc/init.qcom.devstart.sh:$(TARGET_COPY_OUT_VENDOR)/bin/init.qcom.devstart.sh
 
 
 include $(LOCAL_PATH)/rootdir/zram-fstab.mk
 PRODUCT_COPY_FILES += \
+    $(LOCAL_PATH)/$(talkman_recovery_fstab):recovery/root/system/etc/recovery.fstab \
     $(LOCAL_PATH)/rootdir/$(talkman_runtime_fstab):$(TARGET_COPY_OUT_ROOT)/fstab.talkman \
     $(LOCAL_PATH)/rootdir/$(talkman_runtime_fstab):$(TARGET_COPY_OUT_RAMDISK)/fstab.talkman
 # m39: first-stage ramdisk overlay. /odm is not a partition; second-stage

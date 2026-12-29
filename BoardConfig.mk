@@ -90,7 +90,7 @@ BOARD_MKBOOTIMG_ARGS := --ramdisk_offset $(BOARD_RAMDISK_OFFSET) --tags_offset $
 # (lineage-18.1-talkman, mmo_defconfig). Talkman DT only.
 # QCamera2 and its native libraries use generated_kernel_headers for the
 # UAPI from this kernel. device kernel-headers/ predates the Talkman port.
-TARGET_KERNEL_SOURCE := kernel/mmo/msm8994
+TARGET_KERNEL_SOURCE := $(or $(strip $(TALKMAN_KERNEL_SOURCE)),kernel/mmo/msm8994)
 TARGET_KERNEL_CONFIG := mmo_defconfig
 # BoardConfigKernel.mk supplies the aarch64-linux-android-4.9 prebuilt
 # and the arm-linux-androidkernel- compat tools. Clang is still HOSTCC.
@@ -246,7 +246,26 @@ TARGET_USES_NON_LEGACY_POWERHAL := true
 # Recovery — default ScreenRecoveryUI. Talkman has no nanohub.
 # recovery.fstab (not runtime fstab.talkman): GPT modem VFAT /firmware, vendor ext4, persist, USB-OTG.
 BOARD_SUPPRESS_SECURE_ERASE := true
-TARGET_RECOVERY_FSTAB := $(DEVICE_PATH)/recovery.fstab
+include $(DEVICE_PATH)/rootdir/zram-fstab.mk
+TARGET_RECOVERY_FSTAB := $(DEVICE_PATH)/$(talkman_recovery_fstab)
+ifneq ($(talkman_fs_suffix),)
+# Never pack an image that the kernel in the same package cannot mount.
+ifeq ($(shell grep -s TALKMAN_ROM_FS $(TARGET_KERNEL_SOURCE)/fs/Kconfig),)
+$(error $(TARGET_KERNEL_SOURCE) has no TALKMAN_ROM_FS option; set TALKMAN_KERNEL_SOURCE)
+endif
+# TALKMAN_FS_EXTRA=true: also quota, encryption, verity, fragments, ...
+TARGET_KERNEL_ADDITIONAL_FLAGS += TALKMAN_ROM_FS=$(if $(filter true,$(TALKMAN_FS_EXTRA)),2,1)
+endif
+ifeq ($(talkman_system_fs),erofs)
+BOARD_SYSTEMIMAGE_FILE_SYSTEM_TYPE := erofs
+BOARD_VENDORIMAGE_FILE_SYSTEM_TYPE := erofs
+BOARD_SYSTEMIMAGE_EROFS_PROFILE := modern-lz4hc-4k
+BOARD_VENDORIMAGE_EROFS_PROFILE := modern-lz4hc-4k
+endif
+ifeq ($(talkman_data_fs),f2fs)
+TARGET_USERIMAGES_USE_F2FS := true
+BOARD_USERDATAIMAGE_FILE_SYSTEM_TYPE := f2fs
+endif
 
 # Releasetools
 TARGET_RELEASETOOLS_EXTENSIONS := $(DEVICE_PATH)
