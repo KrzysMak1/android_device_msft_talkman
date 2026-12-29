@@ -51,6 +51,12 @@ case "$1" in
             git -C "$interfaces" sparse-checkout set audio/common/all-versions/default/service
             git -C "$interfaces" checkout -q --detach a0221f11248a924532444fc7de85d41998b9fe1e
         fi
+        lineage_interfaces=hardware/lineage/interfaces
+        if [[ -n ${TALKMAN_TEST_LINEAGE_INTERFACES_GIT:-} ]]; then
+            git clone -q --shared --no-checkout "$TALKMAN_TEST_LINEAGE_INTERFACES_GIT" "$lineage_interfaces"
+            git -C "$lineage_interfaces" sparse-checkout set light
+            git -C "$lineage_interfaces" checkout -q --detach 17defbdde35213d2fe2cb64815b128b0b690b10f
+        fi
         mkdir -p talkman-manifests/lineageos-24
         cp "$PATCH_STUB" talkman-manifests/lineageos-24/apply-patches.sh
         ;;
@@ -92,8 +98,13 @@ class SetupPatchStatusTest(unittest.TestCase):
                         self.assertIn("installd-copy-fallback:", result.stderr)
                     elif os.environ.get("TALKMAN_TEST_AUDIO_GIT"):
                         if os.environ.get("TALKMAN_TEST_INTERFACES_GIT"):
-                            self.assertEqual(result.returncode, 0, result.stderr)
                             self.assertIn("audio-optional-hidl: applied", result.stdout)
+                            if os.environ.get("TALKMAN_TEST_LINEAGE_INTERFACES_GIT"):
+                                self.assertEqual(result.returncode, 0, result.stderr)
+                                self.assertIn("rgb-static-trigger: applied", result.stdout)
+                            else:
+                                self.assertNotEqual(result.returncode, 0)
+                                self.assertIn("rgb-static-trigger:", result.stderr)
                         else:
                             self.assertNotEqual(result.returncode, 0)
                             self.assertIn("audio-optional-hidl:", result.stderr)

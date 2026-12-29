@@ -1,0 +1,28 @@
+diff --git a/light/devices/RgbLedDevice.cpp b/light/devices/RgbLedDevice.cpp
+index b048e8db1c9a339540d4d5714016f137565c0a0b..1fef13c7b357288c8bacdd371309282b2096e328 100644
+--- a/light/devices/RgbLedDevice.cpp
++++ b/light/devices/RgbLedDevice.cpp
+@@ -91,3 +91,23 @@
++    // Talkman's legacy RGB LEDs have DT default triggers but no timed or
++    // breath interface. Claim them only on an explicit lit framework state;
++    // the AIDL BATTERY/NOTIFICATIONS arbitration owns subsequent off states.
++    if (mode == LedDevice::LightMode::STATIC && state.color.isLit() &&
++        mRoles == Role::ALL && mRed.getName() == "red" &&
++        mGreen.getName() == "green" && mBlue.getName() == "blue" &&
++        !mRed.supportsMode(LedDevice::LightMode::TIMED_QCOM) &&
++        !mRed.supportsMode(LedDevice::LightMode::TIMED_UPSTREAM) &&
++        !mRed.supportsMode(LedDevice::LightMode::BREATH) &&
++        !mGreen.supportsMode(LedDevice::LightMode::TIMED_QCOM) &&
++        !mGreen.supportsMode(LedDevice::LightMode::TIMED_UPSTREAM) &&
++        !mGreen.supportsMode(LedDevice::LightMode::BREATH) &&
++        !mBlue.supportsMode(LedDevice::LightMode::TIMED_QCOM) &&
++        !mBlue.supportsMode(LedDevice::LightMode::TIMED_UPSTREAM) &&
++        !mBlue.supportsMode(LedDevice::LightMode::BREATH)) {
++        rc &= writeToFile("/sys/class/leds/red/trigger", "none");
++        rc &= writeToFile("/sys/class/leds/green/trigger", "none");
++        rc &= writeToFile("/sys/class/leds/blue/trigger", "none");
++    }
++
+     if (mode == LedDevice::LightMode::TIMED_QCOM && supportsRgbSync()) {
+         rc &= writeToFile(mRgbSyncNode, 0);
+     }
