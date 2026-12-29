@@ -11,6 +11,7 @@ LOCK=/dev/talkman-hill-setup.lock
 L() { /system/bin/log -t talkman-hill "$*"; }
 get() { v=$(getprop $P.$1); if [ -n "$v" ]; then echo "$v"; else echo "$2"; fi; }
 put() { [ -e "$2" ] && echo "$1" > "$2" 2>/dev/null || L "cannot write $1 to $2"; }
+nvm_power_up() { case "$1" in "02=50 03=50 04=50 "*" 08=a0 "*|"02=50 03=50 04=50 "*" 08=03 "*) return 0 ;; esac; return 1; }
 
 [ "$(get hillflash 0)" = 1 ] || exit 0
 [ -e $M/hill_stage ] || { L "variant kernel absent: no $M/hill_stage"; exit 0; }
@@ -45,8 +46,24 @@ elif [ "$sensor" = 1 ]; then
 fi
 
 # 2. NVM (Windows reads it at every start, in power-up state; hill_stage must be 0)
-if [ "$(get hillnvm 1)" = 1 ] && [ -e $M/hill_nvm_dump ]; then
-    echo 1 > $M/hill_nvm_dump 2>/dev/null || L "hill_nvm_dump failed"
+# One good read per boot is enough: later the torch leaves its level in 02..04 and a new read would
+# be refused, which also drops the NVM that the driver already has.
+case "$(cat $M/hill_win_status 2>/dev/null)" in *" nvm_state=1 "*) have=1 ;; *) have=0 ;; esac
+if [ "$(get hillnvm 1)" = 1 ] && [ -e $M/hill_nvm_dump ] && [ $have = 0 ]; then
+    if ! echo 1 > $M/hill_nvm_dump 2>/dev/null; then
+        # The part powers up with 02..04=0x50, unlit, and Windows reads the NVM in that state. The
+        # driver refuses any non-zero level, so override it for exactly this state and one read.
+        # Lit parts (08 & 7 = 6 or 7) stay refused by the driver even then.
+        r=$(cat $M/hill_win_regs 2>/dev/null)
+        if nvm_power_up "$r"; then
+            L "nvm: power-up state, reading ($r)"
+            put 1 $M/hill_nvm_force
+            echo 1 > $M/hill_nvm_dump 2>/dev/null || L "hill_nvm_dump failed"
+            put 0 $M/hill_nvm_force
+        else
+            L "hill_nvm_dump failed ($r)"
+        fi
+    fi
     L "nvm: $(cut -c1-40 $M/hill_nvm 2>/dev/null)"
 fi
 
