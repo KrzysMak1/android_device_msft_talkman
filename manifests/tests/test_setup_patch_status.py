@@ -113,7 +113,8 @@ def stub_patch_source_guard(bootstrap):
 
 class SetupPatchStatusTest(unittest.TestCase):
     def run_setup(self, stdout="", stderr="", code=0, latest=False, stub_gcc=True,
-                  guard_fail=False, bt_fail=False, stub_local=False, thermal_fail=False):
+                  guard_fail=False, bt_fail=False, stub_local=False, thermal_fail=False,
+                  health=False, health_fail=False, extra_flags=(), no_sync=False):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             repo, patcher = root / "repo", root / "patcher-stub"
@@ -122,7 +123,7 @@ class SetupPatchStatusTest(unittest.TestCase):
                 name.chmod(0o755)
             env = dict(fixture_env(), PATH=d + os.pathsep + os.environ["PATH"],
                        PATCH_STUB=str(patcher), PATCH_OUT=stdout, PATCH_ERR=stderr,
-                       PATCH_RC=str(code), TALKMAN_NO_SYNC="",
+                       PATCH_RC=str(code), TALKMAN_NO_SYNC="1" if no_sync else "",
                        PATCH_SOURCE_STUB_FAIL="1" if guard_fail else "0",
                        BT_POSTIMAGE_STUB_FAIL="1" if bt_fail else "0")
             bootstrap = root / "bootstrap"
@@ -137,6 +138,11 @@ class SetupPatchStatusTest(unittest.TestCase):
                 'import sys\n'
                 'print("optional-thermal-query: orchestration stub", flush=True)\n'
                 f'sys.exit({1 if thermal_fail else 0})\n')
+            # Explicitly opt-in health stage; exact Git fixture is separate.
+            (bootstrap / "apply-health-hidl21-stats.py").write_text(
+                'import sys\n'
+                'print("health-hidl21-stats: orchestration stub", flush=True)\n'
+                f'sys.exit({1 if health_fail else 0})\n')
             if stub_local:
                 # The orchestration-only case never touches proprietary projects.
                 for helper in ("apply-vsync-poll.py", "apply-installd-copy-fallback.py",
@@ -146,6 +152,9 @@ class SetupPatchStatusTest(unittest.TestCase):
             args = [str(bootstrap / "setup.sh"), str(root / "tree with spaces")]
             if latest:
                 args.append("--latest")
+            if health:
+                args.append("--health-hidl21-stats")
+            args.extend(extra_flags)
             return subprocess.run(args,
                                   env=env, text=True, capture_output=True, timeout=10)
 
@@ -235,6 +244,45 @@ class SetupPatchStatusTest(unittest.TestCase):
         result = self.run_setup("OK    prj/0001.patch", stub_local=True, thermal_fail=True)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("optional-thermal-query: orchestration stub", result.stdout)
+
+    def test_health_hidl21_stats_only_on_explicit_opt_in(self):
+        for latest in (False, True):
+            with self.subTest(latest=latest):
+                baseline = self.run_setup("OK    prj/0001.patch", latest=latest, stub_local=True)
+                self.assertEqual(baseline.returncode, 0, baseline.stderr)
+                self.assertNotIn("health-hidl21-stats: orchestration stub", baseline.stdout)
+                opted = self.run_setup("OK    prj/0001.patch", latest=latest, stub_local=True,
+                                       health=True)
+                self.assertEqual(opted.returncode, 0, opted.stderr)
+                lines = opted.stdout.splitlines()
+                self.assertLess(lines.index("optional-thermal-query: orchestration stub"),
+                                lines.index("health-hidl21-stats: orchestration stub"))
+
+    def test_health_hidl21_stats_refusal_stops_setup(self):
+        result = self.run_setup("OK    prj/0001.patch", stub_local=True, health=True,
+                                health_fail=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("health-hidl21-stats: orchestration stub", result.stdout)
+
+    def test_health_opt_in_no_sync_never_applies(self):
+        result = self.run_setup("OK    prj/0001.patch", stub_local=True, health=True,
+                                no_sync=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("repo: orchestration sync", result.stdout)
+        self.assertNotIn("health-hidl21-stats: orchestration stub", result.stdout)
+
+    def test_health_opt_in_does_not_run_after_thermal_failure(self):
+        result = self.run_setup("OK    prj/0001.patch", stub_local=True, health=True,
+                                thermal_fail=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("health-hidl21-stats: orchestration stub", result.stdout)
+
+    def test_duplicate_health_flag_is_rejected_before_repo(self):
+        result = self.run_setup("OK    prj/0001.patch", stub_local=True, health=True,
+                                extra_flags=("--health-hidl21-stats",))
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("duplicate --health-hidl21-stats", result.stderr)
+        self.assertNotIn("repo: orchestration", result.stdout)
 
     def test_failure_even_if_followed_by_ok(self):
         report = "FAIL  prj/0001.patch\nOK    prj/0002.patch"

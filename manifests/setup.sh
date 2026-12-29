@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
 # Download LineageOS 24.0 for the Lumia 950 into an empty directory.
-# Usage: setup.sh <directory> [--latest] [--device-ref <full-commit-or-branch>] [--kernel-ref <full-commit-or-branch>]
+# Usage: setup.sh <directory> [--latest] [--device-ref <full-commit-or-branch>] [--kernel-ref <full-commit-or-branch>] [--health-hidl21-stats]
 #   default   the exact LineageOS commits of manifests/lineage-24.0-20261222.xml
 #   --latest  whatever lineage-24.0 is today
 # Needs `repo`, git-lfs and several hundred GB for sources and a build.
 set -euo pipefail
 here=$(cd -- "$(dirname -- "$0")" && pwd)
-top=${1:?usage: $0 <directory> [--latest] [--device-ref <full-commit-or-branch>] [--kernel-ref <full-commit-or-branch>]}
+top=${1:?usage: $0 <directory> [--latest] [--device-ref <full-commit-or-branch>] [--kernel-ref <full-commit-or-branch>] [--health-hidl21-stats]}
 shift
 mode=
 device_ref=
 kernel_ref=
+health_hidl21_stats=
 while (($#)); do
     case "$1" in
         --latest) [[ -z $mode ]] || { echo "duplicate --latest" >&2; exit 2; }; mode=--latest; shift ;;
@@ -22,6 +23,9 @@ while (($#)); do
             [[ $# -ge 2 && -z $kernel_ref ]] || { echo "missing or duplicate --kernel-ref" >&2; exit 2; }
             kernel_ref=$(python3 "$here/device-ref.py" canonical "$2") || exit 2
             shift 2 ;;
+        --health-hidl21-stats)
+            [[ -z $health_hidl21_stats ]] || { echo "duplicate --health-hidl21-stats" >&2; exit 2; }
+            health_hidl21_stats=1; shift ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
 done
@@ -102,6 +106,12 @@ python3 "$here/apply-rgb-static-trigger.py" "$PWD/hardware/lineage/interfaces"
 # Keep optional hardware-properties thermal queries independent of HAL startup.
 # Like the other local stages, require the pinned ancestry and exact source even with --latest.
 python3 "$here/apply-optional-thermal-query.py" "$PWD/frameworks/base"
+
+# Opt-in only: preserve the HIDL 2.1 direct stats snapshot on the pinned base.
+# This changes the shared framework checkout; skipping the flag never reverts it.
+if [[ -n $health_hidl21_stats ]]; then
+    python3 "$here/apply-health-hidl21-stats.py" "$PWD/frameworks/base"
+fi
 
 # Recheck the concrete checkout selected before applying patches. In particular,
 # a selected branch must not silently resolve to a different commit by the end.

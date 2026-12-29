@@ -100,3 +100,22 @@ This runs the actual setup entry point with stubbed sync/third-party patch repor
 ## Verification scope
 
 The complete changed `hwc_vsync.cpp` was compiled as ARM32 and ARM64 objects for API 37 using the Android 17 R1 `r596125` Clang 22.0.2 (build 15071444), its Android libc++ headers, Bionic, the device kernel UAPI and the selected display HAL headers, with `-O2 -D_FORTIFY_SOURCE=3`. The compiled call on both ABIs uses 24 entries (8 display slots × 3 events). This is not a full Soong HAL link or a boot/display test. The 19.1 observation is historical; a failure or a successful display on 24 has not been observed on a phone.
+
+## Optional HIDL 2.1 direct battery statistics query
+
+Only an explicit `setup.sh <directory> --health-hidl21-stats` applies the
+reviewed R1 HealthServiceWrapperHidl patch after the ordinary local stages.
+The selected Talkman Health 2.1 HAL already reports design capacity from the
+existing health snapshot; the direct 2.0 framework wrapper discarded that
+field. Preserve the same captured HIDL 2.1 snapshot on SUCCESS, retain the
+legacy 2.0 fallback for unsupported/non-death remote errors, and rethrow
+DeadObjectException. No change to charging, shutdown, callback or AIDL paths;
+no invented design capacity or battery health measurement.
+
+This is a source-checkout opt-in, not a per-product runtime switch: other
+products built from the same modified frameworks/base also see the reviewed
+framework change. Use a separate qualification checkout. Omitting the flag
+leaves a pristine checkout unchanged and **does not revert** a patch already
+applied in that checkout. No-sync skips all local stages. Like the other
+local helpers, `--latest` is accepted only with the pinned ancestor and exact
+recognized source; mismatch stops setup without overwriting target edits.
