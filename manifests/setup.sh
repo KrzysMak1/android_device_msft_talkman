@@ -65,6 +65,14 @@ awk '
   }
 ' "$patch_log"
 
+# The external patcher can report OK even if its nested fallback did not finish.
+# For the pinned R1 vendor/lineage checkout, require the exact GCC restore result.
+if [[ $mode != --latest ]]; then
+    bash "$here/verify-kernel-gcc-restore.sh" "$PWD"
+else
+    echo "setup: --latest vendor/lineage GCC restore postimage is not verified by the pinned R1 check" >&2
+fi
+
 # Local 19.1 display regression fix, only for the pinned upstream source.
 python3 "$here/apply-vsync-poll.py" "$PWD/hardware/qcom-caf/msm8994/display"
 
