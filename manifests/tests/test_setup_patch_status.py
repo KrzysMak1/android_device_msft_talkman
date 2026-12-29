@@ -1,6 +1,7 @@
 """Offline integration checks for manifests/setup.sh's patch status contract."""
 
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import tempfile
@@ -73,7 +74,7 @@ exit "$PATCH_RC"
 
 
 class SetupPatchStatusTest(unittest.TestCase):
-    def run_setup(self, stdout="", stderr="", code=0):
+    def run_setup(self, stdout="", stderr="", code=0, latest=False, stub_gcc=True):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             repo, patcher = root / "repo", root / "patcher-stub"
@@ -83,7 +84,16 @@ class SetupPatchStatusTest(unittest.TestCase):
             env = dict(os.environ, PATH=d + os.pathsep + os.environ["PATH"],
                        PATCH_STUB=str(patcher), PATCH_OUT=stdout, PATCH_ERR=stderr,
                        PATCH_RC=str(code), TALKMAN_NO_SYNC="")
-            return subprocess.run([str(SETUP), str(root / "tree with spaces")],
+            bootstrap = root / "bootstrap"
+            shutil.copytree(SETUP.parent, bootstrap)
+            # This fixture checks orchestration, not the separate exact vendor proof.
+            if stub_gcc:
+                (bootstrap / "verify-kernel-gcc-restore.sh").write_text(
+                    '#!/bin/bash\nset -eu\nprintf "%s\\n" "gcc-restore: orchestration stub"\n')
+            args = [str(bootstrap / "setup.sh"), str(root / "tree with spaces")]
+            if latest:
+                args.append("--latest")
+            return subprocess.run(args,
                                   env=env, text=True, capture_output=True, timeout=10)
 
     def test_pinned_success_and_intentional_skip(self):
@@ -118,6 +128,18 @@ class SetupPatchStatusTest(unittest.TestCase):
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn("vsync-poll:", result.stderr)
                 self.assertIn(report, result.stdout)
+                self.assertIn("gcc-restore: orchestration stub", result.stdout)
+
+    def test_latest_does_not_invoke_pinned_check(self):
+        result = self.run_setup("OK    prj/0001.patch", latest=True)
+        self.assertIn("--latest vendor/lineage GCC restore postimage is not verified", result.stderr)
+        self.assertNotIn("gcc-restore: orchestration stub", result.stdout)
+
+    def test_pinned_check_requires_vendor_postimages(self):
+        result = self.run_setup("OK    prj/0001.patch", stub_gcc=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("pinned R1 vendor/lineage GCC restore postimage mismatch", result.stderr)
+        self.assertNotIn("vsync-poll:", result.stderr)
 
     def test_failure_even_if_followed_by_ok(self):
         report = "FAIL  prj/0001.patch\nOK    prj/0002.patch"

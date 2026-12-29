@@ -179,6 +179,9 @@ class DeviceRefTests(unittest.TestCase):
                        "apply-audio-gain-cal.py", "apply-audio-hwdep-close.py",
                        "apply-audio-optional-hidl.py", "apply-rgb-static-trigger.py"):
             (bootstrap / helper).write_text("print('completed " + helper + "')\n")
+        # The exact vendor postimage check has its own fixture, not a local Git donor.
+        (bootstrap / "verify-kernel-gcc-restore.sh").write_text(
+            '#!/bin/bash\nset -eu\nprintf "%s\\n" "gcc-restore: orchestration stub"\n')
         result = subprocess.run([bootstrap / "setup.sh", self.top,
                                  "--device-ref", BRANCH, "--kernel-ref", kernel],
                                 env=self.env, text=True, capture_output=True, timeout=15)
