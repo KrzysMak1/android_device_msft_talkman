@@ -1441,7 +1441,8 @@ static int activate(struct sensors_poll_device_t *dev, int handle, int enabled)
     if (enabled) {
         g_enabled |= (1 << handle);
         if (g_period_ns[handle] <= 0)
-            g_period_ns[handle] = 50000000;
+            g_period_ns[handle] = (handle == HANDLE_PRESS || handle == HANDLE_TEMP)
+                ? 200000000LL : 50000000LL;
         g_next_ns[handle] = now_ns();
         if (handle == HANDLE_MAG)
             i2c_write_reg(g_i2c4, AK_ADDR, AK_CNTL2, AK_CNTL2_CONT_20HZ);
@@ -1461,7 +1462,6 @@ static int activate(struct sensors_poll_device_t *dev, int handle, int enabled)
             g_have_hall_back = 0;
         if (handle == HANDLE_PRESS || handle == HANDLE_TEMP) {
             zpa_prepare();
-            g_period_ns[handle] = 200000000;
             g_zpa_busy = 0;
             g_zpa_saw_busy = 0;
         }
@@ -1679,6 +1679,8 @@ static int open_sensors(const struct hw_module_t *module, const char *id,
         g_device.flush = flush_sensor;
         g_device.inject_sensor_data = inject_sensor_data;
     }
+    /* A new HAL session must receive its own pressure/temperature batch. */
+    g_period_ns[HANDLE_PRESS] = g_period_ns[HANDLE_TEMP] = 0;
     g_opened = 1;
     *device = &g_device.v0.common;
     pthread_mutex_unlock(&g_lock);
