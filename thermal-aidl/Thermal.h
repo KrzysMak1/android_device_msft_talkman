@@ -103,7 +103,7 @@ class Thermal : public BnThermal {
     };
 
     // Reads one sensor and updates its value and severity. Needs sensors_mutex_.
-    Temperature sampleLocked(Sensor& sensor);
+    Temperature sampleLocked(Sensor& sensor, bool currentQuery = false);
     static ThrottlingSeverity severityFor(const SensorConfig& config, float celsius,
                                           ThrottlingSeverity previous);
     static TemperatureThreshold thresholdFor(const SensorConfig& config);
