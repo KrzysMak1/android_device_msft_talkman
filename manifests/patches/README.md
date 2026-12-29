@@ -47,6 +47,21 @@ The first OFF state without a previous lit state retains its old behavior;
 trigger-write failures do not prevent brightness writes. This is not a full
 battery-off policy fix, software blinking implementation, or handset result.
 
+## Existing legacy Bluetooth filter patch
+
+The selected public `hardware/qcom-caf/bt` checkout is pinned to
+`2141b0040b518f9fcbb12be02cd9c962c5a8bc7e`. Its default property prefix
+would not match the device's existing unprefixed init filter triggers.
+The pinned external Talkman patch already corrects this source contract.
+After the patcher reports success, pinned setup now checks the exact
+existing `libbt-vendor/Android.bp` result (including the old-filter
+definition). The original pin must be in the actual worktree history;
+an exact applied worktree or committed result is accepted without
+editing it. An unrelated history, symlink or unexpected file bytes stops
+setup. `--latest` reports that this pinned test was not performed. No
+donor change, property update or Bluetooth startup is performed by this
+check; actual final HAL link and hardware behavior are not qualified.
+
 ## Offline regression tests
 
 From the device tree, point the fixtures at an existing local checkout of the public display project containing the pinned commit. Only disposable clones are modified. A host C++ compiler, Git and Python 3 are needed.

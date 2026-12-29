@@ -95,6 +95,12 @@ def stub_patch_source_guard(bootstrap):
         'if sys.argv[1:] == ["--check-environment"]:\n'
         '    runpy.run_path(str(Path(__file__).with_name("verify-patch-sources-real.py")), '
         'run_name="__main__")\n'
+        'elif len(sys.argv) == 3 and sys.argv[1] == "--verify-bt-postimage":\n'
+        '    if Path(sys.argv[2]).resolve() != Path.cwd():\n'
+        '        sys.exit("Bluetooth postimage: unexpected orchestration fixture root")\n'
+        '    if os.environ.get("BT_POSTIMAGE_STUB_FAIL") == "1":\n'
+        '        sys.exit("Bluetooth postimage: orchestration refusal")\n'
+        '    print("Bluetooth postimage: orchestration stub", flush=True)\n'
         'else:\n'
         '    if len(sys.argv) != 2 or Path(sys.argv[1]).resolve() != Path.cwd():\n'
         '        sys.exit("patch-sources: unexpected orchestration fixture root")\n'
@@ -107,7 +113,7 @@ def stub_patch_source_guard(bootstrap):
 
 class SetupPatchStatusTest(unittest.TestCase):
     def run_setup(self, stdout="", stderr="", code=0, latest=False, stub_gcc=True,
-                  guard_fail=False):
+                  guard_fail=False, bt_fail=False):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             repo, patcher = root / "repo", root / "patcher-stub"
@@ -117,7 +123,8 @@ class SetupPatchStatusTest(unittest.TestCase):
             env = dict(fixture_env(), PATH=d + os.pathsep + os.environ["PATH"],
                        PATCH_STUB=str(patcher), PATCH_OUT=stdout, PATCH_ERR=stderr,
                        PATCH_RC=str(code), TALKMAN_NO_SYNC="",
-                       PATCH_SOURCE_STUB_FAIL="1" if guard_fail else "0")
+                       PATCH_SOURCE_STUB_FAIL="1" if guard_fail else "0",
+                       BT_POSTIMAGE_STUB_FAIL="1" if bt_fail else "0")
             bootstrap = root / "bootstrap"
             shutil.copytree(SETUP.parent, bootstrap)
             stub_patch_source_guard(bootstrap)
@@ -164,6 +171,7 @@ class SetupPatchStatusTest(unittest.TestCase):
                     self.assertIn("vsync-poll:", result.stderr)
                 self.assertIn(report, result.stdout)
                 self.assertIn("gcc-restore: orchestration stub", result.stdout)
+                self.assertIn("Bluetooth postimage: orchestration stub", result.stdout)
                 lines = result.stdout.splitlines()
                 self.assertLess(lines.index("repo: orchestration sync"),
                                 lines.index("patch-sources: orchestration stub"))
@@ -171,6 +179,8 @@ class SetupPatchStatusTest(unittest.TestCase):
                                 lines.index(status + "prj/0002.patch"))
                 self.assertLess(lines.index(status + "prj/0002.patch"),
                                 lines.index("gcc-restore: orchestration stub"))
+                self.assertLess(lines.index("gcc-restore: orchestration stub"),
+                                lines.index("Bluetooth postimage: orchestration stub"))
 
     def test_patch_source_refusal_stops_before_patcher(self):
         report = "OK    prj/0001.patch"
@@ -185,6 +195,15 @@ class SetupPatchStatusTest(unittest.TestCase):
         result = self.run_setup("OK    prj/0001.patch", latest=True)
         self.assertIn("--latest vendor/lineage GCC restore postimage is not verified", result.stderr)
         self.assertNotIn("gcc-restore: orchestration stub", result.stdout)
+        self.assertIn("--latest Bluetooth old-filter postimage is not verified", result.stderr)
+        self.assertNotIn("Bluetooth postimage: orchestration stub", result.stdout)
+
+    def test_pinned_bluetooth_postimage_failure_stops_local_stages(self):
+        result = self.run_setup("OK    prj/0001.patch", bt_fail=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Bluetooth postimage: orchestration refusal", result.stderr)
+        self.assertNotIn("vsync-poll:", result.stderr)
+        self.assertNotIn("vsync-poll: applied", result.stdout)
 
     def test_pinned_check_requires_vendor_postimages(self):
         result = self.run_setup("OK    prj/0001.patch", stub_gcc=False)

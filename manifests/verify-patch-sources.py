@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only preflight for the two pinned external Talkman patch sources.
+"""Read-only checks for pinned external Talkman patch sources and selected postimages.
 
 This is a reproducibility check for a trusted, stationary local repo checkout,
 not a sandbox for running hostile Git configuration or concurrently changed files.
@@ -156,9 +156,48 @@ def verify_project(top, project, pin, patch_root, script):
     print(f"Verified {project}: {pin} ({len(expected_patches)} exact patch inputs)", flush=True)
 
 
-def main(argv):
-    require(len(argv) == 2, "usage: verify-patch-sources.py ROOT | --check-environment")
+# Existing Talkman manifest donor changes only this source file.
+BT_PROJECT = "hardware/qcom-caf/bt"
+BT_PIN = "2141b0040b518f9fcbb12be02cd9c962c5a8bc7e"
+BT_PATH = "libbt-vendor/Android.bp"
+BT_PREIMAGE = "3ba0159cb4264a6516881c60938e38a05dd98bf7"
+BT_POST_SHA256 = "85957efd77a9f164507572b8896b75c95e25a7763605eecf7bfe4685bc039d77"
+
+
+def verify_bt_postimage(top):
     check_git_environment()
+    checkout = top / BT_PROJECT
+    require(checkout.is_dir() and checkout.resolve() == checkout,
+            "Bluetooth source path: missing or symlinked checkout")
+    require((checkout / ".git").exists(), "Bluetooth source path: missing repo metadata")
+    actual_top = Path(os.fsdecode(git(checkout, "rev-parse", "--show-toplevel").rstrip(b"\n")))
+    require(actual_top.resolve() == checkout, "Bluetooth source path: wrong Git worktree root")
+    # The patcher can create a commit or leave the exact working-tree result.
+    # Accept both, but never an unrelated project/history with matching bytes.
+    try:
+        git(checkout, "merge-base", "--is-ancestor", BT_PIN, "HEAD")
+    except subprocess.CalledProcessError:
+        raise ValueError(f"Bluetooth source pin: history does not contain {BT_PIN}") from None
+    expected = f"100644 blob {BT_PREIMAGE}\t{BT_PATH}\0".encode("ascii")
+    require(git(checkout, "ls-tree", "-z", BT_PIN, "--", BT_PATH) == expected,
+            "Bluetooth source preimage: pinned tree entry differs")
+    path = checkout / BT_PATH
+    require(path.is_file() and not path.is_symlink() and path.resolve() == path,
+            "Bluetooth source path: missing or symlinked Android.bp")
+    mode = path.lstat().st_mode
+    require(stat.S_ISREG(mode) and not (mode & stat.S_IXUSR),
+            "Bluetooth source path: nonordinary Android.bp mode")
+    require(hashlib.sha256(path.read_bytes()).hexdigest() == BT_POST_SHA256,
+            "Bluetooth postimage: expected existing old-filter patch result; review patcher output")
+    print(f"Verified {BT_PROJECT}: exact Bluetooth old-filter postimage", flush=True)
+
+
+def main(argv):
+    check_git_environment()
+    if len(argv) == 3 and argv[1] == "--verify-bt-postimage":
+        verify_bt_postimage(Path(argv[2]).resolve())
+        return
+    require(len(argv) == 2, "usage: verify-patch-sources.py ROOT | --check-environment | --verify-bt-postimage ROOT")
     if argv[1] == "--check-environment":
         return
     top = Path(argv[1]).resolve()

@@ -74,8 +74,11 @@ awk '
 # For the pinned R1 vendor/lineage checkout, require the exact GCC restore result.
 if [[ $mode != --latest ]]; then
     bash "$here/verify-kernel-gcc-restore.sh" "$PWD"
+    # The selected legacy Bluetooth filter needs the existing unprefixed transport patch.
+    python3 "$here/verify-patch-sources.py" --verify-bt-postimage "$PWD"
 else
     echo "setup: --latest vendor/lineage GCC restore postimage is not verified by the pinned R1 check" >&2
+    echo "setup: --latest Bluetooth old-filter postimage is not verified by the pinned check" >&2
 fi
 
 # Local 19.1 display regression fix, only for the pinned upstream source.
