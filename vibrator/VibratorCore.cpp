@@ -13,6 +13,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -140,6 +141,38 @@ int64_t SteadyClock::nowMs() {
             .count();
 }
 
+MonotonicCondition::MonotonicCondition() {
+    pthread_condattr_t attr;
+    pthread_condattr_init(&attr);
+    pthread_condattr_setclock(&attr, CLOCK_MONOTONIC);
+    pthread_cond_init(&mCond, &attr);
+    pthread_condattr_destroy(&attr);
+}
+
+MonotonicCondition::~MonotonicCondition() {
+    pthread_cond_destroy(&mCond);
+}
+
+void MonotonicCondition::wait(std::unique_lock<std::mutex>& lock) {
+    pthread_cond_wait(&mCond, lock.mutex()->native_handle());
+}
+
+void MonotonicCondition::waitFor(std::unique_lock<std::mutex>& lock, int64_t ms) {
+    timespec at{};
+    clock_gettime(CLOCK_MONOTONIC, &at);
+    at.tv_sec += ms / 1000;
+    at.tv_nsec += (ms % 1000) * 1000000;
+    if (at.tv_nsec >= 1000000000) {
+        ++at.tv_sec;
+        at.tv_nsec -= 1000000000;
+    }
+    pthread_cond_timedwait(&mCond, lock.mutex()->native_handle(), &at);
+}
+
+void MonotonicCondition::notifyAll() {
+    pthread_cond_broadcast(&mCond);
+}
+
 Core::Core(std::shared_ptr<NodeIo> io, std::shared_ptr<Clock> clock, const Config& config,
            bool startThread)
     : mIo(std::move(io)), mClock(std::move(clock)), mConfig(config) {
@@ -164,7 +197,7 @@ Core::~Core() {
         mDone = nullptr;
         if (mEnd > mClock->nowMs()) writeEnableLocked(0);
     }
-    mWake.notify_all();
+    mWake.notifyAll();
     if (mThread.joinable()) mThread.join();
 }
 
@@ -231,7 +264,7 @@ Result Core::on(uint32_t timeoutMs, Callback done) {
             mDoneAt = now + requested + kCallbackSlackMs;
         }
         lock.unlock();
-        mWake.notify_all();
+        mWake.notifyAll();
         return Result::OK;
     }
 
@@ -258,7 +291,7 @@ Result Core::on(uint32_t timeoutMs, Callback done) {
         mDoneAt = now + ms + kCallbackSlackMs;
     }
     lock.unlock();
-    mWake.notify_all();
+    mWake.notifyAll();
     return Result::OK;
 }
 
@@ -282,7 +315,7 @@ Result Core::off() {
         ok = writeEnableLocked(0);
     }
     lock.unlock();
-    mWake.notify_all();
+    mWake.notifyAll();
     return ok ? Result::OK : Result::IO_ERROR;
 }
 
@@ -352,7 +385,7 @@ Result Core::perform(int32_t effect, int32_t strength, uint32_t* totalMs, Callba
         mDoneAt = now + total + kCallbackSlackMs;
     }
     lock.unlock();
-    mWake.notify_all();
+    mWake.notifyAll();
     return Result::OK;
 }
 
@@ -408,7 +441,7 @@ void Core::threadMain() {
         }
         const int64_t now = mClock->nowMs();
         if (now < next) {
-            mWake.wait_for(lock, std::chrono::milliseconds(next - now));
+            mWake.waitFor(lock, next - now);
             continue;
         }
         Callback done = runDueLocked(now);
