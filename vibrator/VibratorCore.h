@@ -13,7 +13,8 @@
 
 #pragma once
 
-#include <condition_variable>
+#include <pthread.h>
+
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -100,6 +101,24 @@ class SteadyClock : public Clock {
     int64_t nowMs() override;
 };
 
+// Timed waits on CLOCK_MONOTONIC. wait_for of std::condition_variable in the
+// Android libc++ waits on the wall clock, so setting the time back would delay
+// existing monotonic sequencer and callback deadlines.
+class MonotonicCondition {
+  public:
+    MonotonicCondition();
+    ~MonotonicCondition();
+    MonotonicCondition(const MonotonicCondition&) = delete;
+    MonotonicCondition& operator=(const MonotonicCondition&) = delete;
+
+    void wait(std::unique_lock<std::mutex>& lock);
+    void waitFor(std::unique_lock<std::mutex>& lock, int64_t ms);
+    void notifyAll();
+
+  private:
+    pthread_cond_t mCond;
+};
+
 class Core {
   public:
     using Callback = std::function<void()>;
@@ -156,7 +175,7 @@ class Core {
     int mHoldMv = 0;
 
     std::mutex mLock;
-    std::condition_variable mWake;
+    MonotonicCondition mWake;
     bool mStop = false;
 
     int mAmplitude = kFullAmplitude;  // set by setAmplitude()
