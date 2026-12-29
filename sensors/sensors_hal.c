@@ -1566,7 +1566,8 @@ static int batch(struct sensors_poll_device_1 *dev, int handle, int flags,
                  int64_t period_ns, int64_t max_latency_ns)
 {
     (void)flags;
-    (void)max_latency_ns;
+    if (max_latency_ns < 0)
+        return -EINVAL;
     return set_delay(&dev->v0, handle, period_ns);
 }
 
