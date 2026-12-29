@@ -436,6 +436,8 @@ PRODUCT_COPY_FILES += \
 ifeq ($(TALKMAN_GLANCE),true)
 DEVICE_PACKAGE_OVERLAYS += $(LOCAL_PATH)/overlay-glance
 PRODUCT_ENFORCE_RRO_EXCLUDED_OVERLAYS += $(LOCAL_PATH)/overlay-glance
+# Windows Glance behaviour (switch-off timeout, night mode); Settings > Display > Glance.
+PRODUCT_SYSTEM_PROPERTIES += persist.sys.talkman.glance=1
 endif
 DEVICE_PACKAGE_OVERLAYS += $(LOCAL_PATH)/overlay
 PRODUCT_ENFORCE_RRO_EXCLUDED_OVERLAYS += $(LOCAL_PATH)/overlay

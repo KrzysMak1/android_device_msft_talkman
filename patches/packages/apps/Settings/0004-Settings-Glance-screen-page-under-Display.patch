@@ -1,0 +1,482 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: KrzysMak1 <181881039+KrzysMak1@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 10:17:09 +0100
+Subject: [PATCH] Settings: Glance screen page under Display
+
+Same choices and defaults as the Windows 10 Mobile page: timeout, always on while charging, night mode
+with colour and hours. The separate Battery Saver timeout is an addition.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Change-Id: Ib5c77421ea4fad9e9e4ed9a6bbe3233e1e303ad3
+---
+ res/values-pl/lumia_glance_strings.xml        |  32 ++++
+ res/values/lumia_glance_arrays.xml            |  39 +++++
+ res/values/lumia_glance_strings.xml           |  32 ++++
+ res/xml/display_settings.xml                  |  15 ++
+ res/xml/lumia_glance_settings.xml             |  71 ++++++++
+ .../settings/display/LumiaGlanceFragment.java | 161 ++++++++++++++++++
+ .../LumiaGlancePreferenceController.java      |  56 ++++++
+ 7 files changed, 406 insertions(+)
+ create mode 100644 res/values-pl/lumia_glance_strings.xml
+ create mode 100644 res/values/lumia_glance_arrays.xml
+ create mode 100644 res/values/lumia_glance_strings.xml
+ create mode 100644 res/xml/lumia_glance_settings.xml
+ create mode 100644 src/com/android/settings/display/LumiaGlanceFragment.java
+ create mode 100644 src/com/android/settings/display/LumiaGlancePreferenceController.java
+
+diff --git a/res/values-pl/lumia_glance_strings.xml b/res/values-pl/lumia_glance_strings.xml
+new file mode 100644
+index 0000000..1460158
+--- /dev/null
++++ b/res/values-pl/lumia_glance_strings.xml
+@@ -0,0 +1,32 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- talkman: Glance screen settings page. -->
++<resources>
++    <string name="lumia_glance_title">Glance</string>
++    <string name="lumia_glance_page_title">Ekran Glance</string>
++    <string name="lumia_glance_keywords">glance, zawsze włączony ekran, zegar, wygaszony ekran, limit czasu, noc</string>
++    <string name="lumia_glance_use">Ekran Glance</string>
++    <string name="lumia_glance_use_summary">Pokazuje zegar, powiadomienia i baterię na wygaszonym ekranie</string>
++    <string name="lumia_glance_timeout">Wyłącz po</string>
++    <string name="lumia_glance_timeout_30s">30 sekundach</string>
++    <string name="lumia_glance_timeout_5m">5 minutach</string>
++    <string name="lumia_glance_timeout_15m">15 minutach</string>
++    <string name="lumia_glance_timeout_always">Zawsze włączony</string>
++    <string name="lumia_glance_charging">Zawsze włączony podczas ładowania</string>
++    <string name="lumia_glance_charging_summary">Czas liczy się dopiero po odłączeniu ładowarki</string>
++    <string name="lumia_glance_night">Tryb nocny</string>
++    <string name="lumia_glance_night_use">Tryb nocny</string>
++    <string name="lumia_glance_night_use_summary">Nocą pokazuje Glance w jednym kolorze</string>
++    <string name="lumia_glance_color">Kolor</string>
++    <string name="lumia_glance_color_red">Czerwony</string>
++    <string name="lumia_glance_color_green">Zielony</string>
++    <string name="lumia_glance_color_blue">Niebieski</string>
++    <string name="lumia_glance_start">Początek</string>
++    <string name="lumia_glance_end">Koniec</string>
++    <string name="lumia_glance_saver">Oszczędzanie baterii</string>
++    <string name="lumia_glance_saver_timeout">Wyłącz po, przy oszczędzaniu baterii</string>
++    <string name="lumia_glance_saver_off">Nie pokazuj</string>
++    <string name="lumia_glance_saver_same">Tak jak zwykle</string>
++    <string name="lumia_glance_summary_off">Wyłączony</string>
++    <string name="lumia_glance_summary_on">Włączony, wyłącza się po %1$s</string>
++    <string name="lumia_glance_summary_always">Zawsze włączony</string>
++</resources>
+diff --git a/res/values/lumia_glance_arrays.xml b/res/values/lumia_glance_arrays.xml
+new file mode 100644
+index 0000000..9927581
+--- /dev/null
++++ b/res/values/lumia_glance_arrays.xml
+@@ -0,0 +1,39 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <!-- the four Windows 10 Mobile choices, in seconds -->
++    <string-array name="lumia_glance_timeout_entries">
++        <item>@string/lumia_glance_timeout_30s</item>
++        <item>@string/lumia_glance_timeout_5m</item>
++        <item>@string/lumia_glance_timeout_15m</item>
++        <item>@string/lumia_glance_timeout_always</item>
++    </string-array>
++    <string-array name="lumia_glance_timeout_values" translatable="false">
++        <item>30</item>
++        <item>300</item>
++        <item>900</item>
++        <item>-1</item>
++    </string-array>
++    <string-array name="lumia_glance_color_entries">
++        <item>@string/lumia_glance_color_red</item>
++        <item>@string/lumia_glance_color_green</item>
++        <item>@string/lumia_glance_color_blue</item>
++    </string-array>
++    <string-array name="lumia_glance_color_values" translatable="false">
++        <item>red</item>
++        <item>green</item>
++        <item>blue</item>
++    </string-array>
++    <!-- not in the Windows settings page -->
++    <string-array name="lumia_glance_saver_entries">
++        <item>@string/lumia_glance_saver_off</item>
++        <item>@string/lumia_glance_timeout_30s</item>
++        <item>@string/lumia_glance_timeout_5m</item>
++        <item>@string/lumia_glance_saver_same</item>
++    </string-array>
++    <string-array name="lumia_glance_saver_values" translatable="false">
++        <item>0</item>
++        <item>30</item>
++        <item>300</item>
++        <item>-1</item>
++    </string-array>
++</resources>
+diff --git a/res/values/lumia_glance_strings.xml b/res/values/lumia_glance_strings.xml
+new file mode 100644
+index 0000000..02b6b8d
+--- /dev/null
++++ b/res/values/lumia_glance_strings.xml
+@@ -0,0 +1,32 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- talkman: Glance screen settings page. -->
++<resources>
++    <string name="lumia_glance_title">Glance</string>
++    <string name="lumia_glance_page_title">Glance screen</string>
++    <string name="lumia_glance_keywords">glance, always on display, ambient, clock, timeout, night</string>
++    <string name="lumia_glance_use">Glance screen</string>
++    <string name="lumia_glance_use_summary">Shows the clock, notifications and battery when the screen is off</string>
++    <string name="lumia_glance_timeout">Turn off after</string>
++    <string name="lumia_glance_timeout_30s">30 seconds</string>
++    <string name="lumia_glance_timeout_5m">5 minutes</string>
++    <string name="lumia_glance_timeout_15m">15 minutes</string>
++    <string name="lumia_glance_timeout_always">Always on</string>
++    <string name="lumia_glance_charging">Always on while charging</string>
++    <string name="lumia_glance_charging_summary">The time limit starts when the charger is unplugged</string>
++    <string name="lumia_glance_night">Night mode</string>
++    <string name="lumia_glance_night_use">Night mode</string>
++    <string name="lumia_glance_night_use_summary">Shows Glance in one colour at night</string>
++    <string name="lumia_glance_color">Colour</string>
++    <string name="lumia_glance_color_red">Red</string>
++    <string name="lumia_glance_color_green">Green</string>
++    <string name="lumia_glance_color_blue">Blue</string>
++    <string name="lumia_glance_start">Start time</string>
++    <string name="lumia_glance_end">End time</string>
++    <string name="lumia_glance_saver">Battery Saver</string>
++    <string name="lumia_glance_saver_timeout">Turn off after, in Battery Saver</string>
++    <string name="lumia_glance_saver_off">Off</string>
++    <string name="lumia_glance_saver_same">Same as normal</string>
++    <string name="lumia_glance_summary_off">Off</string>
++    <string name="lumia_glance_summary_on">On, turns off after %1$s</string>
++    <string name="lumia_glance_summary_always">Always on</string>
++</resources>
+diff --git a/res/xml/display_settings.xml b/res/xml/display_settings.xml
+index a21daa0..b82b6cb 100644
+--- a/res/xml/display_settings.xml
++++ b/res/xml/display_settings.xml
+@@ -57,6 +57,21 @@
+             settings:controller="com.android.settings.display.ScreenTimeoutPreferenceController"/>
+     </PreferenceCategory>
+ 
++    <!-- talkman: Windows 10 Mobile Glance screen; removed as a whole when it is not available -->
++    <PreferenceCategory
++        android:key="lumia_glance_category"
++        android:title="@string/lumia_glance_title"
++        settings:controller="com.android.settings.display.LumiaGlancePreferenceController">
++
++        <Preference
++            android:key="lumia_glance_entry"
++            android:title="@string/lumia_glance_page_title"
++            android:summary="@string/summary_placeholder"
++            android:fragment="com.android.settings.display.LumiaGlanceFragment"
++            settings:controller="com.android.settings.display.LumiaGlancePreferenceController"
++            settings:keywords="@string/lumia_glance_keywords"/>
++    </PreferenceCategory>
++
+     <PreferenceCategory
+         android:title="@string/category_name_appearance">
+ 
+diff --git a/res/xml/lumia_glance_settings.xml b/res/xml/lumia_glance_settings.xml
+new file mode 100644
+index 0000000..4119f60
+--- /dev/null
++++ b/res/xml/lumia_glance_settings.xml
+@@ -0,0 +1,71 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- talkman: the Windows 10 Mobile Glance settings. LumiaGlanceFragment binds every key. -->
++<PreferenceScreen
++    xmlns:android="http://schemas.android.com/apk/res/android"
++    android:title="@string/lumia_glance_page_title">
++
++    <SwitchPreference
++        android:key="doze_always_on"
++        android:persistent="false"
++        android:title="@string/lumia_glance_use"
++        android:summary="@string/lumia_glance_use_summary"/>
++
++    <ListPreference
++        android:key="talkman_glance_timeout_sec"
++        android:persistent="false"
++        android:title="@string/lumia_glance_timeout"
++        android:dialogTitle="@string/lumia_glance_timeout"
++        android:summary="%s"
++        android:entries="@array/lumia_glance_timeout_entries"
++        android:entryValues="@array/lumia_glance_timeout_values"/>
++
++    <SwitchPreference
++        android:key="talkman_glance_always_on_charging"
++        android:persistent="false"
++        android:title="@string/lumia_glance_charging"
++        android:summary="@string/lumia_glance_charging_summary"/>
++
++    <PreferenceCategory
++        android:key="lumia_glance_night"
++        android:title="@string/lumia_glance_night">
++
++        <SwitchPreference
++            android:key="talkman_glance_night_mode"
++            android:persistent="false"
++            android:title="@string/lumia_glance_night_use"
++            android:summary="@string/lumia_glance_night_use_summary"/>
++
++        <ListPreference
++            android:key="talkman_glance_night_color"
++            android:persistent="false"
++            android:title="@string/lumia_glance_color"
++            android:dialogTitle="@string/lumia_glance_color"
++            android:summary="%s"
++            android:entries="@array/lumia_glance_color_entries"
++            android:entryValues="@array/lumia_glance_color_values"/>
++
++        <Preference
++            android:key="talkman_glance_night_start"
++            android:persistent="false"
++            android:title="@string/lumia_glance_start"/>
++
++        <Preference
++            android:key="talkman_glance_night_end"
++            android:persistent="false"
++            android:title="@string/lumia_glance_end"/>
++    </PreferenceCategory>
++
++    <PreferenceCategory
++        android:key="lumia_glance_saver"
++        android:title="@string/lumia_glance_saver">
++
++        <ListPreference
++            android:key="talkman_glance_battery_saver_timeout_sec"
++            android:persistent="false"
++            android:title="@string/lumia_glance_saver_timeout"
++            android:dialogTitle="@string/lumia_glance_saver_timeout"
++            android:summary="%s"
++            android:entries="@array/lumia_glance_saver_entries"
++            android:entryValues="@array/lumia_glance_saver_values"/>
++    </PreferenceCategory>
++</PreferenceScreen>
+diff --git a/src/com/android/settings/display/LumiaGlanceFragment.java b/src/com/android/settings/display/LumiaGlanceFragment.java
+new file mode 100644
+index 0000000..135c75a
+--- /dev/null
++++ b/src/com/android/settings/display/LumiaGlanceFragment.java
+@@ -0,0 +1,161 @@
++/*
++ * SPDX-License-Identifier: Apache-2.0
++ *
++ * talkman (Lumia 950): the Glance screen page. Same choices, defaults and rules as the Windows 10
++ * Mobile page; the Battery Saver choice is an addition. SystemUI's TalkmanGlancePolicy reads the
++ * values every time the screen turns off.
++ */
++package com.android.settings.display;
++
++import android.app.TimePickerDialog;
++import android.app.settings.SettingsEnums;
++import android.hardware.display.AmbientDisplayConfiguration;
++import android.os.Bundle;
++import android.os.UserHandle;
++import android.provider.Settings;
++import android.text.format.DateFormat;
++
++import androidx.preference.ListPreference;
++import androidx.preference.Preference;
++import androidx.preference.SwitchPreference;
++
++import com.android.settings.R;
++import com.android.settings.SettingsPreferenceFragment;
++
++import java.util.Calendar;
++import java.util.Locale;
++
++public class LumiaGlanceFragment extends SettingsPreferenceFragment
++        implements Preference.OnPreferenceChangeListener {
++    private static final String KEY_CHARGING = "talkman_glance_always_on_charging";
++    private static final String KEY_NIGHT = "talkman_glance_night_mode";
++    private static final String KEY_COLOR = "talkman_glance_night_color";
++    private static final String KEY_START = "talkman_glance_night_start";
++    private static final String KEY_END = "talkman_glance_night_end";
++    private static final String KEY_SAVER = "talkman_glance_battery_saver_timeout_sec";
++
++    private SwitchPreference mUse;
++    private SwitchPreference mCharging;
++    private SwitchPreference mNight;
++    private ListPreference mTimeout;
++    private ListPreference mColor;
++    private ListPreference mSaver;
++    private Preference mStart;
++    private Preference mEnd;
++    private TimePickerDialog mDialog;
++
++    @Override
++    public int getMetricsCategory() {
++        return SettingsEnums.DISPLAY;
++    }
++
++    @Override
++    public void onCreate(Bundle icicle) {
++        super.onCreate(icicle);
++        addPreferencesFromResource(R.xml.lumia_glance_settings);
++        mUse = findPreference(Settings.Secure.DOZE_ALWAYS_ON);
++        mTimeout = findPreference(LumiaGlancePreferenceController.KEY_TIMEOUT);
++        mCharging = findPreference(KEY_CHARGING);
++        mNight = findPreference(KEY_NIGHT);
++        mColor = findPreference(KEY_COLOR);
++        mStart = findPreference(KEY_START);
++        mEnd = findPreference(KEY_END);
++        mSaver = findPreference(KEY_SAVER);
++        for (Preference p : new Preference[] {mUse, mTimeout, mCharging, mNight, mColor, mSaver}) {
++            p.setOnPreferenceChangeListener(this);
++        }
++    }
++
++    @Override
++    public void onResume() {
++        super.onResume();
++        refresh();
++    }
++
++    @Override
++    public void onStop() {
++        if (mDialog != null) {
++            mDialog.dismiss();
++            mDialog = null;
++        }
++        super.onStop();
++    }
++
++    @Override
++    public boolean onPreferenceChange(Preference preference, Object value) {
++        if (value instanceof Boolean) {
++            Settings.Secure.putInt(getContentResolver(), preference.getKey(),
++                    (Boolean) value ? 1 : 0);
++        } else {
++            Settings.Secure.putString(getContentResolver(), preference.getKey(), (String) value);
++        }
++        refresh();
++        return true;
++    }
++
++    @Override
++    public boolean onPreferenceTreeClick(Preference preference) {
++        if (preference == mStart || preference == mEnd) {
++            pickTime(preference);
++            return true;
++        }
++        return super.onPreferenceTreeClick(preference);
++    }
++
++    private void refresh() {
++        final boolean use = new AmbientDisplayConfiguration(getContext())
++                .alwaysOnEnabled(UserHandle.myUserId());
++        final int timeout = getInt(LumiaGlancePreferenceController.KEY_TIMEOUT,
++                LumiaGlancePreferenceController.DEFAULT_TIMEOUT_SEC);
++        final boolean night = getInt(KEY_NIGHT, 0) != 0;
++        mUse.setChecked(use);
++        mTimeout.setValue(Integer.toString(timeout));
++        mCharging.setChecked(getInt(KEY_CHARGING, 1) != 0);
++        mNight.setChecked(night);
++        final String color = Settings.Secure.getString(getContentResolver(), KEY_COLOR);
++        mColor.setValue(color == null ? "red" : color);
++        mSaver.setValue(Integer.toString(getInt(KEY_SAVER, 30)));
++        mStart.setSummary(format(getMinute(KEY_START)));
++        mEnd.setSummary(format(getMinute(KEY_END)));
++
++        mTimeout.setEnabled(use);
++        mCharging.setEnabled(use && timeout != -1); // as in Windows: no meaning when always on
++        mNight.setEnabled(use);
++        mColor.setEnabled(use && night);
++        mStart.setEnabled(use && night);
++        mEnd.setEnabled(use && night);
++        mSaver.setEnabled(use);
++    }
++
++    private int getInt(String key, int fallback) {
++        return Settings.Secure.getInt(getContentResolver(), key, fallback);
++    }
++
++    /** Minute of the day from "HH:mm"; the Windows default 22:00 to 07:00 if unset or damaged. */
++    private int getMinute(String key) {
++        final String value = Settings.Secure.getString(getContentResolver(), key);
++        if (value != null && value.matches("([01]?[0-9]|2[0-3]):[0-5][0-9]")) {
++            final String[] part = value.split(":");
++            return Integer.parseInt(part[0]) * 60 + Integer.parseInt(part[1]);
++        }
++        return KEY_START.equals(key) ? 22 * 60 : 7 * 60;
++    }
++
++    private CharSequence format(int minute) {
++        final Calendar time = Calendar.getInstance();
++        time.set(Calendar.HOUR_OF_DAY, minute / 60);
++        time.set(Calendar.MINUTE, minute % 60);
++        return DateFormat.getTimeFormat(getContext()).format(time.getTime());
++    }
++
++    private void pickTime(Preference preference) {
++        final String key = preference.getKey();
++        final int now = getMinute(key);
++        mDialog = new TimePickerDialog(getContext(), (view, hour, minute) -> {
++            Settings.Secure.putString(getContentResolver(), key,
++                    String.format(Locale.ROOT, "%02d:%02d", hour, minute));
++            refresh();
++        }, now / 60, now % 60, DateFormat.is24HourFormat(getContext()));
++        mDialog.show();
++    }
++}
+diff --git a/src/com/android/settings/display/LumiaGlancePreferenceController.java b/src/com/android/settings/display/LumiaGlancePreferenceController.java
+new file mode 100644
+index 0000000..1531d0e
+--- /dev/null
++++ b/src/com/android/settings/display/LumiaGlancePreferenceController.java
+@@ -0,0 +1,56 @@
++/*
++ * SPDX-License-Identifier: Apache-2.0
++ *
++ * talkman (Lumia 950): entry of the Glance screen page in the display settings.
++ */
++package com.android.settings.display;
++
++import android.content.Context;
++import android.hardware.display.AmbientDisplayConfiguration;
++import android.os.SystemProperties;
++import android.os.UserHandle;
++import android.provider.Settings;
++
++import com.android.settings.R;
++import com.android.settings.core.BasePreferenceController;
++
++public class LumiaGlancePreferenceController extends BasePreferenceController {
++    private static final String KEY_CATEGORY = "lumia_glance_category";
++    // Keys and defaults of SystemUI's TalkmanGlancePolicy.
++    static final String KEY_TIMEOUT = "talkman_glance_timeout_sec";
++    static final int DEFAULT_TIMEOUT_SEC = 300;
++
++    public LumiaGlancePreferenceController(Context context, String key) {
++        super(context, key);
++    }
++
++    @Override
++    public int getAvailabilityStatus() {
++        return SystemProperties.getBoolean("persist.sys.talkman.glance", false)
++                && new AmbientDisplayConfiguration(mContext)
++                        .alwaysOnAvailableForUser(UserHandle.myUserId())
++                ? AVAILABLE : UNSUPPORTED_ON_DEVICE;
++    }
++
++    @Override
++    public CharSequence getSummary() {
++        if (KEY_CATEGORY.equals(getPreferenceKey())) {
++            return null; // the header shares only the availability check
++        }
++        if (!new AmbientDisplayConfiguration(mContext).alwaysOnEnabled(UserHandle.myUserId())) {
++            return mContext.getText(R.string.lumia_glance_summary_off);
++        }
++        final int timeout = Settings.Secure.getInt(mContext.getContentResolver(), KEY_TIMEOUT,
++                DEFAULT_TIMEOUT_SEC);
++        final String[] values = mContext.getResources().getStringArray(
++                R.array.lumia_glance_timeout_values);
++        for (int i = 0; timeout > 0 && i < values.length; i++) {
++            if (values[i].equals(Integer.toString(timeout))) {
++                return mContext.getString(R.string.lumia_glance_summary_on,
++                        mContext.getResources().getStringArray(
++                                R.array.lumia_glance_timeout_entries)[i]);
++            }
++        }
++        return mContext.getText(R.string.lumia_glance_summary_always);
++    }
++}
+-- 
+2.56.1
+

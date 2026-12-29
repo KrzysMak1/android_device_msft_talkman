@@ -4,6 +4,22 @@ This file is a description of the tree. It is not a procedure.
 
 Purpose, Progress, and differences compared to the community repository stay in [`README.md`](README.md).
 
+### Glance timeout, settings page, battery (2026-12-29, installed on a phone)
+
+- Glance switches off after 5 minutes, the default of the Windows settings page (30 s, 5 min, 15 min or always). It stays on while charging, as in Windows, and both can be changed.
+- Settings > Display > Glance: on/off, timeout, always on while charging, night mode (red, green or blue, 22:00 to 7:00). A build with `TALKMAN_GLANCE=true` now sets `persist.sys.talkman.glance=1`.
+- A full battery shows its level, for example "98% - Charged", and the level is refreshed every minute.
+- NOT 1:1 with Windows: the separate Battery Saver timeout (30 s) and its place on the page; no "show background" option.
+- Checked on the phone: switch-off with short timeouts and a simulated unplug, return on the charger, the battery text with simulated values, the page, the three night colours in screenshots. Not checked: five minutes with the cable really out, Battery Saver. Once, after the first restart, Glance showed the "Manage / Clear all" buttons instead of the clock; it did not happen again.
+
+### Fixes after the first tests (2026-12-28, installed on a phone)
+
+- The colour library writes the third order PCC term to the right registers.
+- Sensor FIFO reads above 256 bytes; thermal manifest; the Glance overlay comes before the defaults.
+- Android no longer waits at boot for the optional thermal HAL.
+- `talkman-hill-setup.sh` reads the flash calibration once per boot. The driver refuses the read while the LED levels are set, and the part powers up with them set but unlit; the script overrides the refusal for exactly that state and one read.
+- The kernel resets the touch controller after its supply was cut.
+
 ### Opt-in Windows functions (2026-12-27, installed, switches off, not tried)
 
 The whole set was built and installed on one RM-1104. The phone boots, Wi-Fi, the front camera and 1080p
@@ -15,7 +31,7 @@ changing a property. `R.` is `persist.vendor.camera.talkman.re16.`.
 | Windows brightness slider and automatic brightness | `persist.sys.talkman.win_brightness=1`, `persist.vendor.sensors.talkman.win_als=1` |
 | 400 and 550 nits in sunlight | also `persist.sys.talkman.win_hbm=1` |
 | Assertive Display in sunlight, saturation through PA | `persist.sys.talkman.win_sunlight=1`, `persist.sys.talkman.colour_pa=1` |
-| Glance | build with `TALKMAN_GLANCE=true`; `mdss_dsi_panel.lp_mode_enable`, `persist.vendor.display.doze_suspend_enable`, `persist.sys.talkman.glance=1` |
+| Glance | build with `TALKMAN_GLANCE=true`; `mdss_dsi_panel.lp_mode_enable`, `persist.vendor.display.doze_suspend_enable`; see also the entry of 2026-12-29 |
 | Shared memory for focus, exposure and white balance | `persist.camera.talkman.afshm=1`, `persist.vendor.camera.talkman.shm3a=1` |
 | Focus retry and lens position | `persist.camera.talkman.afretry`, `.posturekeep`, `.cafexpnorm` |
 | Frame board in memory, process priorities | `R.frameboard=1`, `R.camsched=1` |

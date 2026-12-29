@@ -1,0 +1,192 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: KrzysMak1 <181881039+KrzysMak1@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 10:17:09 +0100
+Subject: [PATCH] SystemUI: Glance switches off after five minutes and shows
+ the real battery level
+
+The default timeout is the Windows one (300 s, not 900 s). A full battery shows its level next to
+"Charged", the text of the moment the charger was plugged in no longer hides the current one, and
+every minute tick asks for a fresh level: in suspend the health HAL polls only every ten minutes.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Change-Id: Id01067ec79965b58249b80397995f620b1ca464d
+---
+ .../systemui/doze/TalkmanGlancePolicy.java    | 12 ++++++--
+ .../KeyguardIndicationController.java         | 30 +++++++++++++++++--
+ .../statusbar/phone/DozeServiceHost.java      | 24 +++++++++++++++
+ 3 files changed, 62 insertions(+), 4 deletions(-)
+
+diff --git a/packages/SystemUI/src/com/android/systemui/doze/TalkmanGlancePolicy.java b/packages/SystemUI/src/com/android/systemui/doze/TalkmanGlancePolicy.java
+index 8892ae04..cd995a74 100644
+--- a/packages/SystemUI/src/com/android/systemui/doze/TalkmanGlancePolicy.java
++++ b/packages/SystemUI/src/com/android/systemui/doze/TalkmanGlancePolicy.java
+@@ -43,9 +43,12 @@ public final class TalkmanGlancePolicy {
+     public static final String KEY_NIGHT_END = "talkman_glance_night_end";
+     public static final String KEY_NIGHT_COLOR = "talkman_glance_night_color";
+ 
+-    // Documented defaults (exact Windows user-store defaults are NOT FOUND; NOT 1:1 with Windows).
+-    public static final int DEFAULT_TIMEOUT_SEC = 900; // 15 minutes; -1 = always on; 0 = off unless charging
++    // Windows defaults, read from the settings page code (PersonalizationSettingsHandlers.dll):
++    // timeout 0x10032ce0 (30/300/900/-1 s offered at 0x100620a0), charging 0x10033058, night mode off
++    // 0x100524b0, schedule dword 0x16000700 at 0x10018350, red 0x100333b0.
++    public static final int DEFAULT_TIMEOUT_SEC = 300; // -1 = always on; 0 = off unless charging
+     public static final boolean DEFAULT_ALWAYS_ON_CHARGING = true;
++    // NOT 1:1 with Windows: its battery saver default was not found.
+     public static final int DEFAULT_BATTERY_SAVER_TIMEOUT_SEC = 30; // 0 = immediate off; -1 = no override
+     public static final boolean DEFAULT_NIGHT_MODE = false;
+     public static final String DEFAULT_NIGHT_START = "22:00";
+@@ -237,6 +240,11 @@ public final class TalkmanGlancePolicy {
+         return new Decision(true, cfg.timeoutSec * 1000L, tint, false, boundaryMs);
+     }
+ 
++    /** Full battery on Glance: the real level next to the "charged" label, e.g. "98% \u2022 Charged". */
++    public static String chargedText(String percentage, String chargedLabel) {
++        return percentage + " \u2022 " + chargedLabel;
++    }
++
+     public static int currentMinuteOfDay() {
+         Calendar cal = Calendar.getInstance();
+         return cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE);
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/KeyguardIndicationController.java b/packages/SystemUI/src/com/android/systemui/statusbar/KeyguardIndicationController.java
+index d7b47383..e27945c4 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/KeyguardIndicationController.java
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/KeyguardIndicationController.java
+@@ -76,6 +76,7 @@ import com.android.systemui.broadcast.BroadcastDispatcher;
+ import com.android.systemui.dagger.SysUISingleton;
+ import com.android.systemui.dagger.qualifiers.Main;
+ import com.android.systemui.dock.DockManager;
++import com.android.systemui.doze.TalkmanGlancePolicy;
+ import com.android.systemui.keyguard.KeyguardIndication;
+ import com.android.systemui.keyguard.KeyguardIndicationRotateTextViewController;
+ import com.android.systemui.plugins.FalsingManager;
+@@ -115,6 +116,7 @@ public class KeyguardIndicationController {
+     private static final int MSG_HIDE_TRANSIENT = 1;
+     private static final int MSG_SHOW_ACTION_TO_UNLOCK = 2;
+     private static final int MSG_HIDE_BIOMETRIC_MESSAGE = 3;
++    private static final long GLANCE_BATTERY_FRAME_MS = 300;
+     private static final long TRANSIENT_BIOMETRIC_ERROR_TIMEOUT = 1300;
+     private static final float BOUNCE_ANIMATION_FINAL_Y = 0f;
+ 
+@@ -128,6 +130,8 @@ public class KeyguardIndicationController {
+     private KeyguardIndicationTextView mLockScreenIndicationView;
+     private final IBatteryStats mBatteryInfo;
+     private final SettableWakeLock mWakeLock;
++    private final SettableWakeLock mGlanceBatteryWakeLock;
++    private final Runnable mReleaseGlanceBatteryWakeLock = this::releaseGlanceBatteryWakeLock;
+     private final DockManager mDockManager;
+     private final DevicePolicyManager mDevicePolicyManager;
+     private final UserManager mUserManager;
+@@ -201,6 +205,8 @@ public class KeyguardIndicationController {
+         mDockManager = dockManager;
+         mWakeLock = new SettableWakeLock(
+                 wakeLockBuilder.setTag("Doze:KeyguardIndication").build(), TAG);
++        mGlanceBatteryWakeLock = new SettableWakeLock(
++                wakeLockBuilder.setTag("Doze:GlanceBattery").build(), TAG);
+         mBatteryInfo = iBatteryStats;
+         mUserManager = userManager;
+         mExecutor = executor;
+@@ -712,7 +718,7 @@ public class KeyguardIndicationController {
+                         false /* animate */, null /* onAnimationEndCallback */);
+                 mTopIndicationView.setTextColor(mContext.getColor(R.color.misalignment_text_color));
+             } else if (mPowerPluggedIn || mEnableBatteryDefender) {
+-                String indication = computePowerIndication();
++                String indication = computeDozePowerIndication();
+                 if (animate) {
+                     mWakeLock.setAcquired(true);
+                     mTopIndicationView.switchIndication(indication, null, true /* animate */,
+@@ -791,6 +797,20 @@ public class KeyguardIndicationController {
+                 });
+     }
+ 
++    private void releaseGlanceBatteryWakeLock() {
++        mGlanceBatteryWakeLock.setAcquired(false);
++    }
++
++    /** Glance shows the real level next to "Charged"; everything else is the lock screen text. */
++    private String computeDozePowerIndication() {
++        if (mPowerCharged && !mBatteryOverheated && TalkmanGlancePolicy.isEnabled()) {
++            return TalkmanGlancePolicy.chargedText(
++                    NumberFormat.getPercentInstance().format(mBatteryLevel / 100f),
++                    mContext.getResources().getString(R.string.keyguard_charged));
++        }
++        return computePowerIndication();
++    }
++
+     protected String computePowerIndication() {
+         int chargingId;
+         if (mBatteryOverheated) {
+@@ -965,7 +985,13 @@ public class KeyguardIndicationController {
+                 mChargingTimeRemaining = -1;
+             }
+             updateIndication(!wasPluggedIn && mPowerPluggedInWired);
+-            if (mDozing) {
++            if (mDozing && TalkmanGlancePolicy.isEnabled()) {
++                // No transient copy of the charging text: it hides the live one and, as its 5 s
++                // timer stops in suspend, could keep an old level for many minutes.
++                mGlanceBatteryWakeLock.setAcquired(true); // until the new frame is out
++                mHandler.removeCallbacks(mReleaseGlanceBatteryWakeLock);
++                mHandler.postDelayed(mReleaseGlanceBatteryWakeLock, GLANCE_BATTERY_FRAME_MS);
++            } else if (mDozing) {
+                 if (!wasPluggedIn && mPowerPluggedIn) {
+                     showTransientIndication(computePowerIndication());
+                 } else if (wasPluggedIn && !mPowerPluggedIn) {
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/phone/DozeServiceHost.java b/packages/SystemUI/src/com/android/systemui/statusbar/phone/DozeServiceHost.java
+index 66051c1c..90f59434 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/phone/DozeServiceHost.java
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/phone/DozeServiceHost.java
+@@ -24,7 +24,10 @@ import android.graphics.ColorMatrix;
+ import android.graphics.ColorMatrixColorFilter;
+ import android.graphics.Paint;
+ import android.os.Bundle;
++import android.os.IBatteryPropertiesRegistrar;
+ import android.os.PowerManager;
++import android.os.RemoteException;
++import android.os.ServiceManager;
+ import android.os.SystemClock;
+ import android.os.SystemProperties;
+ import android.util.Log;
+@@ -39,6 +42,7 @@ import com.android.systemui.dagger.SysUISingleton;
+ import com.android.systemui.doze.DozeHost;
+ import com.android.systemui.doze.DozeLog;
+ import com.android.systemui.doze.DozeReceiver;
++import com.android.systemui.doze.TalkmanGlancePolicy;
+ import com.android.systemui.keyguard.KeyguardViewMediator;
+ import com.android.systemui.keyguard.WakefulnessLifecycle;
+ import com.android.systemui.statusbar.NotificationShadeWindowController;
+@@ -298,6 +302,9 @@ public final class DozeServiceHost implements DozeHost {
+ 
+     @Override
+     public void dozeTimeTick() {
++        if (TalkmanGlancePolicy.isEnabled()) {
++            refreshBattery();
++        }
+         mNotificationPanel.dozeTimeTick();
+         mAuthController.dozeTimeTick();
+         if (mAmbientIndicationContainer instanceof DozeReceiver) {
+@@ -305,6 +312,23 @@ public final class DozeServiceHost implements DozeHost {
+         }
+     }
+ 
++    /**
++     * In suspend the health HAL polls the battery only every 10 minutes, so Glance could show an old
++     * level. Ask for a fresh one with each minute tick; it arrives as ACTION_BATTERY_CHANGED.
++     */
++    private static void refreshBattery() {
++        final IBatteryPropertiesRegistrar battery = IBatteryPropertiesRegistrar.Stub.asInterface(
++                ServiceManager.getService("batteryproperties"));
++        if (battery == null) {
++            return;
++        }
++        try {
++            battery.scheduleUpdate();
++        } catch (RemoteException e) {
++            Log.w(TAG, "battery refresh failed", e);
++        }
++    }
++
+     @Override
+     public boolean isPowerSaveActive() {
+         return mBatteryController.isAodPowerSave();
+-- 
+2.56.1
+
