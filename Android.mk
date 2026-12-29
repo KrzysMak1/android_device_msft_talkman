@@ -29,6 +29,8 @@ include $(CLEAR_VARS)
 LOCAL_MODULE := cityman_wlan_mac
 include $(BUILD_PHONY_PACKAGE)
 
+ifneq ($(filter talkman, $(TARGET_DEVICE)),)
+
 # qcacld reads the WLAN MAC from wlan/qca_cld/wlan_mac.bin: the Lumia
 # platform data has none, and without the file the driver resets the chip
 # in a loop. Link it to the per-device file in /persist. Android 13 no
@@ -51,8 +53,6 @@ $(BT_FW_DIR)/btnv32.bin:
 	@mkdir -p $(dir $@)
 	@ln -sf /vendor/firmware/nvm_tlv_3.2.bin $@
 ALL_DEFAULT_INSTALLED_MODULES += $(BT_FW_DIR)/btfw32.tlv $(BT_FW_DIR)/btnv32.bin
-
-ifneq ($(filter talkman, $(TARGET_DEVICE)),)
 
 # No LK or TWRP in the talkman zip: bootchain/ holds the Lumia 950 XL LK and
 # TWRP, and there is no Lumia 950 build of them yet. Without the RADIO/ files
