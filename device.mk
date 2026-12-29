@@ -539,7 +539,8 @@ endif
 
 # Shims: libcutils_shim comes from hardware/lineage/compat.
 PRODUCT_PACKAGES += \
-    libcutils_shim
+    libcutils_shim \
+    libcutils_shim.vendor
 
 # Android 16 vendor namespace: only vendor libraries and LLNDK are visible to
 # vendor processes, so the libraries the blobs need from the old system
@@ -554,6 +555,7 @@ PRODUCT_PACKAGES += \
     libgps.utils \
     libloc_core \
     libcrypto_shim \
+    libcrypto_shim.vendor \
     libprotobuf-cpp-lite-3.9.1-vendorcompat \
     libutils-v33
 
