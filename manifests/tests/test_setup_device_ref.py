@@ -166,6 +166,31 @@ class DeviceRefTests(unittest.TestCase):
         entries = {p.getAttribute("name"): p.getAttribute("revision") for p in doc.getElementsByTagName("project")}
         self.assertEqual((entries[NAME], entries[KERNEL_NAME]), ("refs/heads/" + BRANCH, kernel))
 
+    def test_explicit_heads_reverified_after_all_local_stages(self):
+        _, device = self.donor()
+        _, kernel = self.donor("kernel")
+        self.env.update(TALKMAN_TEST_DEVICE_AT=device, TALKMAN_TEST_KERNEL_AT=kernel,
+                        PATCH_OUT="OK    fixture/0001.patch", PATCH_RC="0")
+        bootstrap = self.root / "bootstrap"
+        shutil.copytree(SETUP.parent, bootstrap)
+        # Keep this fixture offline: only verify the selected revision contract.
+        # The local patch stages have their own integration tests.
+        for helper in ("apply-vsync-poll.py", "apply-installd-copy-fallback.py",
+                       "apply-audio-gain-cal.py", "apply-audio-hwdep-close.py"):
+            (bootstrap / helper).write_text("print('completed " + helper + "')\n")
+        result = subprocess.run([bootstrap / "setup.sh", self.top,
+                                 "--device-ref", BRANCH, "--kernel-ref", kernel],
+                                env=self.env, text=True, capture_output=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = result.stdout.splitlines()
+        last_stage = lines.index("completed apply-audio-hwdep-close.py")
+        self.assertLess(lines.index(f"Verified device/msft/talkman: {device} (refs/heads/{BRANCH})"),
+                        last_stage)
+        self.assertGreater(lines.index(f"Verified device/msft/talkman: {device} ({device})"),
+                           last_stage)
+        self.assertEqual(lines.count(f"Verified {KERNEL_PATH}: {kernel} ({kernel})"), 2)
+        self.assertEqual(lines[-1], f"Verified {KERNEL_PATH}: {kernel} ({kernel})")
+
     def test_kernel_named_tracking_head_is_verified(self):
         _, head = self.donor("kernel")
         self.env["TALKMAN_TEST_KERNEL_AT"] = head

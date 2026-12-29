@@ -38,11 +38,15 @@ if [[ $mode != --latest ]]; then
 fi
 [[ -n ${TALKMAN_NO_SYNC:-} ]] && exit 0
 repo sync -c -j8 --no-clone-bundle --no-tags
+device_head=
+kernel_head=
 if [[ -n $device_ref ]]; then
-    python3 "$here/device-ref.py" verify "$PWD" "$device_ref"
+    device_head=$(python3 "$here/device-ref.py" verify-device-head "$PWD" "$device_ref")
+    printf 'Verified device/msft/talkman: %s (%s)\n' "$device_head" "$device_ref"
 fi
 if [[ -n $kernel_ref ]]; then
-    python3 "$here/device-ref.py" verify-kernel "$PWD" "$kernel_ref"
+    kernel_head=$(python3 "$here/device-ref.py" verify-kernel-head "$PWD" "$kernel_ref")
+    printf 'Verified kernel/mmo/msm8994: %s (%s)\n' "$kernel_head" "$kernel_ref"
 fi
 # At talkman-manifests@87a37bb the patcher reports some failures with "FAIL"
 # but exits 0. Keep live output and the original nonzero exit (pipefail above).
@@ -72,3 +76,12 @@ python3 "$here/apply-audio-gain-cal.py" "$PWD/hardware/qcom/audio"
 
 # Release an already-open HWDEP descriptor if the loader lacks its optional callback.
 python3 "$here/apply-audio-hwdep-close.py" "$PWD/hardware/qcom/audio"
+
+# Recheck the concrete checkout selected before applying patches. In particular,
+# a selected branch must not silently resolve to a different commit by the end.
+if [[ -n $device_head ]]; then
+    python3 "$here/device-ref.py" verify "$PWD" "$device_head"
+fi
+if [[ -n $kernel_head ]]; then
+    python3 "$here/device-ref.py" verify-kernel "$PWD" "$kernel_head"
+fi

@@ -72,7 +72,7 @@ def verify(top, kind, ref):
         raise ValueError(f"{checkout_path}: expected {expected} for {ref}, checked out {actual}")
     if subprocess.check_output(["git", "-C", str(checkout), "status", "--porcelain", "--untracked-files=normal"]):
         raise ValueError(f"{checkout_path}: selected checkout is dirty; use a clean directory")
-    print(f"Verified {checkout_path}: {actual} ({ref})", flush=True)
+    return actual
 
 
 if __name__ == "__main__":
@@ -86,10 +86,18 @@ if __name__ == "__main__":
             write_manifest(Path(sys.argv[2]), refs)
         elif len(sys.argv) == 4 and sys.argv[1] == "write":
             write_manifest(Path(sys.argv[2]), {"device": canonical(sys.argv[3])})
-        elif len(sys.argv) == 4 and sys.argv[1] in ("verify", "verify-kernel"):
-            verify(Path(sys.argv[2]), "device" if sys.argv[1] == "verify" else "kernel", canonical(sys.argv[3]))
+        elif len(sys.argv) == 4 and sys.argv[1] in ("verify", "verify-kernel", "verify-device-head", "verify-kernel-head"):
+            command = sys.argv[1]
+            kind = "kernel" if command in ("verify-kernel", "verify-kernel-head") else "device"
+            ref = canonical(sys.argv[3])
+            actual = verify(Path(sys.argv[2]), kind, ref)
+            if command.endswith("-head"):
+                print(actual, flush=True)
+            else:
+                print(f"Verified {PROJECTS[kind][1]}: {actual} ({ref})", flush=True)
         else:
             raise ValueError("expected canonical REF, write FILE REF, write-selected FILE DEVICE_REF KERNEL_REF, "
-                             "verify ROOT DEVICE_REF, or verify-kernel ROOT KERNEL_REF")
+                             "verify ROOT DEVICE_REF, verify-kernel ROOT KERNEL_REF, "
+                             "verify-device-head ROOT DEVICE_REF, or verify-kernel-head ROOT KERNEL_REF")
     except (ValueError, OSError, ExpatError, subprocess.CalledProcessError) as err:
         sys.exit(f"device-ref: {err}")
