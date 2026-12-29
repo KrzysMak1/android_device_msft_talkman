@@ -205,7 +205,8 @@ class DeviceRefTests(unittest.TestCase):
         # The local patch stages have their own integration tests.
         for helper in ("apply-vsync-poll.py", "apply-installd-copy-fallback.py",
                        "apply-audio-gain-cal.py", "apply-audio-hwdep-close.py",
-                       "apply-audio-optional-hidl.py", "apply-rgb-static-trigger.py"):
+                       "apply-audio-optional-hidl.py", "apply-rgb-static-trigger.py",
+                       "apply-optional-thermal-query.py"):
             (bootstrap / helper).write_text("print('completed " + helper + "')\n")
         # The exact vendor postimage check has its own fixture, not a local Git donor.
         (bootstrap / "verify-kernel-gcc-restore.sh").write_text(
@@ -215,7 +216,7 @@ class DeviceRefTests(unittest.TestCase):
                                 env=self.env, text=True, capture_output=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr)
         lines = result.stdout.splitlines()
-        last_stage = lines.index("completed apply-rgb-static-trigger.py")
+        last_stage = lines.index("completed apply-optional-thermal-query.py")
         guard = lines.index("patch-sources: orchestration stub")
         self.assertLess(lines.index(f"Verified device/msft/talkman: {device} (refs/heads/{BRANCH})"),
                         guard)

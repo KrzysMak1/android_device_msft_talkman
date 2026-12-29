@@ -173,6 +173,9 @@ HAVE_ADRENO_SOURCE:= false
 # msm8994 blobs only have mapper 2.0, so keep the legacy mappers.
 $(call soong_config_set_bool,libui,legacy_gralloc,true)
 
+# Keep optional hardware-properties queries independent of thermal service startup.
+$(call soong_config_set_bool,talkman,optional_thermal_query,true)
+
 # Dexpreopt (Enable dex-preoptimization to speed up first boot sequence)
 ifeq ($(HOST_OS),linux)
   ifneq ($(TARGET_BUILD_VARIANT),eng)

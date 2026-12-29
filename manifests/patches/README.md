@@ -62,6 +62,25 @@ setup. `--latest` reports that this pinned test was not performed. No
 donor change, property update or Bluetooth startup is performed by this
 check; actual final HAL link and hardware behavior are not qualified.
 
+## Optional thermal hardware-properties query
+
+The pinned R1 `frameworks/base` library already separates optional
+HardwarePropertiesManager information queries from the required thermal
+manager service. The accepted 19.1 change avoided waiting for optional
+HIDL thermal lookups. The local R1 patch uses an explicit typed Talkman
+Soong bool to select non-waiting AIDL/HIDL lookups in that JNI file only.
+Other products default to the exact original path; real thermal callbacks,
+limits, temperature values and the required ThermalManagerService are unchanged.
+
+`apply-optional-thermal-query.py` requires pinned ancestry and both exact
+source preimages or the exact already-applied pair. Mixed/modified/staged
+source, nonordinary index or symlinked paths stop setup. Like the other
+local source stages it runs after the external patcher and requires exact
+pinned source even with `--latest` (drift stops setup rather than assuming
+compatibility). The Device BoardConfig flag and this patch must travel
+together; an unpatched framework does not consume that flag.
+No actual service/device test or full Android build has been performed.
+
 ## Offline regression tests
 
 From the device tree, point the fixtures at an existing local checkout of the public display project containing the pinned commit. Only disposable clones are modified. A host C++ compiler, Git and Python 3 are needed.
@@ -71,6 +90,8 @@ export TALKMAN_TEST_DISPLAY_GIT=/absolute/path/to/hardware_qcom_display
 export TALKMAN_TEST_AUDIO_GIT=/absolute/path/to/android_hardware_qcom_audio
 export TALKMAN_TEST_INTERFACES_GIT=/absolute/path/to/android_hardware_interfaces
 export TALKMAN_TEST_LINEAGE_INTERFACES_GIT=/absolute/path/to/android_hardware_lineage_interfaces
+# Optional exact public preimages for the neutral two-file thermal test:
+export TALKMAN_TEST_FRAMEWORKS_BASE_GIT=/absolute/path/to/android_frameworks_base
 python3 -B -m unittest discover -s manifests/tests -p 'test_*.py'
 ```
 

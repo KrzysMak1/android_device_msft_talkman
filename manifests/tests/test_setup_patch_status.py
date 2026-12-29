@@ -113,7 +113,7 @@ def stub_patch_source_guard(bootstrap):
 
 class SetupPatchStatusTest(unittest.TestCase):
     def run_setup(self, stdout="", stderr="", code=0, latest=False, stub_gcc=True,
-                  guard_fail=False, bt_fail=False):
+                  guard_fail=False, bt_fail=False, stub_local=False, thermal_fail=False):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             repo, patcher = root / "repo", root / "patcher-stub"
@@ -132,6 +132,17 @@ class SetupPatchStatusTest(unittest.TestCase):
             if stub_gcc:
                 (bootstrap / "verify-kernel-gcc-restore.sh").write_text(
                     '#!/bin/bash\nset -eu\nprintf "%s\\n" "gcc-restore: orchestration stub"\n')
+            # The optional thermal helper has its own exact-source Git fixture.
+            (bootstrap / "apply-optional-thermal-query.py").write_text(
+                'import sys\n'
+                'print("optional-thermal-query: orchestration stub", flush=True)\n'
+                f'sys.exit({1 if thermal_fail else 0})\n')
+            if stub_local:
+                # The orchestration-only case never touches proprietary projects.
+                for helper in ("apply-vsync-poll.py", "apply-installd-copy-fallback.py",
+                               "apply-audio-gain-cal.py", "apply-audio-hwdep-close.py",
+                               "apply-audio-optional-hidl.py", "apply-rgb-static-trigger.py"):
+                    (bootstrap / helper).write_text("print('completed " + helper + "')\n")
             args = [str(bootstrap / "setup.sh"), str(root / "tree with spaces")]
             if latest:
                 args.append("--latest")
@@ -210,6 +221,20 @@ class SetupPatchStatusTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("pinned R1 vendor/lineage GCC restore postimage mismatch", result.stderr)
         self.assertNotIn("vsync-poll:", result.stderr)
+
+    def test_optional_thermal_stage_follows_existing_local_stages(self):
+        for latest in (False, True):
+            with self.subTest(latest=latest):
+                result = self.run_setup("OK    prj/0001.patch", latest=latest, stub_local=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                lines = result.stdout.splitlines()
+                self.assertLess(lines.index("completed apply-rgb-static-trigger.py"),
+                                lines.index("optional-thermal-query: orchestration stub"))
+
+    def test_optional_thermal_refusal_stops_setup(self):
+        result = self.run_setup("OK    prj/0001.patch", stub_local=True, thermal_fail=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("optional-thermal-query: orchestration stub", result.stdout)
 
     def test_failure_even_if_followed_by_ok(self):
         report = "FAIL  prj/0001.patch\nOK    prj/0002.patch"

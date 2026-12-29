@@ -99,6 +99,10 @@ python3 "$here/apply-audio-optional-hidl.py" "$PWD/hardware/interfaces"
 # Claim the legacy static RGB triggers only on an explicit lit framework state.
 python3 "$here/apply-rgb-static-trigger.py" "$PWD/hardware/lineage/interfaces"
 
+# Keep optional hardware-properties thermal queries independent of HAL startup.
+# Like the other local stages, require the pinned ancestry and exact source even with --latest.
+python3 "$here/apply-optional-thermal-query.py" "$PWD/frameworks/base"
+
 # Recheck the concrete checkout selected before applying patches. In particular,
 # a selected branch must not silently resolve to a different commit by the end.
 if [[ -n $device_head ]]; then
