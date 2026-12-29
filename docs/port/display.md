@@ -47,7 +47,7 @@ driver and `libllvm-qgl.so` have the SELinux label that apps need to load them.
 | RGB calibration, HIDL `vendor.lineage.livedisplay@2.0-service-sysfs` | ported, needs phone | LineageOS 24.0 has an AIDL sysfs service in [hardware/lineage/interfaces](https://github.com/LineageOS/android_hardware_lineage_interfaces/tree/17defbdde35213d2fe2cb64815b128b0b690b10f/livedisplay/aidl/sysfs) (the manifest pin). `display/display.mk` enables only `DisplayColorCalibration`; VINTF fragment and init rc come with it. LineageOS labels `fb0/rgb`. Off by default: on 19.1 it ran but was never tried. |
 | Manifest entry, `livedisplay/livedisplay.mk` | not applicable | Replaced by the AIDL fragment. |
 | Denied directory search on 19.1 | ported | `display/sepolicy-livedisplay/`. |
-| `config_enableLiveDisplay=false` (19.1 overlay) | open | 24 leaves the LineageOS default (on), so the calibration screen appears with the service. 19.1 hid it. Check that nothing else on that page does harm. |
+| `config_enableLiveDisplay=false` (19.1 overlay) | ported, visibility only | The product overlay hides the unsupported LiveDisplay option only when `TALKMAN_LIVEDISPLAY` is not `true`. With explicit opt-in the SDK default remains unchanged. This does not switch any display setting, modify RGB calibration, or enable/disable hardware. Night Light and the ordinary Android color modes keep their existing separate overlay. |
 | Sunlight, reading, adaptive backlight, picture adjustment | not applicable | The kernel has no such nodes; 19.1 did not enable them. |
 
 ## Vulkan
@@ -119,3 +119,6 @@ Then:
   build.
 - `tools/test-display-colors.py`: the colour overlay against the pinned
   framework and LineageOS resources.
+- `python3 tools/tests/talkman-display/check_livedisplay_gate.py`: isolated
+  Make condition evaluation (host temporary Makefile) and the one LiveDisplay visibility resource;
+  no Android resource link, framework build, or display operations.
