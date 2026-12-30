@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
 # Download LineageOS 24.0 for the Lumia 950 into an empty directory.
-# Usage: setup.sh <directory> [--latest] [--device-ref <full-commit-or-branch>] [--kernel-ref <full-commit-or-branch>] [--health-hidl21-stats]
+# Usage: setup.sh <directory> [--latest] [--device-ref <full-commit-or-branch>] [--kernel-ref <full-commit-or-branch>] [--health-hidl21-stats] [--power-headroom-result]
 #   default   the exact LineageOS commits of manifests/lineage-24.0-20261222.xml
 #   --latest  whatever lineage-24.0 is today
 # Needs `repo`, git-lfs and several hundred GB for sources and a build.
 set -euo pipefail
 here=$(cd -- "$(dirname -- "$0")" && pwd)
-top=${1:?usage: $0 <directory> [--latest] [--device-ref <full-commit-or-branch>] [--kernel-ref <full-commit-or-branch>] [--health-hidl21-stats]}
+top=${1:?usage: $0 <directory> [--latest] [--device-ref <full-commit-or-branch>] [--kernel-ref <full-commit-or-branch>] [--health-hidl21-stats] [--power-headroom-result]}
 shift
 mode=
 device_ref=
 kernel_ref=
 health_hidl21_stats=
+power_headroom_result=
 while (($#)); do
     case "$1" in
         --latest) [[ -z $mode ]] || { echo "duplicate --latest" >&2; exit 2; }; mode=--latest; shift ;;
@@ -26,6 +27,9 @@ while (($#)); do
         --health-hidl21-stats)
             [[ -z $health_hidl21_stats ]] || { echo "duplicate --health-hidl21-stats" >&2; exit 2; }
             health_hidl21_stats=1; shift ;;
+        --power-headroom-result)
+            [[ -z $power_headroom_result ]] || { echo "duplicate --power-headroom-result" >&2; exit 2; }
+            power_headroom_result=1; shift ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
 done
@@ -111,6 +115,12 @@ python3 "$here/apply-optional-thermal-query.py" "$PWD/frameworks/base"
 # This changes the shared framework checkout; skipping the flag never reverts it.
 if [[ -n $health_hidl21_stats ]]; then
     python3 "$here/apply-health-hidl21-stats.py" "$PWD/frameworks/base"
+fi
+
+# Opt-in only: report unserviceable PowerHAL headroom requests honestly.
+# This changes the shared QTI checkout; skipping the flag never reverts it.
+if [[ -n $power_headroom_result ]]; then
+    python3 "$here/apply-power-headroom-result.py" "$PWD/vendor/qcom/opensource/power"
 fi
 
 # Recheck the concrete checkout selected before applying patches. In particular,

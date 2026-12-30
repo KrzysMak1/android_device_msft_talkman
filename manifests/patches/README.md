@@ -119,3 +119,20 @@ leaves a pristine checkout unchanged and **does not revert** a patch already
 applied in that checkout. No-sync skips all local stages. Like the other
 local helpers, `--latest` is accepted only with the pinned ancestor and exact
 recognized source; mismatch stops setup without overwriting target edits.
+
+## Optional QTI power headroom result reporting
+
+Only explicit `setup.sh <directory> --power-headroom-result` applies
+the reviewed public QTI Power.cpp patch after ordinary local stages,
+and after the separately selected HIDL 2.1 stats patch if requested.
+Negative CPU/GPU backend results now use the AIDL documented exception
+for an unserviceable request, rather than reporting success without
+setting the output. Valid results, support advertisement, hints, limits,
+clocks and thermal/electrical behavior are unchanged. This is not
+evidence that the backend supports headroom or that LOS24 runs on-device.
+
+This is a source-checkout opt-in: products sharing the modified QTI
+power checkout receive the change. Use a separate qualification checkout.
+Omission leaves pristine source unchanged and does not revert prior
+application. No-sync skips it; --latest requires the pinned ancestor and
+exact recognized bytes, just as the other guarded local patches do.

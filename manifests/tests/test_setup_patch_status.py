@@ -114,7 +114,8 @@ def stub_patch_source_guard(bootstrap):
 class SetupPatchStatusTest(unittest.TestCase):
     def run_setup(self, stdout="", stderr="", code=0, latest=False, stub_gcc=True,
                   guard_fail=False, bt_fail=False, stub_local=False, thermal_fail=False,
-                  health=False, health_fail=False, extra_flags=(), no_sync=False):
+                  health=False, health_fail=False, power=False, power_fail=False,
+                  extra_flags=(), no_sync=False):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             repo, patcher = root / "repo", root / "patcher-stub"
@@ -143,6 +144,13 @@ class SetupPatchStatusTest(unittest.TestCase):
                 'import sys\n'
                 'print("health-hidl21-stats: orchestration stub", flush=True)\n'
                 f'sys.exit({1 if health_fail else 0})\n')
+            # Explicitly opt-in QTI source-result stage; its Git fixture is separate.
+            (bootstrap / "apply-power-headroom-result.py").write_text(
+                'import sys\n'
+                'from pathlib import Path\n'
+                'assert sys.argv[1:] == [str(Path.cwd() / "vendor/qcom/opensource/power")]\n'
+                'print("power-headroom-result: orchestration stub", flush=True)\n'
+                f'sys.exit({1 if power_fail else 0})\n')
             if stub_local:
                 # The orchestration-only case never touches proprietary projects.
                 for helper in ("apply-vsync-poll.py", "apply-installd-copy-fallback.py",
@@ -154,6 +162,8 @@ class SetupPatchStatusTest(unittest.TestCase):
                 args.append("--latest")
             if health:
                 args.append("--health-hidl21-stats")
+            if power:
+                args.append("--power-headroom-result")
             args.extend(extra_flags)
             return subprocess.run(args,
                                   env=env, text=True, capture_output=True, timeout=10)
@@ -282,6 +292,46 @@ class SetupPatchStatusTest(unittest.TestCase):
                                 extra_flags=("--health-hidl21-stats",))
         self.assertEqual(result.returncode, 2)
         self.assertIn("duplicate --health-hidl21-stats", result.stderr)
+        self.assertNotIn("repo: orchestration", result.stdout)
+
+    def test_power_headroom_result_only_on_explicit_opt_in(self):
+        for latest in (False, True):
+            with self.subTest(latest=latest):
+                baseline = self.run_setup("OK    prj/0001.patch", latest=latest, stub_local=True,
+                                          health=True)
+                self.assertEqual(baseline.returncode, 0, baseline.stderr)
+                self.assertNotIn("power-headroom-result: orchestration stub", baseline.stdout)
+                opted = self.run_setup("OK    prj/0001.patch", latest=latest, stub_local=True,
+                                       health=True, power=True)
+                self.assertEqual(opted.returncode, 0, opted.stderr)
+                lines = opted.stdout.splitlines()
+                self.assertLess(lines.index("health-hidl21-stats: orchestration stub"),
+                                lines.index("power-headroom-result: orchestration stub"))
+
+    def test_power_headroom_result_refusal_stops_setup(self):
+        result = self.run_setup("OK    prj/0001.patch", stub_local=True, power=True,
+                                power_fail=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("power-headroom-result: orchestration stub", result.stdout)
+
+    def test_power_opt_in_no_sync_never_applies(self):
+        result = self.run_setup("OK    prj/0001.patch", stub_local=True, power=True,
+                                no_sync=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("repo: orchestration sync", result.stdout)
+        self.assertNotIn("power-headroom-result: orchestration stub", result.stdout)
+
+    def test_power_opt_in_does_not_run_after_health_failure(self):
+        result = self.run_setup("OK    prj/0001.patch", stub_local=True, health=True,
+                                health_fail=True, power=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("power-headroom-result: orchestration stub", result.stdout)
+
+    def test_duplicate_power_flag_is_rejected_before_repo(self):
+        result = self.run_setup("OK    prj/0001.patch", stub_local=True, power=True,
+                                extra_flags=("--power-headroom-result",))
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("duplicate --power-headroom-result", result.stderr)
         self.assertNotIn("repo: orchestration", result.stdout)
 
     def test_failure_even_if_followed_by_ok(self):
