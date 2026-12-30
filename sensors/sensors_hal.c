@@ -1598,6 +1598,10 @@ static int flush_sensor(struct sensors_poll_device_1 *dev, int handle)
         pthread_mutex_unlock(&g_lock);
         return -EINVAL;
     }
+    if (g_qcount == QMAX) {
+        pthread_mutex_unlock(&g_lock);
+        return -ENOMEM;
+    }
     enqueue_flush_locked(handle);
     pthread_mutex_unlock(&g_lock);
     return 0;
