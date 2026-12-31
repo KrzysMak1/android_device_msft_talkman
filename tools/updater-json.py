@@ -1,30 +1,9 @@
 #!/usr/bin/env python3
-"""Write the build list of the LineageOS 23 Updater from a released ROM zip.
+"""Generate local API-v2 metadata for a Talkman ROM ZIP, without publishing it.
 
-product.prop points lineage.updater.uri at
-
-    https://raw.githubusercontent.com/giannoccarol/android_device_msft_cityman/ota/a17.json
-
-that is a17.json in the "ota" branch of the device repository (cityman.json
-there is the Android 16 list; never put Android 17 builds in it). The
-LineageOS 23 Updater fetches the list without following redirects, so the
-releases/latest/download/... address of GitHub (a 302) cannot be used, and a
-writable property holds at most 91 bytes.
-
-Every release:
-
-    tools/updater-json.py lineage-24.0-20261218-UNOFFICIAL-cityman.zip \\
-        --tag lineage-24.0-20261218-cityman -o a17.json
-
-then commit a17.json to the ota branch (README-cityman.md has the steps)
-once the zip is attached to the release under the same name.
-
-The list uses the API v2 format (org.lineageos.updater NetworkUpdate). The
-Updater offers a build when "datetime" is newer than ro.build.date.utc of the
-running system, "type" equals ro.lineage.releasetype (case ignored) and
-"os_sdk_level" is not lower than the running Android (missing counts as 0,
-which hides the build). datetime, os_sdk_level and os_patch_level come from
-the metadata inside the zip.
+Supply --repo explicitly for the intended owner/name repository. This tool
+only writes a JSON file; it does not sign, verify signatures, upload or install
+packages. Keep the existing output name a17.json unless --out is provided.
 """
 
 import argparse
@@ -35,7 +14,6 @@ import re
 import sys
 import zipfile
 
-REPO = "giannoccarol/android_device_msft_cityman"
 NAME_RE = re.compile(r"^lineage-(?P<version>[0-9.]+)-(?P<date>[0-9]{8})-"
                      r"(?P<type>[A-Za-z]+)-(?P<device>[A-Za-z0-9_]+)\.zip$")
 
@@ -62,7 +40,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("zip", help="ROM zip exactly as it is attached to the release")
     ap.add_argument("--tag", required=True, help="release tag")
-    ap.add_argument("--repo", default=REPO, help="GitHub owner/name that holds the release")
+    ap.add_argument("--repo", required=True, help="GitHub owner/name that holds the release")
     ap.add_argument("-o", "--out", default="a17.json", help="output file")
     args = ap.parse_args()
 
@@ -71,6 +49,9 @@ def main():
     if not m:
         sys.exit(f"{filename}: not a lineage-<version>-<date>-<type>-<device>.zip name; "
                  "the Updater shows the name, keep the one the build made")
+
+    if m["device"] != "talkman":
+        sys.exit(f"{filename}: not a Lumia 950 (talkman) package")
 
     with zipfile.ZipFile(args.zip) as zf:
         meta = read_metadata(zf)
