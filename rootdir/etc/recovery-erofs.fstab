@@ -3,8 +3,8 @@
 # The filesystem that contains the filesystem checker binary (typically /system) cannot
 # specify MF_CHECK, and must come before any filesystems that do specify MF_CHECK
 
-/dev/block/platform/soc.0/f9824900.sdhci/by-name/system       /system         erofs   ro,cache_strategy=readaround                                 wait,check,first_stage_mount
-/dev/block/platform/soc.0/f9824900.sdhci/by-name/vendor       /vendor         erofs   ro,cache_strategy=readaround                                 wait,check,first_stage_mount
+/dev/block/platform/soc.0/f9824900.sdhci/by-name/system       /system         erofs   ro,cache_strategy=disabled                                   wait,check,first_stage_mount
+/dev/block/platform/soc.0/f9824900.sdhci/by-name/vendor       /vendor         erofs   ro,cache_strategy=disabled                                   wait,check,first_stage_mount
 /dev/block/platform/soc.0/f9824900.sdhci/by-name/userdata     /data           ext4    noatime,nosuid,nodev,barrier=1,data=ordered,noauto_da_alloc,inode_readahead_blks=8 wait,check
 # Recovery and OTA tooling view of the partitions: the cache partition is
 # /cache here, while Android mounts it as /metadata (fstab.talkman).
