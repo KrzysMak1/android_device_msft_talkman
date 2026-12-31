@@ -1,0 +1,345 @@
+From f16c20172933d9f8f6dbde4c84cd1edea0d47a9b Mon Sep 17 00:00:00 2001
+From: KrzysMak1 <181881039+KrzysMak1@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 19:43:01 +0100
+Subject: [PATCH] releasetools: optional read-only EROFS system and vendor
+
+BOARD_*IMAGE_FILE_SYSTEM_TYPE := erofs with an erofs-utils 1.8.4 profile. No backuptool for a
+read-only system, and --backup=false is honoured.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ core/Makefile                                 | 51 +++++++++++++++++++
+ core/config.mk                                |  3 ++
+ tools/releasetools/add_img_to_target_files.py |  9 ++++
+ tools/releasetools/build_image.py             | 31 ++++++++++-
+ tools/releasetools/common.py                  | 41 ++++++++++++++-
+ tools/releasetools/non_ab_ota.py              |  3 ++
+ tools/releasetools/ota_from_target_files.py   |  3 +-
+ 7 files changed, 138 insertions(+), 3 deletions(-)
+ mode change 100644 => 100755 core/Makefile
+ mode change 100644 => 100755 core/config.mk
+ mode change 100644 => 100755 tools/releasetools/add_img_to_target_files.py
+ mode change 100644 => 100755 tools/releasetools/common.py
+ mode change 100644 => 100755 tools/releasetools/non_ab_ota.py
+
+diff --git a/core/Makefile b/core/Makefile
+old mode 100644
+new mode 100755
+index d021756..70806a0
+--- a/core/Makefile
++++ b/core/Makefile
+@@ -1551,6 +1551,36 @@ ifneq (true,$(TARGET_USERIMAGES_SPARSE_F2FS_DISABLED))
+   INTERNAL_USERIMAGES_SPARSE_F2FS_FLAG := -S
+ endif
+ 
++# Modern EROFS is explicit, per partition, and never selected by default.
++ifneq ($(strip $(BOARD_SYSTEMIMAGE_EROFS_PROFILE) $(BOARD_VENDORIMAGE_EROFS_PROFILE)),)
++  ifneq ($(HOST_OS),linux)
++    $(error Modern EROFS profiles require a Linux build host)
++  endif
++endif
++_talkman_erofs_profiles := modern-lz4hc-4k modern-deflate-4k modern-microlzma-4k modern-zstd-4k
++ifneq ($(strip $(BOARD_SYSTEMIMAGE_EROFS_PROFILE)),)
++  ifneq ($(words $(BOARD_SYSTEMIMAGE_EROFS_PROFILE)),1)
++    $(error BOARD_SYSTEMIMAGE_EROFS_PROFILE must select one supported profile)
++  endif
++  ifeq ($(filter $(BOARD_SYSTEMIMAGE_EROFS_PROFILE),$(_talkman_erofs_profiles)),)
++    $(error Unsupported BOARD_SYSTEMIMAGE_EROFS_PROFILE)
++  endif
++  ifneq ($(BOARD_SYSTEMIMAGE_FILE_SYSTEM_TYPE),erofs)
++    $(error BOARD_SYSTEMIMAGE_EROFS_PROFILE requires EROFS system)
++  endif
++endif
++ifneq ($(strip $(BOARD_VENDORIMAGE_EROFS_PROFILE)),)
++  ifneq ($(words $(BOARD_VENDORIMAGE_EROFS_PROFILE)),1)
++    $(error BOARD_VENDORIMAGE_EROFS_PROFILE must select one supported profile)
++  endif
++  ifeq ($(filter $(BOARD_VENDORIMAGE_EROFS_PROFILE),$(_talkman_erofs_profiles)),)
++    $(error Unsupported BOARD_VENDORIMAGE_EROFS_PROFILE)
++  endif
++  ifneq ($(BOARD_VENDORIMAGE_FILE_SYSTEM_TYPE),erofs)
++    $(error BOARD_VENDORIMAGE_EROFS_PROFILE requires EROFS vendor)
++  endif
++endif
++
+ INTERNAL_USERIMAGES_DEPS := \
+     $(BUILD_IMAGE) \
+     $(MKE2FS_CONF) \
+@@ -1571,6 +1601,12 @@ ifneq ($(filter \
+   ,erofs),)
+ INTERNAL_USERIMAGES_DEPS += $(MKEROFSUSERIMG)
+ endif
++ifneq ($(strip $(BOARD_SYSTEMIMAGE_EROFS_PROFILE) $(BOARD_VENDORIMAGE_EROFS_PROFILE)),)
++INTERNAL_USERIMAGES_DEPS += $(MKEROFSUSERIMG_MODERN) \
++    $(HOST_OUT_EXECUTABLES)/mkfs.erofs.modern \
++    $(HOST_OUT_EXECUTABLES)/fsck.erofs.modern \
++    $(HOST_OUT_EXECUTABLES)/verify_erofs_modern_profile
++endif
+ 
+ ifneq ($(filter \
+     $(BOARD_PRODUCTIMAGE_FILE_SYSTEM_TYPE) \
+@@ -1623,6 +1659,7 @@ $(if $(filter $(2),system),\
+     $(if $(BOARD_SYSTEMIMAGE_PARTITION_SIZE),$(hide) echo "system_size=$(BOARD_SYSTEMIMAGE_PARTITION_SIZE)" >> $(1))
+     $(if $(INTERNAL_SYSTEM_OTHER_PARTITION_SIZE),$(hide) echo "system_other_size=$(INTERNAL_SYSTEM_OTHER_PARTITION_SIZE)" >> $(1))
+     $(if $(BOARD_SYSTEMIMAGE_FILE_SYSTEM_TYPE),$(hide) echo "system_fs_type=$(BOARD_SYSTEMIMAGE_FILE_SYSTEM_TYPE)" >> $(1))
++    $(if $(BOARD_SYSTEMIMAGE_EROFS_PROFILE),$(hide) echo "system_erofs_profile=$(BOARD_SYSTEMIMAGE_EROFS_PROFILE)" >> $(1))
+     $(if $(BOARD_SYSTEMIMAGE_FILE_SYSTEM_COMPRESS),$(hide) echo "system_f2fs_compress=$(BOARD_SYSTEMIMAGE_FILE_SYSTEM_COMPRESS)" >> $(1))
+     $(if $(BOARD_SYSTEMIMAGE_F2FS_SLOAD_COMPRESS_FLAGS),$(hide) echo "system_f2fs_sldc_flags=$(BOARD_SYSTEMIMAGE_F2FS_SLOAD_COMPRESS_FLAGS)" >> $(1))
+     $(if $(BOARD_SYSTEMIMAGE_EXTFS_INODE_COUNT),$(hide) echo "system_extfs_inode_count=$(BOARD_SYSTEMIMAGE_EXTFS_INODE_COUNT)" >> $(1))
+@@ -1658,6 +1695,7 @@ $(if $(filter $(2),cache),\
+ )
+ $(if $(filter $(2),vendor),\
+     $(if $(BOARD_VENDORIMAGE_FILE_SYSTEM_TYPE),$(hide) echo "vendor_fs_type=$(BOARD_VENDORIMAGE_FILE_SYSTEM_TYPE)" >> $(1))
++    $(if $(BOARD_VENDORIMAGE_EROFS_PROFILE),$(hide) echo "vendor_erofs_profile=$(BOARD_VENDORIMAGE_EROFS_PROFILE)" >> $(1))
+     $(if $(BOARD_VENDORIMAGE_FILE_SYSTEM_COMPRESS),$(hide) echo "vendor_f2fs_compress=$(BOARD_VENDORIMAGE_FILE_SYSTEM_COMPRESS)" >> $(1))
+     $(if $(BOARD_VENDORIMAGE_F2FS_SLOAD_COMPRESS_FLAGS),$(hide) echo "vendor_f2fs_sldc_flags=$(BOARD_VENDORIMAGE_F2FS_SLOAD_COMPRESS_FLAGS)" >> $(1))
+     $(if $(BOARD_VENDORIMAGE_EXTFS_INODE_COUNT),$(hide) echo "vendor_extfs_inode_count=$(BOARD_VENDORIMAGE_EXTFS_INODE_COUNT)" >> $(1))
+@@ -4403,6 +4441,14 @@ INTERNAL_OTATOOLS_MODULES := \
+   verity_verifier \
+   zipalign \
+ 
++ifneq ($(strip $(BOARD_SYSTEMIMAGE_EROFS_PROFILE) $(BOARD_VENDORIMAGE_EROFS_PROFILE)),)
++INTERNAL_OTATOOLS_MODULES += \
++  mkfs.erofs.modern \
++  fsck.erofs.modern \
++  verify_erofs_modern_profile \
++  mkerofsimage-modern.sh
++endif
++
+ # Additional tools to unpack and repack the apex file.
+ INTERNAL_OTATOOLS_MODULES += \
+   apexer \
+@@ -5420,11 +5466,16 @@ INTERNAL_OTA_METADATA := $(PRODUCT_OUT)/ota_metadata
+ ifeq ($(TARGET_BUILD_VARIANT),user)
+     $(INTERNAL_OTA_PACKAGE_TARGET): backuptool := false
+ else
++ifneq ($(BOARD_SYSTEMIMAGE_FILE_SYSTEM_TYPE),erofs)
+ ifneq ($(LINEAGE_BUILD),)
+     $(INTERNAL_OTA_PACKAGE_TARGET): backuptool := true
+ else
+     $(INTERNAL_OTA_PACKAGE_TARGET): backuptool := false
+ endif
++else
++    # A read-only system cannot take addon.d files back.
++    $(INTERNAL_OTA_PACKAGE_TARGET): backuptool := false
++endif
+ endif
+ 
+ $(INTERNAL_OTA_PACKAGE_TARGET): KEY_CERT_PAIR := $(DEFAULT_KEY_CERT_PAIR)
+diff --git a/core/config.mk b/core/config.mk
+old mode 100644
+new mode 100755
+index 9f9a564..eb2ece0
+--- a/core/config.mk
++++ b/core/config.mk
+@@ -562,6 +562,9 @@ FS_GET_STATS := $(HOST_OUT_EXECUTABLES)/fs_get_stats$(HOST_EXECUTABLE_SUFFIX)
+ MKEXTUSERIMG := $(HOST_OUT_EXECUTABLES)/mkuserimg_mke2fs
+ MKE2FS_CONF := system/extras/ext4_utils/mke2fs.conf
+ MKEROFSUSERIMG := $(HOST_OUT_EXECUTABLES)/mkerofsimage.sh
++ifeq ($(HOST_OS),linux)
++MKEROFSUSERIMG_MODERN := $(HOST_OUT_EXECUTABLES)/mkerofsimage-modern.sh
++endif
+ MKSQUASHFSUSERIMG := $(HOST_OUT_EXECUTABLES)/mksquashfsimage.sh
+ MKF2FSUSERIMG := $(HOST_OUT_EXECUTABLES)/mkf2fsuserimg.sh
+ SIMG2IMG := $(HOST_OUT_EXECUTABLES)/simg2img$(HOST_EXECUTABLE_SUFFIX)
+diff --git a/tools/releasetools/add_img_to_target_files.py b/tools/releasetools/add_img_to_target_files.py
+old mode 100644
+new mode 100755
+index babfc7d..7e2f8d7
+--- a/tools/releasetools/add_img_to_target_files.py
++++ b/tools/releasetools/add_img_to_target_files.py
+@@ -403,6 +403,15 @@ def CreateImage(input_dir, info_dict, what, output_file, block_list=None):
+   image_props = build_image.ImagePropFromGlobalDict(info_dict, what)
+   image_props["timestamp"] = FIXED_FILE_TIMESTAMP
+ 
++  if image_props.get("fs_type", "").startswith("erofs") and block_list:
++    if info_dict.get("ab_update") == "true":
++      raise common.ExternalError("Full-block EROFS requires a non-A/B build")
++    if not common.IsExplicitErofsPartition(what, info_dict):
++      raise common.ExternalError("EROFS requires explicit partition type: " + what)
++    if os.path.exists(block_list.name):
++      raise common.ExternalError("Unexpected existing EROFS block map: " + what)
++    block_list = None
++
+   if what == "system":
+     fs_config_prefix = ""
+   else:
+diff --git a/tools/releasetools/build_image.py b/tools/releasetools/build_image.py
+index 5099ecc..b3ef665 100755
+--- a/tools/releasetools/build_image.py
++++ b/tools/releasetools/build_image.py
+@@ -251,6 +251,26 @@ def BuildImageMkfs(in_dir, prop_dict, out_file, target_out, fs_config):
+   """
+   build_command = []
+   fs_type = prop_dict.get("fs_type", "")
++  erofs_profile = prop_dict.get("erofs_profile")
++  if erofs_profile is not None:
++    # Either complete verity with FEC, or (plain LZ4 only) no verity at all.
++    if prop_dict.get("verity") == "true":
++      verity_ok = (prop_dict.get("verity_fec") == "true" and
++                   "verity_disable" not in prop_dict and
++                   bool(prop_dict.get("verity_block_device")))
++    else:
++      verity_ok = erofs_profile == "modern-lz4hc-4k"
++    if (erofs_profile not in ("modern-lz4hc-4k", "modern-deflate-4k",
++                              "modern-microlzma-4k", "modern-zstd-4k") or
++        fs_type != "erofs" or # SetUpInDirAndFsConfig() turns "system" into "/".
++        prop_dict.get("mount_point") not in ("/", "vendor") or
++        prop_dict.get("use_dynamic_partition_size") == "true" or
++        prop_dict.get("system_root_image") == "true" or
++        prop_dict.get("avb_enable") == "true" or
++        not verity_ok or not prop_dict.get("partition_size") or
++        prop_dict.get("erofs_sparse_flag") != "-s" or
++        not (fs_config or target_out) or not prop_dict.get("selinux_fc")):
++      raise BuildImageError("Unsupported or incomplete verified modern EROFS profile")
+   run_e2fsck = False
+   needs_projid = prop_dict.get("needs_projid", 0)
+   needs_casefold = prop_dict.get("needs_casefold", 0)
+@@ -301,8 +321,11 @@ def BuildImageMkfs(in_dir, prop_dict, out_file, target_out, fs_config):
+     if "selinux_fc" in prop_dict:
+       build_command.append(prop_dict["selinux_fc"])
+   elif fs_type.startswith("erofs"):
+-    build_command = ["mkerofsimage.sh"]
++    build_command = ["mkerofsimage-modern.sh" if erofs_profile else "mkerofsimage.sh"]
+     build_command.extend([in_dir, out_file])
++    if erofs_profile:
++      build_command.extend(["--profile", erofs_profile,
++                            "--max-image-size", str(prop_dict["image_size"])])
+     if "erofs_sparse_flag" in prop_dict:
+       build_command.extend([prop_dict["erofs_sparse_flag"]])
+     build_command.extend(["-m", prop_dict["mount_point"]])
+@@ -316,6 +339,8 @@ def BuildImageMkfs(in_dir, prop_dict, out_file, target_out, fs_config):
+       build_command.extend(["-T", str(prop_dict["timestamp"])])
+     if "uuid" in prop_dict:
+       build_command.extend(["-U", prop_dict["uuid"]])
++    if erofs_profile and "block_list" in prop_dict:
++      build_command.extend(["-B", prop_dict["block_list"]])
+   elif fs_type.startswith("squash"):
+     build_command = ["mksquashfsimage.sh"]
+     build_command.extend([in_dir, out_file])
+@@ -619,6 +644,7 @@ def ImagePropFromGlobalDict(glob_dict, mount_point):
+     # Copy the generic system fs type first, override with specific one if
+     # available.
+     copy_prop("system_fs_type", "fs_type")
++    copy_prop("system_erofs_profile", "erofs_profile")
+     copy_prop("system_headroom", "partition_headroom")
+     copy_prop("system_size", "partition_size")
+     if not copy_prop("system_journal_size", "journal_size"):
+@@ -641,6 +667,8 @@ def ImagePropFromGlobalDict(glob_dict, mount_point):
+     copy_prop("system_reserved_size", "partition_reserved_size")
+     copy_prop("system_selinux_fc", "selinux_fc")
+   elif mount_point == "system_other":
++    if "system_erofs_profile" in glob_dict:
++      raise BuildImageError("Modern EROFS profile is limited to static non-A/B partitions")
+     # We inherit the selinux policies of /system since we contain some of its
+     # files.
+     copy_prop("avb_system_other_hashtree_enable", "avb_hashtree_enable")
+@@ -689,6 +717,7 @@ def ImagePropFromGlobalDict(glob_dict, mount_point):
+     copy_prop("avb_vendor_algorithm", "avb_algorithm")
+     copy_prop("avb_vendor_salt", "avb_salt")
+     copy_prop("vendor_fs_type", "fs_type")
++    copy_prop("vendor_erofs_profile", "erofs_profile")
+     copy_prop("vendor_size", "partition_size")
+     if not copy_prop("vendor_journal_size", "journal_size"):
+       d["journal_size"] = "0"
+diff --git a/tools/releasetools/common.py b/tools/releasetools/common.py
+old mode 100644
+new mode 100755
+index 89ad247..e0924cf
+--- a/tools/releasetools/common.py
++++ b/tools/releasetools/common.py
+@@ -1998,6 +1998,39 @@ def UnzipTemp(filename, pattern=None):
+   return tmp
+ 
+ 
++def IsExplicitErofsPartition(which, info_dict):
++  """Use the partition's recorded filesystem type, never the global default."""
++  fs_type = info_dict.get(which + "_fs_type")
++  fstab = info_dict.get("fstab") or {}
++  mount = fstab.get("/" + which)
++  if fs_type == "erofs":
++    if mount is not None and mount.fs_type != "erofs":
++      raise ExternalError("EROFS image and recovery fstab disagree for " + which)
++    return True
++  if (mount is not None and mount.fs_type == "erofs") or (
++      fs_type is None and info_dict.get("fs_type") == "erofs"):
++    raise ExternalError("Missing explicit EROFS partition type for " + which)
++  return False
++
++
++def GetErofsFullBlockImage(which, tmpdir):
++  """Read all blocks of the final image, including existing verity metadata."""
++  path = os.path.join(tmpdir, "IMAGES", which + ".img")
++  if os.path.exists(os.path.join(tmpdir, "IMAGES", which + ".map")):
++    raise ExternalError("Unexpected block map for full-block EROFS " + which)
++  with open(path, "rb") as image_file:
++    sparse = image_file.read(4) == b"\x3a\xff\x26\xed"
++  if sparse:
++    raw_path = MakeTempFile(prefix="erofs-full-", suffix=".img")
++    RunAndCheckOutput(["simg2img", path, raw_path])
++    path = raw_path
++  with open(path, "rb") as image_file:
++    image_file.seek(1024)
++    if image_file.read(4) != b"\xe2\xe1\xf5\xe0":
++      raise ExternalError("Expected an EROFS image for " + which)
++  return images.FileImage(path)
++
++
+ def GetUserImage(which, tmpdir, input_zip,
+                  info_dict=None,
+                  allow_shared_blocks=None,
+@@ -2029,6 +2062,11 @@ def GetUserImage(which, tmpdir, input_zip,
+   if info_dict is None:
+     info_dict = LoadInfoDict(input_zip)
+ 
++  if IsExplicitErofsPartition(which, info_dict):
++    if not reset_file_map or hashtree_info_generator is not None:
++      raise ExternalError("EROFS only supports full-block OTA: " + which)
++    return GetErofsFullBlockImage(which, tmpdir)
++
+   is_sparse = info_dict.get("extfs_sparse_flag")
+ 
+   # When target uses 'BOARD_EXT4_SHARE_DUP_BLOCKS := true', images may contain
+@@ -3374,7 +3412,8 @@ PARTITION_TYPES = {
+     "ext4": "EMMC",
+     "emmc": "EMMC",
+     "f2fs": "EMMC",
+-    "squashfs": "EMMC"
++    "squashfs": "EMMC",
++    "erofs": "EMMC"
+ }
+ 
+ 
+diff --git a/tools/releasetools/non_ab_ota.py b/tools/releasetools/non_ab_ota.py
+old mode 100644
+new mode 100755
+index b517677..c3ac1ee
+--- a/tools/releasetools/non_ab_ota.py
++++ b/tools/releasetools/non_ab_ota.py
+@@ -32,6 +32,9 @@ def GetBlockDifferences(target_zip, source_zip, target_info, source_info,
+   """Returns a ordered dict of block differences with partition name as key."""
+ 
+   def GetIncrementalBlockDifferenceForPartition(name):
++    if (common.IsExplicitErofsPartition(name, source_info) or
++        common.IsExplicitErofsPartition(name, target_info)):
++      raise common.ExternalError("EROFS requires a full OTA: " + name)
+     if not HasPartition(source_zip, name):
+       raise RuntimeError(
+           "can't generate incremental that adds {}".format(name))
+diff --git a/tools/releasetools/ota_from_target_files.py b/tools/releasetools/ota_from_target_files.py
+index 56b784d..bc15e81 100755
+--- a/tools/releasetools/ota_from_target_files.py
++++ b/tools/releasetools/ota_from_target_files.py
+@@ -1298,7 +1298,8 @@ def main(argv):
+     elif o == "--vabc_downgrade":
+       OPTIONS.vabc_downgrade = True
+     elif o == "--backup":
+-      OPTIONS.backuptool = True
++      # The build system always passes --backup=true or --backup=false.
++      OPTIONS.backuptool = a.lower() != "false"
+     else:
+       return False
+     return True
+-- 
+2.56.1
+

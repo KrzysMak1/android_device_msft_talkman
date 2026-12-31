@@ -1,0 +1,23 @@
+# Opt-in experiment: system/vendor erofs, userdata f2fs. Selected by rootdir/zram-fstab.mk.
+# Android recovery.fstab — talkman LOS 18.1
+#<src>                                         <mnt_point>  <type>  <mnt_flags and options>  <fs_mgr_flags>
+#
+# GPT names: installer partition.sh androidPartitions only.
+# /firmware = GPT modem VFAT (MBA/MPSS image/). Do not overlay /vendor/firmware.
+# /vendor = ext4. /persist = ext4 (wlan_mac.bin).
+# No bullhead sbl1/tz/rpm/hyp/pmic/imgdata/keymaster. No zram. No microSD.
+# USB-OTG: same dwc3 xhci sysfs path as fstab.talkman / twrp.fstab USB storage.
+
+/dev/block/platform/soc.0/f9824900.sdhci/by-name/system       /system         erofs   ro                                                              wait
+/dev/block/platform/soc.0/f9824900.sdhci/by-name/vendor       /vendor         erofs   ro                                                              wait
+/dev/block/platform/soc.0/f9824900.sdhci/by-name/userdata     /data           f2fs    noatime,nosuid,nodev,discard                                    wait,check,encryptable=footer
+/dev/block/platform/soc.0/f9824900.sdhci/by-name/cache        /cache          ext4    noatime,nosuid,nodev,barrier=1,data=ordered,nomblk_io_submit,noauto_da_alloc wait,check
+/dev/block/platform/soc.0/f9824900.sdhci/by-name/persist      /persist        ext4    noatime,nosuid,nodev,barrier=1,data=ordered,nodelalloc,nomblk_io_submit wait,notrim
+/dev/block/platform/soc.0/f9824900.sdhci/by-name/modem        /firmware       vfat    ro,shortname=lower,uid=1000,gid=1000,dmask=227,fmask=337,context=u:object_r:firmware_file:s0        wait
+/dev/block/platform/soc.0/f9824900.sdhci/by-name/boot         /boot           emmc    defaults                                                        defaults
+/dev/block/platform/soc.0/f9824900.sdhci/by-name/recovery     /recovery       emmc    defaults                                                        defaults
+/dev/block/platform/soc.0/f9824900.sdhci/by-name/misc         /misc           emmc    defaults                                                        defaults
+/dev/block/platform/soc.0/f9824900.sdhci/by-name/modem        /radio          emmc    defaults                                                        defaults
+/dev/block/platform/soc.0/f9824900.sdhci/by-name/aboot        /aboot          emmc    defaults                                                        defaults
+/dev/block/platform/soc.0/f9824900.sdhci/by-name/persistent   /persistent     emmc    defaults                                                        defaults
+/devices/soc.0/f9200000.ssusb/f9200000.dwc3/xhci-hcd.0.auto/usb*    /usb-otg   auto    defaults                                                        recoveryonly

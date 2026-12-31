@@ -1,6 +1,7 @@
 # project  lineage-19.1 commit the series was made on  commit date
 bionic a89c3af2a973f626d6f978dc429120d57010c244 2026-09-19
 build/make ec4184bcd771e59d3d108115507587444697be38 2025-03-06
+external/erofs-utils b4b786ca611bc01daeab3a9e40db03885840ee20 2021-05-12
 frameworks/av 2249502baca0d418758e1f3d976e7ba97a5b92e6 2026-11-15
 frameworks/base 3676eb651a39b95dda31807c3af644fedc9fe7ce 2026-11-18
 frameworks/opt/net/ims af94eeb0a2e2d2835281f7e9d31a684e8d50d781 2021-11-25
