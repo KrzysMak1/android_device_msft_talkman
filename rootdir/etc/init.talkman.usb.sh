@@ -1,4 +1,5 @@
 #!/vendor/bin/sh
+export PATH=/vendor/bin:$PATH
 # Talkman USB: CAF 3.10 g_android only. No USB_CONFIGFS, no PD sink.
 # Schematic TYPE_C + HD3SS460 SS mux + USB_VBUS. Kernel mmo-usbc holds
 # POL=0 AMSEL=0 EN=1 VBUS=0 (USB, not DP, not OTG source).

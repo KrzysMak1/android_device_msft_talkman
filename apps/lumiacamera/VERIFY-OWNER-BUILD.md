@@ -2,7 +2,7 @@
 
 Both device builds install a pre-signed APK from this directory. They do
 **not** build or automatically update the separate application source
-repository. The current checked-in artifact is 9668. Updating the source
+repository. The current checked-in artifact is 9678. Updating the source
 alone will not update the application in the ROM.
 
 For the current 9671 source review, the exact application base is commit

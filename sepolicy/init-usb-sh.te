@@ -1,1 +1,18 @@
 type init-usb-sh_exec, exec_type, file_type, vendor_file_type;
+
+type init-usb-sh, domain;
+init_daemon_domain(init-usb-sh)
+
+allow init-usb-sh vendor_shell_exec:file rx_file_perms;
+allow init-usb-sh vendor_toolbox_exec:file rx_file_perms;
+allow init-usb-sh vendor_file:dir r_dir_perms;
+
+allow init-usb-sh { sysfs_usb sysfs_android_usb sysfs_ice5lp2k sysfs_hd3ss460 }:dir r_dir_perms;
+allow init-usb-sh { sysfs_usb sysfs_android_usb sysfs_ice5lp2k sysfs_hd3ss460 }:lnk_file r_file_perms;
+allow init-usb-sh { sysfs_usb sysfs_android_usb }:file rw_file_perms;
+allow init-usb-sh { sysfs_ice5lp2k sysfs_hd3ss460 }:file r_file_perms;
+allow init-usb-sh self:capability dac_override;
+get_prop(init-usb-sh, serialno_prop)
+set_prop(init-usb-sh, usb_control_prop)
+# persist.sys.usb.*
+set_prop(init-usb-sh, system_prop)

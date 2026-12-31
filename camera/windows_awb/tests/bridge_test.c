@@ -71,6 +71,17 @@ int run_ae(struct talkman_aec_request *q,struct talkman_aec_reply *r,
 #else
 int __system_property_set(const char *,const char *);
 #include "../windows_awb_bridge.c"
+void check_streams(void){
+ static struct awb_port s;
+ uint32_t preview[]={0x10001,1},video[]={0x10002,4},still[]={0x10003,3};
+ assert(video_action(&s,*preview,preview,1)==1);
+ assert(video_action(&s,*video,video,1)==3);
+ assert(video_action(&s,*video,video,1)==3);
+ assert(video_action(&s,*still,still,1)==3);
+ assert(video_action(&s,*still,NULL,0)==3);
+ assert(video_action(&s,*video,NULL,0)==1);
+ assert(video_action(&s,*preview,NULL,0)==2);
+}
 static struct connection c={.fd=-1};
 void stop_wb(void){close_math(&c);}
 int run_wb(struct talkman_awb_request *q,struct talkman_awb_reply *r,

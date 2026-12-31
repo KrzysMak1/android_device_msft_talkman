@@ -3,8 +3,8 @@
 #include "../windows_awb/awb_protocol.h"
 #include "../sensors/imx230_long_exposure/gain_snapshot.h"
 #define TALKMAN_AEC_MAGIC 0x31454157u
-#define TALKMAN_AEC_VERSION 1u
-#define TALKMAN_AEC_FACE_VERSION 2u
+#define TALKMAN_AEC_VERSION 4u
+#define TALKMAN_AEC_FACE_VERSION 5u
 /* Actual current mode/driver limits, not inferred from cropped dimensions.
  * ISO in the original controller uses its named DCC base80/110. Native ISO
  * conversion is performed only at the Android adapter boundary. */
@@ -17,8 +17,9 @@ struct talkman_aec_request {
  uint64_t epoch,start_us,queued_us;
  struct talkman_aec_limits limits;
  int32_t ev_sixths;
- uint32_t locked;
- /* Version 2 uses these eight bytes for four LE uint16 BG pixel edges. */
+ /* NOT 1:1 with Windows. Split the old lock word without moving the grid. */
+ uint8_t locked,video,winlock,awb_locked;
+ /* Face requests use these eight bytes for four LE uint16 BG pixel edges. */
  uint32_t reserved[2];
  struct talkman_exposure_program program;
  struct talkman_awb_request statistics;
@@ -54,6 +55,6 @@ static inline int talkman_aec_tone_unpack(uint32_t reserved,int32_t *out_index){
  return 1;
 }
 _Static_assert(sizeof(struct talkman_aec_limits)==48,"AEC actual limits v1");
-_Static_assert(sizeof(struct talkman_aec_request)==128760,"AEC request v1");
+_Static_assert(sizeof(struct talkman_aec_request)==128760,"AEC request v4/5");
 _Static_assert(sizeof(struct talkman_aec_reply)==280,"AEC reply v1");
 #endif

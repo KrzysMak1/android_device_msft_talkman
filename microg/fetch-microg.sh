@@ -7,9 +7,9 @@
 # Usage (from anywhere): device/msft/talkman/microg/fetch-microg.sh
 set -eu
 
-VERSION="v0.3.18.252432"
-FILE="com.google.android.gms-252432036.apk"
-SHA256="1094fa60ace2367ac52bd08d1bd4f33fa8144ba930e355121b28234b8ebbf382"
+VERSION="v0.3.19.252432"
+FILE="com.google.android.gms-252432038.apk"
+SHA256="9538d04e2a9dec0d4bc6bf1fdc6f10fa1d538633b5c2bef828f4225ab3fe2390"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 OUT="$HERE/prebuilt/GmsCore.apk"
 

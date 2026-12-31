@@ -23,6 +23,7 @@
 #include "applied_wb.h"
 #include "startup_wb.h"
 #include "../windows_aec/front_start.h"
+#include "../windows_aec/frame_limit.h"
 #include "../windows_aec/rear_start.h"
 #include "../windows_lsc/lsc_live_pair.h"
 #include "../windows_gamma/gamma_snapshot.h"
@@ -52,6 +53,8 @@ static int kelvin_full_query(int,const struct talkman_awb_request *,struct talkm
 #include "camera_cpu.h"
 struct awb_port {
  struct talkman_cpu_port cpu;
+ int win_video;
+ struct talkman_cpu_port streams,encoders;
  void *port,*awb_object;kelvin_fn *kelvin_slot;int profile,active;uint32_t session,sequence,last_frame,lines;
  uint64_t start,aec_time,result_time,applied_time,lock_applied_time;float seconds,requested_gain;
  int queued_flash,flash_window,flash_result;
@@ -176,7 +179,7 @@ static int (*ae_gamma_latest)(unsigned,uint64_t,uint32_t,uint64_t,struct talkman
 static int gamma_enabled(void){char v[PROP_VALUE_MAX]={0};__system_property_get("persist.camera.talkman.wingamma",v);return v[0]=='1'&&!v[1];}
 static void (*ae_stream)(unsigned,uint64_t,uint32_t,unsigned);
 static void (*ae_manual)(unsigned,uint64_t,int);
-static void (*ae_submit)(unsigned,uint64_t,uint32_t,int,const struct talkman_exposure_program *,const void *,const void *);
+static void (*ae_submit)(unsigned,uint64_t,uint32_t,int,int,const struct talkman_exposure_program *,const void *,const void *);
 static int (*ae_face_edges)(unsigned,uint64_t,uint32_t,const struct talkman_awb_grid *,uint64_t,uint16_t *);
 static pthread_once_t ae_once=PTHREAD_ONCE_INIT;
 static void ae_resolve(void){
@@ -184,7 +187,7 @@ static void ae_resolve(void){
  ae_face_edges=dlsym(h,"talkman_windows_aec_face_edges_v1");
  ae_gamma_latest=dlsym(h,"talkman_windows_aec_gamma_latest_v1");
  ae_gamma=dlsym(h,"talkman_windows_aec_gamma_state_v1");ae_mode=dlsym(h,"talkman_windows_aec_mode_v1");ae_stream=dlsym(h,"talkman_windows_aec_stream_v1");
- ae_manual=dlsym(h,"talkman_windows_aec_manual_v1");ae_submit=dlsym(h,"talkman_windows_aec_submit_v1");
+ ae_manual=dlsym(h,"talkman_windows_aec_manual_v1");ae_submit=dlsym(h,"talkman_windows_aec_submit_v2");
  dlclose(h);
 }
 static void disconnect(struct awb_port *s){s->epoch=++next_epoch;s->pending=0;s->history_count=s->history_cursor=0;s->gamma_time=0;s->queued_gamma=0;pthread_cond_signal(&ready);}
@@ -576,6 +579,14 @@ static void begin_transition(struct awb_port *s){
  s->transition_time=0;
  if(!s->locked&&!s->flash&&s->applied_time&&now>=s->applied_time&&now-s->applied_time<=250000u&&s->applied.frame){s->transition=s->applied;s->transition_time=now;}
 }
+/* NOT 1:1 with Windows. A still stream can come and go while both the
+ * viewfinder and encoder remain active. STREAMOFF may lack stream_info. */
+static unsigned video_action(struct awb_port *s,uint32_t id,const void *info,int on){
+ talkman_cpu_event(&s->streams,id,on);
+ if(!on||talkman_aec_stream_action(id,info)==TALKMAN_AEC_VIDEO_ON)
+  talkman_cpu_event(&s->encoders,id,on);
+ return s->encoders.count?TALKMAN_AEC_VIDEO_ON:s->streams.count?1:2;
+}
 static int observe_3a(void *port,void *event){
  event_fn original=__atomic_load_n(&native_event,__ATOMIC_ACQUIRE);if(!event)return original?original(port,event):0;
  pthread_once(&ae_once,ae_resolve);
@@ -587,15 +598,27 @@ static int observe_3a(void *port,void *event){
    clear_stream(s);uint32_t id=word(data,0),w=word(data,4),h=word(data,8);s->profile=-1;s->session=word(event,4)&0xffff0000u;s->start=now_us();s->reports=s->controls=s->applications=s->unavailable=s->timing_reports=s->ae_control_count=0;
    if(id==0&&w==5344&&(h==3744||h==3008||h==4016))s->profile=0;
    if(id==1&&((w==1296&&(h==972||h==728))||(w==2592&&(h==1944||h==1456))))s->profile=1;
+   s->win_video=0;
    if(s->profile>=0){
+    char value[PROP_VALUE_MAX]={0};
+    s->win_video=__system_property_get(TALKMAN_AEC_VIDEO_PROP,value)==1&&value[0]=='1';
+    s->streams.count=s->encoders.count=0;
     s->startup_wb=talkman_legacy_start(s->profile);
     if(ae_stream)ae_stream(s->profile,s->start,s->session,0);
    }
    LOG("ORIGINAL_AWB_SESSION profile=%d sensor=%u dimensions=%ux%u session=%u",s->profile,id,w,h,s->session);
   }
   if(s->session==(word(event,4)&0xffff0000u)){
-   if(kind==1&&direction==1&&type==1){s->active=1;if(ae_stream&&s->profile>=0)ae_stream(s->profile,s->start,s->session,1);}
-   if(kind==1&&direction==1&&type==2)clear_stream(s);
+   if(!s->win_video&&kind==1&&direction==1&&type==1){
+    s->active=1;
+    if(ae_stream&&s->profile>=0){
+     char value[PROP_VALUE_MAX]={0};
+     unsigned action=__system_property_get(TALKMAN_AEC_FRAME_PROP,value)==1&&value[0]=='1'?
+         talkman_aec_stream_action(word(event,4),data):1;
+     ae_stream(s->profile,s->start,s->session,action);
+    }
+   }
+   if(!s->win_video&&kind==1&&direction==1&&type==2)clear_stream(s);
    if(kind==1&&direction==1&&type==5)ae_control(s,data);
    /* Actual MCT/Q3A/AWB container, verified by native control handlers and
     * public Camera2 AUTO/LOCK/UNLOCK/DAYLIGHT transitions. AWB op2=mode,
@@ -653,7 +676,7 @@ static int observe_3a(void *port,void *event){
       const void *bg=(const void *)(uintptr_t)word(header,0xa0),*hist=(const void *)(uintptr_t)word(header,0xdc);
       struct talkman_gain_snapshot gain;struct talkman_exposure_program program;
       if(bg&&hist&&!word(bg,0x3cc24)&&!snapshot(s->profile,s->start,now_us(),&gain,&program,word(header,8),s->session)&&program.version==2)
-       ae_submit(s->profile,s->start,word(header,8),s->wb_mode==0?0:selected_windows_mode(s),&program,bg,hist);
+       ae_submit(s->profile,s->start,word(header,8),s->wb_mode==0?0:selected_windows_mode(s),s->locked,&program,bg,hist);
      }
      int status=selected?enqueue(s,header,now_us()):0;if(status&&s->unavailable++<3)LOG("ORIGINAL_AWB_INPUT_UNAVAILABLE profile=%d reason=%d",s->profile,status);
     }
@@ -703,12 +726,34 @@ static int observe_3a(void *port,void *event){
 static int observe(void *port,void *event){
  if(!event||word(event,0)!=1||word(event,8)!=1)return observe_3a(port,event);
  uint32_t type=word(event,12),identity=word(event,4);
+ uint32_t info[2]={0};
+ uint64_t start=0;
+ if(type==1||type==2){
+  pthread_mutex_lock(&guard);
+  for(unsigned i=0;i<8;i++){
+   const struct awb_port *s=ports+i;
+   if(s->port==port&&s->win_video&&s->session==(identity&0xffff0000u)){
+    start=s->start;
+    if(type==1&&word(event,20))memcpy(info,(const void *)(uintptr_t)word(event,20),sizeof(info));
+    break;
+   }
+  }
+  pthread_mutex_unlock(&guard);
+ }
  int result=observe_3a(port,event);
  if((type==1&&result)||type==2){
   pthread_mutex_lock(&guard);
   for(unsigned i=0;i<8;i++){
    struct awb_port *s=ports+i;
    if(s->port!=port)continue;
+   if(start&&start==s->start&&s->win_video){
+    unsigned action=video_action(s,identity,info,type==1);
+    if(action==2)clear_stream(s);
+    else{
+     s->active=1;
+     if(ae_stream&&s->profile>=0)ae_stream(s->profile,s->start,s->session,action);
+    }
+   }
    talkman_cpu_event(&s->cpu,identity,type==1);
    update_cpu_streams();
    break;

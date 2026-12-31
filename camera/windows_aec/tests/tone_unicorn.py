@@ -19,7 +19,7 @@ for front in (0, 1):
         rows = [0, 70, 120, 180, 240, 300, 360, 393] * 2
         for n, row in enumerate(rows):
             level = (1, 25, 50, 90, 150, 200, 230, 15)[n % 8]
-            packed = h.call('drv_tone', n+10, level, row, 1+n%2)
+            packed = h.call('drv_tone', n+10, level, row, 4+n%2)
             assert packed & 0x80000000, (front, n, hex(packed))
             qc = h.call('drv_shadow')
             assert h.r32(qc + 0x7a4) == row
@@ -32,6 +32,6 @@ for front in (0, 1):
             cases += 1
         for mode in ('', '1', '22'):
             h.props[key] = mode
-            packed = h.call('drv_tone', 30, 50, 180, 1)
+            packed = h.call('drv_tone', 30, 50, 180, 4)
             assert bool(packed) == (mode == '1' and not front)
 print(f'Unicorn 0x64054c: {cases} worker vs direct cases, 0 differences; 6 legacy gates OK')

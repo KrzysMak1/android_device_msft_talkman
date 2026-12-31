@@ -61,7 +61,10 @@ BOARD_RAMDISK_OFFSET     := 0x02000000
 BOARD_KERNEL_CMDLINE := console=ttyHSL0,115200,n8 androidboot.hardware=talkman boot_cpus=0-5
 BOARD_KERNEL_CMDLINE += lpm_levels.sleep_disabled=1 msm_poweroff.download_mode=0
 BOARD_KERNEL_CMDLINE += loop.max_part=7 androidboot.boot_devices=soc.0/f9824900.sdhci
+# TALKMAN_SELINUX_ENFORCING=true: enforcing from the first boot. Off by default.
+ifneq ($(TALKMAN_SELINUX_ENFORCING),true)
 BOARD_KERNEL_CMDLINE += androidboot.selinux=permissive
+endif
 # CAF 3.10 g_android. init maps androidboot.usbconfigfs → sys.usb.configfs.
 # Force 0 so LOS init.usb.configfs.rc does not take the gadget.
 BOARD_KERNEL_CMDLINE += androidboot.usbconfigfs=0

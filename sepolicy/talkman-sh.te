@@ -24,3 +24,6 @@ allow talkman-sh vendor_toolbox_exec:file rx_file_perms;
 
 # /system/etc/qcril.db seed + /system/bin/sqlite3 integrity_check.
 allow talkman-sh system_file:file { getattr open read execute execute_no_trans };
+
+allow talkman-sh system_file:file { ioctl lock };
+allow talkman-sh vendor_file:dir r_dir_perms;

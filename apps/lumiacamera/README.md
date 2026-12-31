@@ -1,10 +1,10 @@
-Aparat Lumia 9668, Open Camera 1.56.2 fork, GPLv3+.
-Version 1.56.2-lumia.52-re16-w12, package org.lineageos.lumiacamera, signed with
+Aparat Lumia 9678, Open Camera 1.56.2 fork, GPLv3+.
+Version 1.56.2-lumia.58-re16-x11, package org.lineageos.lumiacamera, signed with
 the maintainer's own certificate. No signing secrets are included in this device
 tree.
 
 AparatLumia.apk SHA-256:
-fbf66d1338880a2298e9da1c7d0aa27e9b4fc13d9a75b62d0c3a46ff620db982
+0a19b7a43c81e84ca65f081280caf0ffd5b85bc922d8866d1d6f520e9becbf30
 
 The APK is built from the public sources only and contains no Microsoft
 resources. The Windows camera assets (fonts, sounds, icons) are not inside it:

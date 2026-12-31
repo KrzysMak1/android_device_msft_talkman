@@ -18,20 +18,18 @@
 #include "front_face.h"
 
 #define TALKMAN_NATIVE_AEC_ROI_RECT 58u
-#define TALKMAN_AEC_TOUCH_VERSION 3u
+#define TALKMAN_AEC_TOUCH_VERSION 6u
 #define TALKMAN_TOUCH_LIMIT 16384
 #define TALKMAN_TOUCH_PROP "persist.vendor.camera.talkman.re16.touchae"
 #define TALKMAN_TOUCH_FACE3A_PROP "persist.debug.lumia.face3a"
 
-/* Version 3: the unchanged request followed by the BG pixel edges of the touch
- * region. reserved[] keeps the face edges of version 2, or zero without a face.
- * Without a touch region the bridge sends version 1/2 exactly as before. */
+/* Version 6 appends touch edges to the v4/5 request, preserving face edges. */
 struct talkman_aec_touch_request {
  struct talkman_aec_request base;
  uint16_t edges[4];
 };
-_Static_assert(sizeof(struct talkman_aec_touch_request)==128768,"AEC request v3");
-_Static_assert(__builtin_offsetof(struct talkman_aec_touch_request,edges)==128760,"AEC request v3 extension");
+_Static_assert(sizeof(struct talkman_aec_touch_request)==128768,"AEC request v6");
+_Static_assert(__builtin_offsetof(struct talkman_aec_touch_request,edges)==128760,"AEC request v6 extension");
 
 /* Both actual property reads must return exactly the documented value. The
  * application caches face3a when the camera controller is created; this gate

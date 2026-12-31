@@ -22,7 +22,7 @@ working tree, apart from four comments that named private note files.
 
 | Project | Patches | Purpose |
 |---|---|---|
-| `frameworks/base` | 12 | native HAL1 `Camera.openLegacy`; DNG vendor-tag colour profile; app freezer on cgroup v1 (kernel 3.10); Lumia colour profile, Windows colour pipeline (DSPP) + PCC path + Extra dim fix; zygote waits for a memory card used as internal storage; camera key; microG signature spoofing on user builds; optional thermal HAL; opt-in Windows brightness; Glance with the Windows timeout and the real battery level |
+| `frameworks/base` | 13 | native HAL1 `Camera.openLegacy`; DNG vendor-tag colour profile; app freezer on cgroup v1 (kernel 3.10); Lumia colour profile, Windows colour pipeline (DSPP) + PCC path + Extra dim fix; zygote waits for a memory card used as internal storage; camera key; microG signature spoofing on user builds; optional thermal HAL; opt-in Windows brightness; Glance with the Windows timeout and the real battery level; optional Glance exit without the wake animation |
 | `frameworks/av` | 2 | native HAL1 client for `connectLegacy()` (cameraserver, 32-bit); optional AVC level preset |
 | `frameworks/opt/telephony`, `frameworks/opt/net/ims` | 1 + 1 | legacy radio HAL data profiles; IMS binder state reset |
 | `hardware/interfaces` | 1 | audio HAL service: check HIDL transport of optional services |

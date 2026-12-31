@@ -8,3 +8,12 @@ r_dir_file({ domain -isolated_app }, sysfs_power_management);
 r_dir_file(domain, sysfs_devices_system_cpu);
 allow domain sysfs_cpu_scaling_min_freq:file r_file_perms;
 allow domain debugfs_kgsl:dir search;
+
+# Vendor code asks for properties that are not set on this device. The lookup
+# then lands on the catch-all context. "Not set" is the right answer.
+dontaudit { domain -coredomain -appdomain } default_prop:file r_file_perms;
+dontaudit { audioserver cameraserver lumia_camera_app } vendor_default_prop:file r_file_perms;
+dontaudit { hal_gnss_default hal_graphics_composer_default } system_prop:file r_file_perms;
+
+# Same readers as for the other init.svc.* properties.
+get_prop(coredomain, vendor_talkman_svc_prop)

@@ -145,3 +145,9 @@ genfscon sysfs /devices/soc.0/f9824900.sdhci/mmc_host/mmc0/mmc0:0001/raw_rpmb_si
 genfscon sysfs /devices/soc.0/msm-bcl-15/power_supply                                       u:object_r:sysfs_batteryinfo:s0
 genfscon sysfs /module/msm_sensor/parameters/talkman_cci_ack_last u:object_r:sysfs_camera:s0
 genfscon sysfs /module/mdss_fb/parameters/hbm_allow               u:object_r:sysfs_mdss_hbm_allow:s0
+
+genfscon sysfs /module/msm_flash/parameters                       u:object_r:sysfs_camera:s0
+genfscon sysfs /module/hill/parameters                            u:object_r:sysfs_camera:s0
+genfscon sysfs /devices/soc.0/qcom,bcl.67/power_supply            u:object_r:sysfs_batteryinfo:s0
+genfscon sysfs /devices/virtual/hwmon                             u:object_r:sysfs_hwmon:s0
+genfscon sysfs /module/mdss_dsi/parameters/lp_exit_order          u:object_r:sysfs_talkman_lp_exit_order:s0

@@ -41,6 +41,7 @@ on property:sys.boot_completed=1
     start talkman-lid-default
 
 service talkman-lid-default /system/bin/sh /vendor/bin/talkman-lid-default.sh
+    seclabel u:r:shell:s0
     class late_start
     user system
     group system input log

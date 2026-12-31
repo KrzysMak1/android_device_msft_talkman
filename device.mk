@@ -624,8 +624,8 @@ endif
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/camera/actuators/talkman-ois.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/talkman-ois.rc
 
-# microG (owner request 25.11.2026): privileged GmsCore + Companion, see microg/README in android-19-port
-$(call inherit-product, $(LOCAL_PATH)/microg/microg.mk)
+# Release variant: file systems, Google services (microG by default) and the matching update list.
+$(call inherit-product, $(LOCAL_PATH)/updater/variant.mk)
 
 # Cached-apps freezer on cgroup v1 + Binder freeze (android-19-port/freezer). Android enables it
 # only when the kernel reports /acct/freezer.killable=1 and BINDER_FREEZE works.

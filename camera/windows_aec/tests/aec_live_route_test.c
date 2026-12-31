@@ -81,8 +81,10 @@ static void *stub_dlsym(void *h, const char *sym)
 }
 static int stub_dlclose(void *h) { (void)h; return 0; }
 
+static struct talkman_aec_timing test_clock;
 int talkman_aec_mode_v1(unsigned profile, uint64_t start, uint64_t now, struct talkman_aec_timing *out)
 {
+    if (test_clock.version) { *out = test_clock; return 0; }
     (void)profile; (void)start; (void)now; (void)out;
     return 1;
 }

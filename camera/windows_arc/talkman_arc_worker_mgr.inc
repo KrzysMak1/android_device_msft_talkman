@@ -244,6 +244,10 @@ static void wmgr_drain_sigchld_pipe(void)
 }
 
 struct persistent_worker_mgr {
+    unsigned config;
+    unsigned next_config, next_camera;
+    int retiring, shutdown_sent;
+    uint64_t shutdown_deadline_ms;
     pid_t pid;
     pid_t stopping_pid;
     uint64_t stop_deadline_ms;
@@ -353,6 +357,7 @@ static void wmgr_wait_pid_exit(pid_t pid, uint64_t deadline_ms, const char *reas
 
 static void wmgr_stop(const char *reason, int wait_exit)
 {
+    g_wmgr.retiring = g_wmgr.shutdown_sent = 0;
     wmgr_reap_children();
     if (g_wmgr.stopping_pid > 0 && wait_exit) {
         wmgr_wait_pid_exit(g_wmgr.stopping_pid, g_wmgr.stop_deadline_ms, reason);
@@ -417,7 +422,62 @@ static void wmgr_stop(const char *reason, int wait_exit)
     wmgr_boost_reset(reason);
 }
 
-static void wmgr_ensure(uint32_t camera, const char *trigger)
+/* NOT 1:1 with Windows. A warm process inherits its options at exec.
+ * Key the listener too: WARM is asynchronous, so a handler must not
+ * connect to the previous listener while the parent is replacing it. */
+static unsigned wmgr_config(int cropped)
+{
+    if (!prop_on(ARC_WINFAST2_PROP)) return 0;
+    return 1u | (prop_on(ARC_PREWARM_PROP)<<1) | (prop_on(ARC_FEEDOPT_PROP)<<2) |
+        (prop_on("persist.vendor.camera.talkman.re16.shottime")<<3) |
+        (prop_on("persist.vendor.camera.talkman.re16.rawfd")<<4) |
+        (prop_on("persist.vendor.camera.talkman.re16.arccache")<<5) |
+        (prop_on("persist.vendor.camera.talkman.re16.arcpbo")<<6) |
+        (prop_on("persist.vendor.camera.talkman.re16.arcreserve")<<7) |
+        (prop_on(ARC_WIN1TO1_PROP)<<8) | (prop_on(ARC_WIN_3A_PROP)<<9) |
+        (!!cropped<<10);
+}
+
+static unsigned wmgr_listener(unsigned camera, unsigned config)
+{
+    return camera + 2u * config;
+}
+
+/* NOT 1:1 with Windows. The worker accepts one connection at a time.
+ * Withdraw the listener before queuing shutdown behind all accepted and
+ * queued jobs. Do not infer idleness from a best-effort boost datagram.
+ * Retry a full backlog on tick. Bound the drain only after successful send. */
+static void wmgr_retire(unsigned camera, unsigned config)
+{
+    g_wmgr.retiring = 1;
+    g_wmgr.next_camera = camera;
+    g_wmgr.next_config = config;
+    if (g_wmgr.shutdown_sent) return;
+
+    int fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+    if (fd < 0) return;
+    struct sockaddr_un a = {.sun_family = AF_UNIX};
+    const char *path = g_wmgr.sock_path;
+    snprintf(a.sun_path, sizeof(a.sun_path), "%s.drain", path);
+    if (!rename(path, a.sun_path)) {
+        struct arc_worker_job j = {.magic = ARC_WORKER_JOB_MAGIC,
+            .version = ARC_WORKER_JOB_VERSION, .flags = ARC_WFLAG_SHUTDOWN};
+        if (!connect(fd, (struct sockaddr *)&a, sizeof(a)) &&
+            send(fd, &j, sizeof(j), MSG_NOSIGNAL | MSG_DONTWAIT) == (ssize_t)sizeof(j)) {
+            g_wmgr.shutdown_sent = 1;
+            /* NOT 1:1 with Windows. Every connected request started before
+             * withdrawal. Allow its full outer budget (30 s job + 5 s),
+             * including a client still sampling temperature after connect. */
+            g_wmgr.shutdown_deadline_ms = now_ms() + ARC_WORKER_REQUEST_MS;
+            unlink(a.sun_path);
+        } else if (rename(a.sun_path, path)) {
+            LOG("RE16_ARC_DRAIN restore failed errno=%d", errno);
+        }
+    }
+    close(fd);
+}
+
+static void wmgr_ensure(uint32_t camera, const char *trigger, unsigned config)
 {
     if (camera > 1 || !prop_on(ARC_WORKER_PROP) || access(ARC_WORKER_EXE, X_OK) != 0)
         return;
@@ -435,12 +495,21 @@ static void wmgr_ensure(uint32_t camera, const char *trigger)
         return;
     }
 
-    if (g_wmgr.pid > 0 && g_wmgr.camera == (int)camera) {
+    if (g_wmgr.retiring) {
+        g_wmgr.next_camera = camera;
+        g_wmgr.next_config = config;
+        return;
+    }
+    if (g_wmgr.pid > 0 && g_wmgr.camera == (int)camera && g_wmgr.config == config) {
         g_wmgr.last_active_ms = now_ms();
         return;
     }
     /* Wait for previous worker to exit completely before spawning a new one
      * so two workers never hold GPU/RAM simultaneously (N5b #9). */
+    if (g_wmgr.pid > 0 && (config || g_wmgr.config)) {
+        wmgr_retire(camera, config);
+        return;
+    }
     if (g_wmgr.pid > 0)
         wmgr_stop("camera-switch", 1);
     if (g_wmgr.stopping_pid > 0) {
@@ -450,7 +519,7 @@ static void wmgr_ensure(uint32_t camera, const char *trigger)
     }
 
     char spath[96];
-    snprintf(spath, sizeof(spath), ARC_WORKER_SOCKET_FMT, camera);
+    snprintf(spath, sizeof(spath), ARC_WORKER_SOCKET_FMT, wmgr_listener(camera, config));
     unlink(spath);
     int lfd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
     if (lfd < 0)
@@ -477,16 +546,16 @@ static void wmgr_ensure(uint32_t camera, const char *trigger)
     const char *factory = camera ? "/vendor/etc/camera/windows-factory-front.bin"
                                  : "/vendor/etc/camera/windows-factory-rear.bin";
 
-    const int warm = prop_on(ARC_PREWARM_PROP);
-    const int w12_shottime = prop_on("persist.vendor.camera.talkman.re16.shottime");
-    const int w12_rawfd = prop_on("persist.vendor.camera.talkman.re16.rawfd");
-    const int w12_arcpbo = prop_on("persist.vendor.camera.talkman.re16.arcpbo");
-    const int w12_arccache = prop_on("persist.vendor.camera.talkman.re16.arccache");
-    const int w12_arcreserve = prop_on("persist.vendor.camera.talkman.re16.arcreserve");
+    const int warm = config ? !!(config & 2) : prop_on(ARC_PREWARM_PROP);
+    const int w12_shottime = config ? config & 8 : prop_on("persist.vendor.camera.talkman.re16.shottime");
+    const int w12_rawfd = config ? config & 16 : prop_on("persist.vendor.camera.talkman.re16.rawfd");
+    const int w12_arcpbo = config ? config & 64 : prop_on("persist.vendor.camera.talkman.re16.arcpbo");
+    const int w12_arccache = config ? config & 32 : prop_on("persist.vendor.camera.talkman.re16.arccache");
+    const int w12_arcreserve = config ? config & 128 : prop_on("persist.vendor.camera.talkman.re16.arcreserve");
     // Two RAW-sized buffers including page rounding. Keep W2 headroom.
     const int reserve_ok = avail_kb >= ARC_WORKER_MIN_AVAIL_MEM_KB + (camera ? 20480u : 79872u);
 
-    const int opt = prop_on(ARC_FEEDOPT_PROP);
+    const int opt = config ? !!(config & 4) : prop_on(ARC_FEEDOPT_PROP);
     pid_t pid = fork();
     if (pid < 0) {
         close(lfd);
@@ -526,6 +595,7 @@ static void wmgr_ensure(uint32_t camera, const char *trigger)
     close(lfd);
     close(rpipe[1]);
     g_wmgr.pid = pid;
+    g_wmgr.config = config;
     g_wmgr.preview_sent = 0;
     g_wmgr.camera = (int)camera;
     g_wmgr.ready = 0;
@@ -575,7 +645,11 @@ static void wmgr_on_lifecycle(const struct arc_lifecycle_msg *msg, pid_t sender_
     uint64_t now = now_ms();
     if (msg->event == ARC_LIFECYCLE_OPEN) {
         g_wmgr.camera_lease_ms[msg->camera] = now;
-        wmgr_ensure(msg->camera, "camera-open");
+        /* OPEN has no geometry. Only a WARM request selects a new crop. */
+        int same = g_wmgr.retiring ? g_wmgr.next_camera == msg->camera :
+            g_wmgr.pid > 0 && g_wmgr.camera == (int)msg->camera;
+        unsigned current = g_wmgr.retiring ? g_wmgr.next_config : g_wmgr.config;
+        wmgr_ensure(msg->camera, "camera-open", wmgr_config(same && (current & (1u<<10))));
     } else if (msg->event == ARC_LIFECYCLE_HEARTBEAT) {
         if (g_wmgr.camera_lease_ms[msg->camera]) {
             wmgr_on_activity(msg->camera);
@@ -583,12 +657,22 @@ static void wmgr_on_lifecycle(const struct arc_lifecycle_msg *msg, pid_t sender_
         }
     } else if (msg->event == ARC_LIFECYCLE_CLOSE) {
         g_wmgr.camera_lease_ms[msg->camera] = 0u;
-        if (g_wmgr.camera == (int)msg->camera)
-            wmgr_stop("camera-close", 0);
-    } else if (msg->event == ARC_LIFECYCLE_WARM) {
+        /* NOT 1:1 with Windows. Closing preview need not kill the saver. */
+        if (g_wmgr.retiring) return;
+        if (g_wmgr.camera == (int)msg->camera &&
+            !(g_wmgr.config && prop_on(ARC_WINFAST2_PROP) &&
+              prop_on("persist.vendor.camera.talkman.re16.arcbackground"))) {
+            if (g_wmgr.config) wmgr_retire(2, 0);
+            else wmgr_stop("camera-close", 0);
+        }
+    } else if (msg->event == ARC_LIFECYCLE_WARM || msg->event == ARC_LIFECYCLE_WARM_CROP) {
+        int cropped = msg->event == ARC_LIFECYCLE_WARM_CROP;
+        unsigned config = wmgr_config(cropped);
+        if (cropped && (!config || sender_uid != geteuid() || sender_pid <= 0))
+            return;
         if (g_wmgr.camera_lease_ms[msg->camera] != 0u)
             g_wmgr.camera_lease_ms[msg->camera] = now;
-        wmgr_ensure(msg->camera, "job-request");
+        wmgr_ensure(msg->camera, "job-request", config);
     } else if (msg->event == ARC_LIFECYCLE_BOOST_ACQ) {
         if (sender_uid != geteuid() || sender_pid <= 0)
             return;
@@ -634,6 +718,7 @@ static void wmgr_on_ready_fd(void)
 
 static int wmgr_poll_timeout_ms(void)
 {
+    if (g_wmgr.retiring) return 100;
     if (g_wmgr.boost.active || g_wmgr.stopping_pid > 0)
         return 500;
     if (prop_on(ARC_WORKER_PROP) || g_wmgr.pid > 0)
@@ -675,11 +760,25 @@ static void wmgr_tick(void)
         if (g_wmgr.camera_lease_ms[c] != 0u && !arc_worker_lease_active(now, g_wmgr.camera_lease_ms[c])) {
             g_wmgr.camera_lease_ms[c] = 0u;
             LOG("RE16_ARC_WORKER_LEASE_EXPIRED camera=%u", c);
-            if (g_wmgr.pid > 0 && g_wmgr.camera == (int)c)
-                wmgr_stop("lease-expired", 0);
+            if (!g_wmgr.retiring && g_wmgr.pid > 0 && g_wmgr.camera == (int)c) {
+                if (g_wmgr.config) wmgr_retire(2, 0);
+                else wmgr_stop("lease-expired", 0);
+            }
         }
     }
 
+    if (g_wmgr.retiring && g_wmgr.shutdown_sent && g_wmgr.pid > 0 &&
+        now >= g_wmgr.shutdown_deadline_ms) {
+        wmgr_stop("drain-timeout", 0);
+        g_wmgr.retiring = 1; /* retain pending configuration until reap */
+    }
+    if (g_wmgr.retiring && g_wmgr.pid <= 0) {
+        if (g_wmgr.stopping_pid > 0) return;
+        g_wmgr.retiring = g_wmgr.shutdown_sent = 0;
+        if (worker_on && g_wmgr.next_camera <= 1)
+            wmgr_ensure(g_wmgr.next_camera, "drained", g_wmgr.next_config);
+        return;
+    }
     if (g_wmgr.pid <= 0)
         return;
     if (!worker_on) {
@@ -698,10 +797,16 @@ static void wmgr_tick(void)
         return;
     }
 
+    if (g_wmgr.retiring) {
+        wmgr_retire(g_wmgr.next_camera, g_wmgr.next_config);
+        return;
+    }
     int cam_open = (g_wmgr.camera >= 0 && g_wmgr.camera <= 1)
         ? arc_worker_lease_active(now, g_wmgr.camera_lease_ms[g_wmgr.camera]) : 0;
-    if (!cam_open && arc_worker_is_idle_expired(now, g_wmgr.last_active_ms))
-        wmgr_stop("idle-timeout", 0);
+    if (!cam_open && arc_worker_is_idle_expired(now, g_wmgr.last_active_ms)) {
+        if (g_wmgr.config) wmgr_retire(2, 0);
+        else wmgr_stop("idle-timeout", 0);
+    }
 }
 
 enum { ARC_JOB_UNCONFIRMED = -2 };
@@ -720,10 +825,10 @@ static int wmgr_wait_io(int fd, short events, uint64_t deadline)
     }
 }
 
-static int wmgr_connect_worker(uint32_t camera, uint64_t deadline, uint64_t t0)
+static int wmgr_connect_worker(unsigned listener, uint64_t deadline, uint64_t t0)
 {
     char spath[96];
-    snprintf(spath, sizeof(spath), ARC_WORKER_SOCKET_FMT, camera);
+    snprintf(spath, sizeof(spath), ARC_WORKER_SOCKET_FMT, listener);
     struct sockaddr_un addr = {.sun_family = AF_UNIX};
     strncpy(addr.sun_path, spath, sizeof(addr.sun_path) - 1);
 
@@ -766,14 +871,23 @@ static int run_persistent_analyzer(uint32_t camera, int packet, int output,
         return -1;
     }
 
-    send_lifecycle_msg(ARC_LIFECYCLE_WARM, camera);
+    const int timing = prop_on("persist.vendor.camera.talkman.re16.shottime");
+    if (timing) LOG("RE16_SHOT_TIME stage=worker_warm us=%llu seq=%u",
+                    (unsigned long long)now_us(), seq);
+    /* A retry must reach the same sensor, geometry and startup options. */
+    const int cropped = !camera && h == 3008;
+    const unsigned config = wmgr_config(cropped);
+    const unsigned listener = wmgr_listener(camera, config);
+    send_lifecycle_msg(config && cropped ? ARC_LIFECYCLE_WARM_CROP : ARC_LIFECYCLE_WARM, camera);
 
     const int keep_metadata = prop_on(ARC_DIAG_PROP);
     const int front_dng_meta = (camera == 1 && lsc_fd >= 0 && prop_on(FRONT_DNG_PROP) &&
                                 prop_on("persist.vendor.camera.talkman.re16.dngwin"));
     const int win1to1 = prop_on(ARC_WIN1TO1_PROP);
     const int win_3a = frame_active || raw_lsc_active || win1to1 || arc_win_3a_enabled(camera);
-    const int direct = prop_on(ARC_DIRECT_PROP);
+    /* NOT 1:1 with Windows. Skip the intermediate NV12 file and copy.
+     * The caller verified distinct FDs. Still require the exact byte count. */
+    const int direct = prop_on(ARC_DIRECT_PROP) || (!camera && prop_on(ARC_WINFAST2_PROP));
     const int add_inputs = prop_on("persist.camera.talkman.arc_inputs") ||
                            (camera == 0 && prop_on(ARC_GAIN_PROP)) || win_3a;
 
@@ -816,7 +930,7 @@ static int run_persistent_analyzer(uint32_t camera, int packet, int output,
     if (late_temp) {
         t0 = now_ms();
         origin = keep_metadata ? now_us() : 0;
-        sock = wmgr_connect_worker(camera, deadline, t0);
+        sock = wmgr_connect_worker(listener, deadline, t0);
         if (sock < 0) {
             if (need_dir) rmdir(dir);
             LOG("RE16_ARC_WORKER_FALLBACK seq=%u camera=%u reason=connect-timeout waited_ms=%u",
@@ -872,6 +986,8 @@ static int run_persistent_analyzer(uint32_t camera, int packet, int output,
         }
     }
 
+    if (timing) LOG("RE16_SHOT_TIME stage=temperature_end us=%llu seq=%u",
+                    (unsigned long long)now_us(), seq);
     int32_t therm_mc = 0;
     int therm_ok = read_msm_therm_mc(&therm_mc);
     int boosted = arc_worker_should_boost(1, therm_ok, therm_mc);
@@ -881,7 +997,7 @@ static int run_persistent_analyzer(uint32_t camera, int packet, int output,
     if (!late_temp) {
         t0 = now_ms();
         origin = keep_metadata ? now_us() : 0;
-        sock = wmgr_connect_worker(camera, deadline, t0);
+        sock = wmgr_connect_worker(listener, deadline, t0);
     }
     if (sock < 0) {
         send_lifecycle_msg(ARC_LIFECYCLE_BOOST_REL, camera);
@@ -892,6 +1008,8 @@ static int run_persistent_analyzer(uint32_t camera, int packet, int output,
     }
 
     const uint64_t job_start = now_ms();
+    if (timing) LOG("RE16_SHOT_TIME stage=worker_submit us=%llu seq=%u",
+                    (unsigned long long)now_us(), seq);
     const uint64_t job_deadline = job_start +
             arc_remaining_ms(deadline, job_start, ARC_WORKER_JOB_TIMEOUT_MS);
 
@@ -990,7 +1108,7 @@ static int run_persistent_analyzer(uint32_t camera, int packet, int output,
         face = 0;
         job_send_len = arc_worker_job_drop_face(&job3);
         iov.iov_len = job_send_len;
-        sock = wmgr_connect_worker(camera, job_deadline, now_ms());
+        sock = wmgr_connect_worker(listener, job_deadline, now_ms());
         if (sock < 0) {
             sn = -1; /* refused job: nobody owns the output, a retry is safe */
             rn = -1;
@@ -1017,6 +1135,9 @@ static int run_persistent_analyzer(uint32_t camera, int packet, int output,
     }
 
     const size_t expect = (size_t)w * h * 3 / 2;
+    if (timing) LOG("RE16_SHOT_TIME stage=worker_reply us=%llu seq=%u setup_us=%llu reserve_us=%llu output_us=%llu",
+                    (unsigned long long)now_us(), seq, (unsigned long long)rep.setup_us,
+                    (unsigned long long)rep.reserve_us, (unsigned long long)rep.output_us);
     int copy_rc = 0;
     if (!direct) {
         copy_rc = copy_out(outfile, output, expect, 0);

@@ -8,9 +8,6 @@ allow init sysfs_lge_handle_panic_param:dir search;
 allow init sysfs_lge_handle_panic_param:file rw_file_perms;
 allow init sysfs_usb:file { open read write getattr setattr };
 allow init sysfs_usb:dir r_dir_perms;
-userdebug_or_eng(`
-    allow init init-usb-sh_exec:file { read open getattr execute execute_no_trans };
-')
 allow init sysfs_devices_block:dir { search open };
 allow init sysfs_devices_block:file { read write open getattr setattr };
 allow init sysfs_wlan_fwpath:file { read open write getattr setattr open };
@@ -24,11 +21,6 @@ allow init sysfs_rfkill0:dir { search read open };
 allow init sysfs_rfkill0:file { read open write getattr setattr };
 allow init sysfs_rfkill0:lnk_file rw_file_perms;
 
-# init.talkman.bt.sh (post-fs exec): persist BD_ADDR chmod / strip sample / OTP
-userdebug_or_eng(`
-    allow init vendor_shell_exec:file { read open getattr execute execute_no_trans };
-    allow init vendor_toolbox_exec:file rx_file_perms;
-')
 allow init persist_file:file { read write getattr setattr unlink };
 
 allow init sysfs:file { setattr getattr };

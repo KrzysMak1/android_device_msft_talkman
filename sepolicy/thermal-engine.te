@@ -53,3 +53,6 @@ get_prop(thermal-engine, vendor_talkman_perf_prop)
 # and execs /vendor/bin/thermal-engine in the same domain.
 get_prop(thermal-engine, vendor_talkman_thermal_prop)
 allow thermal-engine thermal-engine_exec:file execute_no_trans;
+
+allow thermal-engine sysfs:dir r_dir_perms;
+r_dir_file(thermal-engine, sysfs_hwmon)

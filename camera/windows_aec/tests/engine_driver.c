@@ -69,7 +69,8 @@ int drv_frame(const struct talkman_aec_limits *limits,unsigned seq,unsigned leve
  struct talkman_aec_request *q=&request;
  memset(q,0,sizeof(*q));
  q->magic=TALKMAN_AEC_MAGIC;q->version=TALKMAN_AEC_VERSION;q->sequence=seq;q->profile=front_mode;
- q->epoch=1;q->start_us=1;q->queued_us=seq+1;q->limits=*limits;q->locked=locked;
+ q->epoch=1;q->start_us=1;q->queued_us=seq+1;q->limits=*limits;
+ q->locked=locked&1;q->winlock=(locked>>1)&1;q->awb_locked=(locked>>2)&1;q->video=(locked>>3)&1;
  if(still_limit){q->limits.max_exposure_us=still_limit;q->tail_reserved=still_limit;}
  q->statistics.magic=TALKMAN_AWB_MAGIC;q->statistics.version=TALKMAN_AWB_VERSION;q->statistics.sequence=seq;
  q->statistics.frame=seq;q->statistics.preview_control=1;q->statistics.gain_cap_q8=talkman_wb_cap(1);
@@ -78,6 +79,7 @@ int drv_frame(const struct talkman_aec_limits *limits,unsigned seq,unsigned leve
  return original_aec_frame(&engine,q,&reply_out,0,0,0);
 }
 uintptr_t drv_settings(void){return engine.wb.settings;}
+uintptr_t drv_config(void){return engine.config;}
 
 #else
 unsigned drv_tone(unsigned frame,unsigned level,unsigned row,unsigned version){

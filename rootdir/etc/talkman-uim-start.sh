@@ -2,6 +2,7 @@
 # Real single-slot USIM activation, Subscription OK and NAS primary radio mask.
 # Runs alongside RIL so Android can show PIN prompts while initialization waits.
 # Never supplies PIN/PUK, changes NV, fabricates card state or steals callbacks.
+export PATH=/vendor/bin:$PATH
 setprop sys.talkman.usim_init pending
 attempt=0
 read task_uptime task_unused </proc/uptime

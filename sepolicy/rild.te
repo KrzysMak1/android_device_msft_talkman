@@ -82,3 +82,5 @@ hal_client_domain(rild, hal_audio)
 get_prop(rild, vendor_talkman_qcril_prop)
 
 # talkman-rild-wait.sh checks this service state via /system/bin/sh.
+
+allow rild radio_core_data_file:file setattr;

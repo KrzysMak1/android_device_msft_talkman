@@ -64,7 +64,7 @@ struct af_live {
   * terminal state (4 focused /5 failed) for monitor state6 and locks. */
  struct af_lens_frame lens_frame;
  int frame_gate,windows_hpf,pd_motor,physical_ack,native_pdaf,native_modes,legacy_pdaf;uint32_t pending_terminal;
- struct af_region viewport;int cropped,roi_extended,video_crop,zoom_view,win_bf;
+ struct af_region viewport;int cropped,roi_extended,video_crop,zoom_view,win_bf,win_geometry;
  int caf,caf_locked,caf_busy,caf_rgb;uint32_t runmode,caf_terminal;uint64_t caf_hold;
  /* RE16 B2/B3: frames spent waiting in phase 2 (restored donor config not yet
   * echoed by a BF frame), last logged begin() refusal, single-AF ROI fallback. */
@@ -201,11 +201,11 @@ static int af_live_geometry(const struct af_live *s,struct af_reply *r,
                             struct af_geometry *g,uint32_t generation){
  const struct af_region sensor=af_sensor_view(s),view=s->viewport;
  if(!s->zoom_view)
-  return af_geometry_make(g,r,get32(s->object,0x3b64),get32(s->object,0x3b60),generation);
+  return af_geometry_policy(g,r,get32(s->object,0x3b64),get32(s->object,0x3b60),generation,s->win_geometry);
  if(!af_region_inside(view,sensor.width,sensor.height))return -1;
  /* 0x48b9d8 returns sensor coordinates, including the minimum BF size
   * at high zoom. Only ISP44 quantization belongs after this step. */
- if(s->win_bf||s->face_window)return af_geometry_make(g,r,sensor.width,sensor.height,generation);
+ if(s->win_bf||s->face_window)return af_geometry_policy(g,r,sensor.width,sensor.height,generation,s->win_geometry);
  if(!af_touch_window(s,r->window)){
   if(s->roi_active)return -1;
   r->window[0]=(view.x+view.width*.5f)/sensor.width;
@@ -213,7 +213,8 @@ static int af_live_geometry(const struct af_live *s,struct af_reply *r,
   r->window[2]=.55f*view.width/sensor.width;
   r->window[3]=.55f*view.height/sensor.height;
  }
- if(af_geometry_make(g,r,sensor.width,sensor.height,generation))return -1;
+ if(af_geometry_policy(g,r,sensor.width,sensor.height,generation,s->win_geometry))return -1;
+ if(s->win_geometry)return 0; /* Core clamps in sensor space after composition. */
  /* Quantizing a touch against an odd viewport edge can round it out. */
  g->left=af_region_max(g->left,(view.x+1u)&~1u);
  g->top=af_region_max(g->top,(view.y+1u)&~1u);
@@ -573,6 +574,7 @@ static int begin_session(struct af_live *s,void *out,int caf,int restart,int kee
  /* Pin the policy through the first BF echo and the rest of the scan.
   * For Windows single AF the centred BEGIN precedes the measured ROI. */
  s->win_bf=s->zoom_view&&q.zoom>1.f&&af_opt_in("persist.vendor.camera.talkman.re16.afwinbf");
+ s->win_geometry=af_opt_in("persist.vendor.camera.talkman.re16.winbf");
  const int touched=!caf&&!s->win_bf&&af_touch_window(s,touch);
  if(touched)memcpy(r.window,touch,sizeof(touch));
  /* Config IDs are the requesting SOF, not arbitrary generation numbers.

@@ -2,3 +2,6 @@ recovery_only(`
   allow recovery sysfs_nanoapp_cmd:dir search;
   allow recovery sysfs_nanoapp_cmd:file { open write };
 ')
+
+# minadbd runs in the recovery domain (sideload).
+get_prop(recovery, vendor_talkman_adb_prop)

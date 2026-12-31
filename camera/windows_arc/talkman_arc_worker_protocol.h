@@ -64,6 +64,7 @@ enum arc_lifecycle_event {
     ARC_LIFECYCLE_CLOSE     = 2u,
     ARC_LIFECYCLE_HEARTBEAT = 6u, /* only renew an existing OPEN */
     ARC_LIFECYCLE_WARM      = 3u,
+    ARC_LIFECYCLE_WARM_CROP = 7u, /* NOT 1:1 with Windows. Internal rear 5344x3008 only. */
     ARC_LIFECYCLE_BOOST_ACQ = 4u, /* internal handler -> parent daemon (authenticated by SCM_CREDENTIALS) */
     ARC_LIFECYCLE_BOOST_REL = 5u, /* internal handler -> parent daemon (authenticated by SCM_CREDENTIALS) */
 };
@@ -85,6 +86,7 @@ static inline int arc_lifecycle_valid(const struct arc_lifecycle_msg *m)
             m->event == ARC_LIFECYCLE_CLOSE ||
             m->event == ARC_LIFECYCLE_HEARTBEAT ||
             m->event == ARC_LIFECYCLE_WARM ||
+            (m->event == ARC_LIFECYCLE_WARM_CROP && !m->camera) ||
             m->event == ARC_LIFECYCLE_BOOST_ACQ ||
             m->event == ARC_LIFECYCLE_BOOST_REL) &&
            m->camera <= 1u && m->flags == 0u;

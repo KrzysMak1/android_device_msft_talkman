@@ -8,6 +8,9 @@
 #include <sys/un.h>
 
 #define TALKMAN_ARC_HAL_LSC_PROP "persist.vendor.camera.talkman.re16.archallsc"
+#define TALKMAN_DNG_SHADING_PROP "persist.vendor.camera.talkman.re16.dngshading"
+#define TALKMAN_DNG_PREVIEW_PROP "persist.vendor.camera.talkman.re16.dngpreview"
+#define TALKMAN_DNG_MAP_FD "TALKMAN_DNG_MAP_FD"
 enum { TALKMAN_ARC_LSC_WIDTH = 17, TALKMAN_ARC_LSC_HEIGHT = 13,
        TALKMAN_ARC_LSC_FLOATS = TALKMAN_ARC_LSC_WIDTH * TALKMAN_ARC_LSC_HEIGHT * 4 };
 
@@ -15,8 +18,8 @@ struct talkman_arc_hal_lsc {
     uint64_t raw_ns;
     /* Same 17x13 RGGB payload as v7 (R/green-even/green-odd/B). */
     float gains[TALKMAN_ARC_LSC_FLOATS];
-    /* The original message ends before camera and denotes rear. Front
-     * messages are longer so old receivers reject them as truncated. */
+    /* Short messages denote legacy rear. Full size with camera=0 certifies
+     * the full RGGB active array for DNG. Old receivers reject this size. */
     uint32_t camera, reserved;
 };
 

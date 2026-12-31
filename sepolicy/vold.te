@@ -13,3 +13,9 @@ get_prop(vold, qseecomtee_prop)
 #allow vold sysfs_devices_block:dir { search read open };
 allow vold sysfs_devices_block:file write;
 allow vold sysfs:file write;
+
+# No A/B slots, so no boot control HAL.
+dontaudit vold hal_bootctl_hwservice:hwservice_manager find;
+
+# Asks for crypto modules; everything is built in.
+dontaudit vold kernel:system module_request;

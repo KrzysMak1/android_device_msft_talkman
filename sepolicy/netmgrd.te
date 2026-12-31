@@ -75,5 +75,11 @@ allow netmgrd toolbox_exec:file rx_file_perms;
 #Allow netmgrd to use wakelock
 wakelock_use(netmgrd)
 
-dontaudit netmgrd servicemanager:binder call;
 dontaudit netmgrd dnsresolver_service:service_manager find;
+
+allow netmgrd self:netlink_generic_socket create_socket_perms_no_ioctl;
+binder_use(netmgrd)
+allow netmgrd netd_service:service_manager find;
+
+# netmgrd waits for sys.boot_completed; ndc reads it too (test 31.12.2026).
+get_prop(netmgrd, boot_status_prop)

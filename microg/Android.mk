@@ -1,4 +1,4 @@
-# microG v0.3.18.252432 (official release, signer 9bd06727...d14165, PGP-verified).
+# microG v0.3.19.252432 (official release, signer 9bd06727...d14165).
 # GmsCore.apk (108 MB) is not stored in git: run microg/fetch-microg.sh once before building.
 # Installed byte for byte: the regular prebuilt path would
 # re-align/uncompress and break the v2 signature that the 12L signature-spoofing check needs.

@@ -34,3 +34,6 @@ allow init-power-sh sysfs_kgsl:dir search;
 allow init-power-sh sysfs_kgsl_min_pwrlevel:file w_file_perms;
 
 allow init-power-sh vendor_file:dir r_dir_perms;
+
+allow init-power-sh self:capability { chown fowner };
+allow init-power-sh { sysfs_cpu_scaling_min_freq sysfs_devices_system_cpu sysfs_kgsl sysfs_kgsl_min_pwrlevel sysfs_performance sysfs_thermal }:file { getattr setattr };

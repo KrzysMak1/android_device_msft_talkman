@@ -6,3 +6,8 @@ allow hal_audio_default servicemanager:binder call;
 get_prop(hal_audio_default, vendor_talkman_audio_prop)
 get_prop(hal_audio_default, vendor_talkman_bluetooth_prop)
 get_prop(hal_audio_default, vendor_talkman_perf_prop)
+
+get_prop(hal_audio_default, audio_prop)
+
+# Optional AIDL power HAL, not present on this device.
+dontaudit hal_audio_default default_android_vndservice:service_manager find;

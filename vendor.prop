@@ -117,3 +117,5 @@ persist.camera.talkman.winsrgb=1
 persist.camera.talkman.arcfast=2
 persist.camera.talkman.ownernoise=1
 persist.camera.talkman.arc_dng=1
+# 29.12.2026: capture data, crop and version 1.3 in rear DNG (C15-C17)
+persist.vendor.camera.talkman.re16.dngcapture=1

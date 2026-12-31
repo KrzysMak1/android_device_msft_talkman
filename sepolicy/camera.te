@@ -124,3 +124,16 @@ get_prop(camera, vendor_talkman_perf_prop)
 set_prop(camera, vendor_talkman_camera_pdaf_prop)
 set_prop(camera, vendor_talkman_camera_stream_prop)
 set_prop(camera, vendor_talkman_camera_boost_prop)
+
+get_prop(camera, boot_status_prop)
+# talkman-stock-lscd runs the original lens shading code from generated pages.
+allow camera self:process execmem;
+
+hal_client_domain(cameraserver, hal_configstore)
+allow cameraserver sysfs_camera:dir r_dir_perms;
+allow cameraserver sysfs_camera:file rw_file_perms;
+
+# The AWB daemon reads the operator's country, the camera daemons read the
+# persist.debug.lumia.* switches. A silent denial would change the picture.
+get_prop(camera, radio_prop)
+get_prop(camera, persist_debug_prop)

@@ -64,3 +64,9 @@ allow system_server sysfs_graphics:lnk_file read;
 # sensors.talkman step counter (passthrough HAL).
 get_prop(system_server, vendor_talkman_sensors_prop)
 set_prop(system_server, vendor_talkman_steps_total_prop)
+
+r_dir_file(system_server, talkman_lumia_data_file)
+get_prop(system_server, build_bootimage_prop)
+# Panel commands of the Windows colour and Glance code (fb0).
+allow system_server graphics_device:dir search;
+allow system_server graphics_device:chr_file rw_file_perms;

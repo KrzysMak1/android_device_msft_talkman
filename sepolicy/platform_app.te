@@ -11,3 +11,6 @@ allow platform_app debugfs_kgsl:file { read write getattr setattr };
 
 # NFC
 allow platform_app nfc_service:service_manager { find };
+
+# SystemUI samples this at AOD entry. No panel write access.
+allow platform_app sysfs_talkman_lp_exit_order:file { getattr open read };

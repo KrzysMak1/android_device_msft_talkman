@@ -1,4 +1,5 @@
 #!/vendor/bin/sh
+export PATH=/vendor/bin:$PATH
 # Talkman PMI8994 smbcharger startup (on charger).
 # Preserve negotiated USB input current/voltage and the kernel's DC ceiling.
 # Do not overwrite an SDP host's advertised budget in minimal charger mode.

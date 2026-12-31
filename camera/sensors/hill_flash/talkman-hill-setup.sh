@@ -8,7 +8,8 @@ P=persist.vendor.camera.talkman.re16
 M=/sys/module/msm_flash/parameters
 H=/sys/module/hill/parameters
 LOCK=/dev/talkman-hill-setup.lock
-L() { /system/bin/log -t talkman-hill "$*"; }
+export PATH=/vendor/bin:$PATH
+L() { log -t talkman-hill "$*"; }
 get() { v=$(getprop $P.$1); if [ -n "$v" ]; then echo "$v"; else echo "$2"; fi; }
 put() { [ -e "$2" ] && echo "$1" > "$2" 2>/dev/null || L "cannot write $1 to $2"; }
 nvm_power_up() { case "$1" in "02=50 03=50 04=50 "*" 08=a0 "*|"02=50 03=50 04=50 "*" 08=03 "*) return 0 ;; esac; return 1; }

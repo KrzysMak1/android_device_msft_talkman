@@ -17,13 +17,41 @@
 import common
 import re
 
+def FullOTA_Assertions(info):
+  AllowBullheadRecovery(info)
+  return
+
+def AllowBullheadRecovery(info):
+  # The TWRP 3.7.0_9 port for the Lumia 950 calls itself bullhead (Nexus 5X). Accept it, but only
+  # with the model name and the partition sizes of the Lumia, so a real Nexus 5X is still refused.
+  end = ' || abort("E3004:'
+  found = [i for i, s in enumerate(info.script.script)
+           if s.startswith('assert(getprop("ro.product.device") == "talkman"') and s.count(end) == 1]
+  if len(found) != 1:
+    raise ValueError("device assertion not found")
+  sizes = "".join(' && read_file("/sys/class/block/mmcblk0p%d/size") == "%d\\n"' % x
+                  for x in ((37, 69632), (52, 532480), (53, 6291456)))
+  lumia = (' || (getprop("ro.product.device") == "bullhead" && getprop("ro.product.model") == "Lumia 950"'
+           + sizes + ')')
+  s = info.script.script[found[0]]
+  info.script.script[found[0]] = s.replace(end, lumia + end)
+
 def FullOTA_InstallEnd(info):
+  AddVariant(info)
   OTA_UpdateFirmware(info)
   return
 
 def IncrementalOTA_InstallEnd(info):
   OTA_UpdateFirmware(info)
   return
+
+def AddVariant(info):
+  # Shown in recovery and read by updater/make_updater_json.py.
+  prop = info.input_zip.read("SYSTEM/build.prop").decode("utf-8")
+  m = re.search(r"^ro\.talkman\.variant=([a-z0-9-]+)$", prop, re.M)
+  if not m:
+    raise ValueError("SYSTEM/build.prop has no ro.talkman.variant")
+  info.script.Print("Variant: " + str(m.group(1)))
 
 def IncrementalOTA_Assertions(info):
   AddModemAssertion(info, info.target_zip)

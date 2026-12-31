@@ -69,7 +69,7 @@ struct result {
 };
 static void init_frame(void){
  memset(&ae,0,sizeof(ae));
- ae.magic=TALKMAN_AEC_MAGIC;ae.version=1;ae.sequence=7;ae.epoch=42;ae.generation=3;
+ ae.magic=TALKMAN_AEC_MAGIC;ae.version=TALKMAN_AEC_VERSION;ae.sequence=7;ae.epoch=42;ae.generation=3;
  wb->magic=TALKMAN_AWB_MAGIC;wb->version=2;wb->sequence=7;wb->frame=9;
  wb->analog_q8=512;wb->digital_q8=256;
  memset(&wb->grid,0xa5,sizeof(wb->grid));memset(wb->histogram,0x3c,sizeof(wb->histogram));
@@ -256,7 +256,28 @@ static void interleave(void){
  }
  puts("PASS eight interleaved clients, pending, replay, stale, slot, payload and size faults");
 }
+void check_streams(void);
+static void check_versions(void){
+ static union math_request q,scratch;
+ q.ae.magic=TALKMAN_AEC_MAGIC;
+ for(unsigned v=1;v<=7;v++){
+  q.ae.version=v;
+  assert(math_ae_packet(&q,sizeof(q.ae))==(v==4||v==5));
+  assert(math_ae_packet(&q,sizeof(q.touch))==(v==6));
+  assert(!math_ae_packet(&q,sizeof(q.ae)-1)&&!math_ae_packet(&q,sizeof(q.touch)+1));
+  if(v>3)continue;
+  int pair[2];assert(!socketpair(AF_UNIX,SOCK_SEQPACKET,0,pair));
+  struct math_client c={.fd=pair[0]};
+  size_t n=v==3?sizeof(q.touch):sizeof(q.ae);
+  assert(send(pair[1],&q,n,MSG_NOSIGNAL)==(ssize_t)n);
+  process_math_client(&c,&scratch);
+  assert(c.fd==-1);
+  close(pair[1]);
+ }
+}
 int __wrap_main(void){
+ check_streams();check_versions();
+ puts("PASS preview/video/still/stop, v1-3 rejected, v4-6 lengths");
  int fds=resources(0),maps=resources(1);
  struct peer p,b;struct result r={0};
  init_frame();

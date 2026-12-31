@@ -34,7 +34,8 @@ void talkmanArcPublishFrameV2(uint32_t camera, int64_t timestampNs, uint32_t dri
         int64_t exposureNs, int32_t iso, bool flashFired, uint32_t exifFlashMode,
         int8_t evSixths, uint8_t awbMode, uint8_t hasEvAwb);
 bool talkmanArcHalLscEnabled(uint32_t camera);
-void talkmanArcPublishLsc(uint32_t camera, int64_t timestampNs, uint32_t frame, const float *gains);
+void talkmanArcPublishLsc(uint32_t camera, int64_t timestampNs, uint32_t frame, const float *gains,
+                          bool dngRggb);
 /* Copies/decodes one RAW dump frame (MIPI10 or front DPCM10-8) into a
  * RAW16 packet kept for the matching JPEG. Only real full sensor geometries. */
 void talkmanArcStoreRaw(uint32_t camera, uint32_t frameIdx, int64_t timestampNs,

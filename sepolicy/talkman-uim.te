@@ -1,0 +1,17 @@
+# SIM (USIM) activation helper.
+type talkman-uim, domain;
+type talkman-uim_exec, exec_type, file_type, vendor_file_type;
+init_daemon_domain(talkman-uim)
+
+allow talkman-uim vendor_shell_exec:file rx_file_perms;
+allow talkman-uim vendor_toolbox_exec:file rx_file_perms;
+allow talkman-uim vendor_file:dir r_dir_perms;
+
+# talkman-uim-activate talks QMI: IPC router socket and qmuxd.
+allow talkman-uim talkman-uim_exec:file execute_no_trans;
+qmux_socket(talkman-uim)
+allow talkman-uim self:socket create_socket_perms;
+allowxperm talkman-uim self:socket ioctl msm_sock_ipc_ioctls;
+r_dir_file(talkman-uim, sysfs_msm_subsys)
+allow talkman-uim proc_uptime:file r_file_perms;
+set_prop(talkman-uim, vendor_talkman_radio_state_prop)

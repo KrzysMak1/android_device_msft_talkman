@@ -1,0 +1,13 @@
+type init-talkman-bt-sh, domain;
+type init-talkman-bt-sh_exec, exec_type, file_type, vendor_file_type;
+init_daemon_domain(init-talkman-bt-sh)
+
+allow init-talkman-bt-sh vendor_shell_exec:file rx_file_perms;
+allow init-talkman-bt-sh vendor_toolbox_exec:file rx_file_perms;
+allow init-talkman-bt-sh vendor_file:dir r_dir_perms;
+
+# Bluetooth address from /persist/bdaddr.txt; a bad file is removed.
+allow init-talkman-bt-sh persist_file:dir { search write remove_name };
+allow init-talkman-bt-sh persist_file:file { r_file_perms setattr unlink };
+allow init-talkman-bt-sh self:capability { fowner dac_override };
+set_prop(init-talkman-bt-sh, bluetooth_prop)

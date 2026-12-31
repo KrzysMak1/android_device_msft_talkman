@@ -47,3 +47,5 @@ dontaudit hal_graphics_composer_default kernel:system module_request;
 
 get_prop(hal_graphics_composer_default, vendor_talkman_display_prop)
 get_prop(hal_graphics_composer_default, vendor_talkman_perf_prop)
+
+get_prop(hal_graphics_composer_default, bootanim_system_prop)

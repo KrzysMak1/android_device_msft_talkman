@@ -4,3 +4,8 @@ allow hal_wifi_default wifihal_socket:dir rw_dir_perms;
 allow hal_wifi_default wifihal_socket:sock_file create_file_perms;
 
 set_prop(hal_wifi_default, vendor_talkman_wifi_version_prop)
+
+# MAC address of this unit.
+allow hal_wifi_default persist_file:dir search;
+allow hal_wifi_default persist_wifi_file:file r_file_perms;
+dontaudit hal_wifi_default kernel:system module_request;

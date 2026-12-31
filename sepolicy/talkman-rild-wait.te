@@ -1,0 +1,16 @@
+# Starts the RIL. Only the release path (no lab step/hold nodes) is covered.
+type talkman-rild-wait, domain;
+type talkman-rild-wait_exec, exec_type, file_type, vendor_file_type;
+init_daemon_domain(talkman-rild-wait)
+
+allow talkman-rild-wait vendor_shell_exec:file rx_file_perms;
+allow talkman-rild-wait vendor_toolbox_exec:file rx_file_perms;
+allow talkman-rild-wait vendor_file:dir r_dir_perms;
+
+# setprop persist.radio.*, sys.talkman.rild_wait; ctl.start of rild and uim.
+set_prop(talkman-rild-wait, radio_prop)
+set_prop(talkman-rild-wait, radio_control_prop)
+set_prop(talkman-rild-wait, vendor_talkman_radio_state_prop)
+set_prop(talkman-rild-wait, vendor_talkman_ctl_prop)
+set_prop(talkman-rild-wait, ctl_rildaemon_prop)
+allow talkman-rild-wait kmsg_device:chr_file w_file_perms;

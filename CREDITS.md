@@ -61,7 +61,7 @@ the original source and checked by SHA-256.
 | Project | URL | What was used | Licence |
 |---|---|---|---|
 | **Open Camera** by Mark Harman | https://opencamera.org.uk , https://sourceforge.net/projects/opencamera/ (base commit `0dd4cbe78872df2c6e4eb6cee3fb0d5637b0f52e`) | Base of "Aparat Lumia" (`apps/lumiacamera/`). Source history and our changes: https://github.com/KrzysMak1/talkman_camera_app | GPL-3.0-or-later |
-| **microG** (GmsCore, FakeStore) | https://github.com/microg/GmsCore | `microg/` installs the unmodified official release `v0.3.18.252432` (GmsCore downloaded by `microg/fetch-microg.sh`, SHA-256 checked) | Apache-2.0 |
+| **microG** (GmsCore, FakeStore) | https://github.com/microg/GmsCore | `microg/` installs the unmodified official release `v0.3.19.252432` (GmsCore downloaded by `microg/fetch-microg.sh`, SHA-256 checked) | Apache-2.0 |
 | **Unicorn** engine (Python package `unicorn`) | https://www.unicorn-engine.org | The only extra build-time dependency of the extract flow: `extract/lcmgen.py` runs the original Windows camera code in the emulator on the user's machine (`pip install unicorn`). Not included in this repository | GPL-2.0 |
 | WPinternals | https://github.com/ReneLergner/WPinternals | Named in `docs/EXTRACT.md` as a way to read the phone; not included | MIT |
 | libqmi / ModemManager | https://github.com/linux-mobile-broadband/libqmi | Referenced as protocol knowledge for the QMI work | LGPL-2.1 |

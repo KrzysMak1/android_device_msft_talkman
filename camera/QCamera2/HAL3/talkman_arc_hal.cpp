@@ -442,6 +442,7 @@ int32_t talkmanZslAppLag() {
 
 bool talkmanArcHalLscEnabled(uint32_t camera) {
     if (camera > 1) return false;
+    if (!camera && property_get_int32(TALKMAN_DNG_SHADING_PROP, 0) == 1) return true;
     if (talkmanArcWin1to1Enabled()) return true;
     return property_get_bool(camera == 1 ?
             "persist.vendor.camera.talkman.re16.frontcolor" : TALKMAN_ARC_HAL_LSC_PROP, false);
@@ -574,7 +575,8 @@ void talkmanArcPublishFrameV2(uint32_t camera, int64_t timestampNs, uint32_t dri
           sample.flash_power, !error, error);
 }
 
-void talkmanArcPublishLsc(uint32_t camera, int64_t timestampNs, uint32_t frame, const float *gains) {
+void talkmanArcPublishLsc(uint32_t camera, int64_t timestampNs, uint32_t frame, const float *gains,
+                          bool dngRggb) {
     if (timestampNs <= 0)
         return;
     talkman_arc_hal_lsc sample = {};
@@ -584,7 +586,7 @@ void talkmanArcPublishLsc(uint32_t camera, int64_t timestampNs, uint32_t frame, 
     if (!talkman_arc_lsc_valid(&sample))
         return;
 
-    const int error = publishSample(&sample, talkman_arc_lsc_size(camera));
+    const int error = publishSample(&sample, dngRggb ? sizeof(sample) : talkman_arc_lsc_size(camera));
     ALOGI("RE16_ARC_HAL_LSC frame=%u raw_ns=%lld sent=%d errno=%d camera=%u",
           frame, (long long)timestampNs, !error, error, camera);
 }

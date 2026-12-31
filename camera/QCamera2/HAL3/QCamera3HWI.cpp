@@ -2483,8 +2483,18 @@ void QCamera3HardwareInterface::handleMetadataWithLock(
                 IF_META_AVAILABLE(cam_lens_shading_map_t, map,
                                   CAM_INTF_META_LENS_SHADING_MAP, metadata) {
                     if (size.width == TALKMAN_ARC_LSC_WIDTH &&
-                            size.height == TALKMAN_ARC_LSC_HEIGHT)
-                        talkmanArcPublishLsc(mCameraId, i->timestamp, frame_number, map->lens_shading);
+                            size.height == TALKMAN_ARC_LSC_HEIGHT) {
+                        // NOT 1:1 with Windows. Certify the actual full RAW layout,
+                        // independently of the Windows packet's CFA enumeration.
+                        const auto &cap = *gCamCapability[mCameraId];
+                        const auto &a = cap.active_array_size;
+                        const bool dngRggb = !mCameraId && cap.white_level == 1023 &&
+                                cap.color_arrangement == CAM_FILTER_ARRANGEMENT_RGGB &&
+                                !a.left && !a.top && talkman_arc_lsc_geometry(0, a.width, a.height) &&
+                                property_get_int32(TALKMAN_DNG_SHADING_PROP, 0) == 1;
+                        talkmanArcPublishLsc(mCameraId, i->timestamp, frame_number,
+                                             map->lens_shading, dngRggb);
+                    }
                 }
             }
             result.result = translateFromHalMetadata(metadata,

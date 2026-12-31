@@ -1,4 +1,6 @@
-#!/system/bin/sh
+#!/vendor/bin/sh
+# Vendor tools first: this runs in its own SELinux domain.
+export PATH=/vendor/bin:$PATH
 # m338: auto hold-release then start rild after HLOS MPSS ONLINE.
 # Sit-measured nodes (pil-msa.c / m266 / m295 / m337-director):
 #   echo 3 > /sys/kernel/talkman_step     (AUTH need=3; never 2)

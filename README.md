@@ -79,7 +79,7 @@ phone at run time and checks its structure.
 | NFC (PN547) | enables; tags and HCE not verified |
 | GPS | GNSS engine runs; a fix outdoors is not verified. NMEA text is now read within the length the modem reports |
 | Encryption (FBE) | not enabled |
-| SELinux | permissive (rules are being collected) |
+| SELinux | permissive by default. With enforcing switched on at run time (31 December 2026) camera, video, Wi-Fi, Bluetooth and NFC switching, sensors and a memory card worked on one phone; calls, NFC tags, headsets and updates were not checked. Build with `TALKMAN_SELINUX_ENFORCING=true` to start enforcing (not booted yet) |
 | Android 13+ | not possible: the 3.10 kernel has no eBPF |
 
 The opt-in functions added on 27 December 2026 (brightness, Glance, camera, sensors, thermal, sound) are listed
@@ -190,6 +190,7 @@ every phone. The ROM reads them at run time. Nothing of that kind is stored in t
 * [CREDITS.md](CREDITS.md): all sources, authors and licences.
 * [changes.md](changes.md): description of the tree.
 * [extract/sources.md](extract/sources.md): technical table of every proprietary file and where it comes from.
+- [docs/updates.md](docs/updates.md): ROM variants and updates without a PC
 
 ## Licence
 

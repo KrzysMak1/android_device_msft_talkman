@@ -1,0 +1,26 @@
+# Applies the flash settings to the kernel.
+type talkman-hill, domain;
+type talkman-hill_exec, exec_type, file_type, vendor_file_type;
+init_daemon_domain(talkman-hill)
+
+allow talkman-hill vendor_shell_exec:file rx_file_perms;
+allow talkman-hill vendor_toolbox_exec:file rx_file_perms;
+allow talkman-hill vendor_file:dir r_dir_perms;
+
+type talkman_hill_lock, file_type;
+type_transition talkman-hill device:dir talkman_hill_lock "talkman-hill-setup.lock";
+allow talkman-hill device:dir { search write add_name remove_name };
+allow talkman-hill talkman_hill_lock:dir { create getattr search rmdir };
+
+# Parameters of msm_flash and hill, torch node owner.
+allow talkman-hill sysfs_camera:dir r_dir_perms;
+allow talkman-hill sysfs_camera:file { rw_file_perms setattr };
+allow talkman-hill sysfs_leds:dir search;
+allow talkman-hill sysfs_leds:lnk_file r_file_perms;
+allow talkman-hill self:capability { chown fowner fsetid dac_override };
+# restorecon looks the label up.
+allow talkman-hill file_contexts_file:file r_file_perms;
+# Optional calibration table.
+allow talkman-hill vendor_camera_data_file:dir search;
+allow talkman-hill vendor_camera_data_file:file r_file_perms;
+set_prop(talkman-hill, vendor_talkman_camera_prop)

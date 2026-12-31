@@ -201,10 +201,7 @@ persist.sys.usb.config=adb
 # Original CM-only DNG profile, guarded by exact owner DCC/NVM fingerprints.
 persist.camera.talkman.windowsdng=1
 
-# Updater (OTA without a PC): server for the update list. A deliberately invalid placeholder so
-# the Updater never falls back to download.lineageos.org; set the real URL before a release
-# (format: https://HOST/PATH/{device}/{type}/{incr}, JSON from device/msft/talkman/updater/make_updater_json.py).
-lineage.updater.uri=https://updates.invalid/talkman/{device}/{type}/{incr}
+# Update list address: updater/variant.mk and the Updater overlay.
 
 # Lumia (Windows) colour profile: Settings > Display > Color profile, ColorDisplayService level 275
 ro.talkman.color_profile=true
@@ -285,3 +282,5 @@ persist.camera.talkman.ownernoise=1
 persist.camera.talkman.arc_dng=1
 persist.debug.lumia.flash_fallback=1
 persist.debug.lumia.flash_trace=1
+# 29.12.2026: resize before the only JPEG encode (C18)
+persist.debug.lumia.arc_onejpeg=1

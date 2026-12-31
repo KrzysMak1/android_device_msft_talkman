@@ -141,3 +141,9 @@ type sysfs_kgsl_min_pwrlevel, fs_type, sysfs_type;
 
 # Duke HBM kernel gate (/sys/module/mdss_fb/parameters/hbm_allow); init-only write.
 type sysfs_mdss_hbm_allow, fs_type, sysfs_type;
+
+# Display and light sensor factory calibration copied from DPP (/data/system/lumia).
+type talkman_lumia_data_file, file_type, data_file_type, core_data_file_type;
+
+# NOT 1:1 with Windows. Expose only the Glance wake order to SystemUI.
+type sysfs_talkman_lp_exit_order, fs_type, sysfs_type;

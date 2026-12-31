@@ -21,6 +21,15 @@ union math_request {
 };
 _Static_assert(sizeof(union math_request)==TALKMAN_3A_CAPACITY,"math slot ABI");
 
+/* NOT 1:1 with Windows. Validate before normalizing touch into base/face,
+ * for both raw seqpackets and shared slots. Never reinterpret v1..3. */
+static inline int math_ae_packet(const union math_request *q,ssize_t n){
+ return ((n==sizeof(q->ae)&&(q->ae.version==TALKMAN_AEC_VERSION||
+                             q->ae.version==TALKMAN_AEC_FACE_VERSION))||
+         (n==sizeof(q->touch)&&q->ae.version==TALKMAN_AEC_TOUCH_VERSION))&&
+        (q->ae.magic==TALKMAN_AEC_MAGIC||q->ae.magic==TALKMAN_AEC_FRAME_MAGIC);
+}
+
 static inline ssize_t receive_math(struct talkman_shm *channel,int fd,union math_request *q){
  if(!channel->slot)return talkman_shm_receive(channel,fd,q,sizeof(*q));
  union {struct talkman_shm_msg msg;struct talkman_gamma_query query;} wire;
@@ -38,9 +47,7 @@ static inline ssize_t receive_math(struct talkman_shm *channel,int fd,union math
  if(n==sizeof(q->wb)&&q->wb.sequence==channel->sequence&&
     (q->wb.magic==TALKMAN_AWB_MAGIC||q->wb.magic==TALKMAN_AWB_FULL_REQUEST_MAGIC||
      q->wb.magic==TALKMAN_GAMMA_MAGIC))return n;
- if(((n==sizeof(q->ae)&&q->ae.version!=TALKMAN_AEC_TOUCH_VERSION)||
-     (n==sizeof(q->touch)&&q->ae.version==TALKMAN_AEC_TOUCH_VERSION))&&
-    (q->ae.magic==TALKMAN_AEC_MAGIC||q->ae.magic==TALKMAN_AEC_FRAME_MAGIC)&&
+ if(math_ae_packet(q,n)&&
     q->ae.sequence==channel->sequence&&q->ae.statistics.sequence==channel->sequence)return n;
  return -1;
 }

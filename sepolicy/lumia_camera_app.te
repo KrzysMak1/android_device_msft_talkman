@@ -47,3 +47,11 @@ type talkman_arc_tmpfs, file_type;
 tmpfs_domain(talkman_arc)
 allow talkman_arc talkman_arc_tmpfs:file { open setattr };
 allow talkman_arc self:process execmem;
+
+hal_client_domain(talkman_arc, hal_configstore)
+
+# Codec and render threads probe an unset property. "Not set" is the right answer.
+dontaudit lumia_camera_app default_prop:file r_file_perms;
+
+# talkman-icarosd reads persist.debug.lumia.* (llf).
+get_prop(talkman_arc, persist_debug_prop)

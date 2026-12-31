@@ -153,12 +153,11 @@ static void process_math_client(struct math_client *c,union math_request *q){
     }else if(send_math(&c->channel,c->fd,r.sequence,&r,sizeof(r))!=sizeof(r))close_math_client(c);
     /* A flash adapter must never seed the next preview or Kelvin result. */
     if(flash&&c->fd>=0)close_math_client(c);
-   }else if((size==sizeof(q->ae)||(size==sizeof(q->touch)&&q->ae.version==TALKMAN_AEC_TOUCH_VERSION))&&
-            (q->ae.magic==TALKMAN_AEC_MAGIC||q->ae.magic==TALKMAN_AEC_FRAME_MAGIC)){
+   }else if(math_ae_packet(q,size)){
     const uint16_t *touch=NULL;
     if(size==sizeof(q->touch)){
      touch=q->touch.edges;
-     /* A nonzero face payload is validated as v2, not silently discarded. */
+     /* A nonzero face payload is validated as v5, not silently discarded. */
      q->ae.version=q->ae.reserved[0]||q->ae.reserved[1]?TALKMAN_AEC_FACE_VERSION:TALKMAN_AEC_VERSION;
     }
     const int framed=q->ae.magic==TALKMAN_AEC_FRAME_MAGIC;

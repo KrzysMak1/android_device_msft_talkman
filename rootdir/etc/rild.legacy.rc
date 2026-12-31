@@ -31,7 +31,7 @@ service vendor.ril-daemon /vendor/bin/hw/rild
 
 # disabled + start from post-fs-data. Invoke via /system/bin/sh so the
 # domain is shell (not talkman-sh). Never /debug_ramdisk (MS_NOEXEC + ENOENT).
-service talkman-rild-wait /system/bin/sh /vendor/bin/talkman-rild-wait.sh
+service talkman-rild-wait /vendor/bin/talkman-rild-wait.sh
     class core
     user root
     group root
@@ -45,7 +45,7 @@ on property:gsm.sim.state=NOT_READY
 
 # Independent UIM/NAS clients perform primary-GW, Subscription OK and radio mask.
 # No DSDS, NV edits, synthetic SIM state or framework callback replacement.
-service talkman-uim-activate /vendor/bin/sh /vendor/bin/talkman-uim-start.sh
+service talkman-uim-activate /vendor/bin/talkman-uim-start.sh
     class main
     user radio
     group radio inet log

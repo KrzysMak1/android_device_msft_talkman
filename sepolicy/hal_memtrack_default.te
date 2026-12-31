@@ -22,3 +22,8 @@ allow hal_memtrack_default vndservicemanager:dir search;
 #allow hal_memtrack_default hal_allocator_default:dir search;
 allow hal_memtrack_default hal_contexthub_default:file { read open getattr };
 allow hal_memtrack_default hal_contexthub_default:dir search;
+
+# Only the process name in /proc/<pid>/cmdline is wanted, to recognise
+# surfaceflinger. Any other process is counted the same way without it.
+dontaudit hal_memtrack_default domain:dir { getattr open read search };
+dontaudit hal_memtrack_default domain:file { getattr open read };

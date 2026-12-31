@@ -21,7 +21,9 @@ struct original_aec_engine {
  uint32_t factory_iso,configured;
  int construct_error; /* sticky raw constructor failure until client release */
  int run3a,run_awb_controls,logged_awb_controls;
- unsigned face_active;
+ unsigned face_active,video;
+ uint32_t saved_still_us;
+ struct talkman_awb_reply held_wb;
  unsigned touch_owned; /* only a latch established by our valid touch call */
  struct talkman_antiband antiband;uint32_t antiband_logged;
  struct tone_shadow *tone_shadow;
@@ -200,7 +202,7 @@ static void original_antiband_frame(struct original_aec_engine *e){
   __android_log_print(ANDROID_LOG_INFO,"TalkmanWindowsAEC","RE16_ANTIBAND profile=%d mode=%u",front_mode,mode);
  }
 }
-typedef uintptr_t (*micopt_f2)(uintptr_t,uintptr_t);
+typedef uintptr_t (*ae_f2)(uintptr_t,uintptr_t);
 static int original_re16_la40_enabled(void){
  char value[PROP_VALUE_MAX]={0};
  __system_property_get("persist.vendor.camera.talkman.re16.la40",value);
@@ -223,7 +225,7 @@ static void original_micopt_frame(struct original_aec_engine *e,const struct tal
    __android_log_print(ANDROID_LOG_WARN,"TalkmanWindowsAEC","RE16_MICOPT profile=%d create=failed",front_mode);return;}
  }
  FN(f3,0x4953ec)(st,r,ae_u32(d,0x3c));
- uintptr_t stats_in=FN(f1,0x494590)(st),set_in=FN(f1,0x48d6c0)(s),res_in=(uintptr_t)FN(micopt_f2,0x48ed8c)(r,set_in);
+ uintptr_t stats_in=FN(f1,0x494590)(st),set_in=FN(f1,0x48d6c0)(s),res_in=(uintptr_t)FN(ae_f2,0x48ed8c)(r,set_in);
  FN(f5,0x49aca0)(e->micopt,stats_in,set_in,res_in,d+0x34);
  {uint16_t v=ae_u16(e->micopt,0x30);memcpy((void *)(r+0xb40),&v,2);}
  uintptr_t lut=ae_u32(r,0x1a74);
@@ -266,7 +268,8 @@ static int original_aec_frame(struct original_aec_engine *e,const struct talkman
  struct talkman_windows_face_roi face={0};
  if(q->magic!=TALKMAN_AEC_MAGIC||(!face_active&&q->version!=TALKMAN_AEC_VERSION)||q->profile>1||
     q->profile!=(unsigned)front_mode||q->limits.profile!=q->profile||q->statistics.sequence!=q->sequence||!q->epoch||
-    !q->start_us||q->queued_us<q->start_us||q->locked>1||
+    !q->start_us||q->queued_us<q->start_us||q->locked>1||q->video>1||(q->video&&still_limit)||
+    q->winlock>1||q->awb_locked>q->winlock||
     (face_active?(!talkman_windows_face_input(q,&face)||q->locked):(q->reserved[0]||q->reserved[1]))||
     (still_limit&&(q->locked||still_limit!=q->limits.max_exposure_us||
                    still_limit!=(front_mode?talkman_front_still_limit(still_property):
@@ -274,7 +277,7 @@ static int original_aec_frame(struct original_aec_engine *e,const struct talkman
     q->ev_sixths< -18||q->ev_sixths>18)return 1;
  struct talkman_windows_face_roi touch={0};
  /* The extension is never emitted for locked/zero/invalid touch. Reject
-  * malformed v3 before constructing or calling any original frame math. */
+  * malformed v6 before constructing or calling any original frame math. */
  if(touch_edges&&(q->locked||!talkman_touch_present(touch_edges)||
     !talkman_touch_troi(&q->statistics.grid,touch_edges,&touch)))return 1;
  const int use_touch=touch_edges&&original_touch_enabled();
@@ -317,6 +320,17 @@ static int original_aec_frame(struct original_aec_engine *e,const struct talkman
  }
  struct talkman_awb_reply wb={0};int status=original_awb_statistics(&e->wb,&q->statistics);if(status)return 100+status;
  uintptr_t d=e->config,r=e->results,s=e->wb.settings,st=e->wb.statistics;
+ /* MFT 10019a74, Icaros 1004025c. NOT 1:1 with Windows. The mapped
+  * setter updates scheduler state too. Keep all three physical caps bound
+  * to the live limits and leave the separate still solver untouched. */
+ if(q->video!=e->video){
+  if(q->video)e->saved_still_us=ae_u32(s,0x2b8);
+  else ae_w32(s,0x2b8,e->saved_still_us);
+  FN(ae_f2,0x495f8c)(d,q->video?5:0);
+  e->video=q->video;
+ }
+ if(q->video&&ae_u32(s,0x2b8)>q->limits.max_exposure_us)
+  ae_w32(s,0x2b8,q->limits.max_exposure_us);
  if(still_limit){
   /* 48cc5c stage 5 takes the still capability slot (+0x228) and
    * auto-still duration (+0x2b8). Clamp to the selected DCC limit. */
@@ -333,27 +347,35 @@ static int original_aec_frame(struct original_aec_engine *e,const struct talkman
  const unsigned counters[]={0x54,0x58,0x90,0x94,0x88,0x8c,0x98,0x9c};
  for(unsigned i=0;i<(e->run3a?8u:4u);++i)ae_w32(d,counters[i],ae_u32(d,counters[i])+1);
  if(e->run3a){ae_w8(d,0xb2,0);ae_w8(d,0xb6,0);}
+ /* NOT 1:1 with Windows. Mirror Icaros 10040514/10040648 in mapped
+  * scheduler inputs. AE receives d+8, so control+0xe is d+0x16. */
+ if(q->winlock){ae_w8(d,0x16,q->locked);ae_w8(d,0x36,q->awb_locked);}
  FN(f3,0x4960f0)(d,r+8,0);
- /* Run3A 0x452100: arg5 is config+0x18, not a preview boolean.
-  * The scheduler writes the byte, Run3A supplies the current stage. */
- if(e->run_awb_controls){
-  ae_w32(d,0x1c,ae_u32(d,0x3c));
-  if(!e->logged_awb_controls){
-   e->logged_awb_controls=1;
-   __android_log_print(ANDROID_LOG_INFO,"TalkmanWindowsAEC",
-    "RE16_AEC_AWB_CONTROLS profile=%d source=Run3A control0=%u control1=%u",
-    front_mode,(unsigned)*(uint8_t *)(d+0x18),ae_u32(d,0x1c));
+ if(q->awb_locked){
+  wb=e->held_wb;
+ }else{
+  /* Run3A 0x452100: arg5 is config+0x18, not a preview boolean.
+   * The scheduler writes the byte, Run3A supplies the current stage. */
+  if(e->run_awb_controls){
+   ae_w32(d,0x1c,ae_u32(d,0x3c));
+   if(!e->logged_awb_controls){
+    e->logged_awb_controls=1;
+    __android_log_print(ANDROID_LOG_INFO,"TalkmanWindowsAEC",
+     "RE16_AEC_AWB_CONTROLS profile=%d source=Run3A control0=%u control1=%u",
+     front_mode,(unsigned)*(uint8_t *)(d+0x18),ae_u32(d,0x1c));
+   }
   }
+  original_awb_solve(&e->wb,&q->statistics,&wb,e->run_awb_controls?d+0x18:0);
+  if(q->winlock)e->held_wb=wb;
+  FN(f3,0x48efa4)(r,e->wb.adapter+8,0);
+  uint8_t skip=*(uint8_t *)(e->wb.adapter+0x78);ae_w8(d,0xb7,skip);
+  /* Run3A never clears d+0xb4 here: it is the previous AE pass's aec+0x16c, written after AE below. */
+  if(!skip){ae_w32(d,0x74,ae_u32(d,0x74)+1);ae_w32(d,0x90,0);if(!e->run3a)ae_w8(d,0xb4,0);}
+  FN(f3,0x4960f0)(d,r+8,0);
  }
- original_awb_solve(&e->wb,&q->statistics,&wb,e->run_awb_controls?d+0x18:0);
- FN(f3,0x48efa4)(r,e->wb.adapter+8,0);
- uint8_t skip=*(uint8_t *)(e->wb.adapter+0x78);ae_w8(d,0xb7,skip);
- /* Run3A never clears d+0xb4 here: it is the previous AE pass's aec+0x16c, written after AE below. */
- if(!skip){ae_w32(d,0x74,ae_u32(d,0x74)+1);ae_w32(d,0x90,0);if(!e->run3a)ae_w8(d,0xb4,0);}
- FN(f3,0x4960f0)(d,r+8,0);
  e->fnf_ok=0;
  if(original_re16_la40_enabled())original_micopt_frame(e,q,frame_lut);
- if(*(uint8_t *)(d+0xa4)&&ae_u32(d,0x4c)!=5&&!q->locked){
+ if(*(uint8_t *)(d+0xa4)&&ae_u32(d,0x4c)!=5&&(!q->locked||q->winlock)){
   FN(f3,0x48cc5c)(s,ae_u32(d,0x3c),0);
   original_antiband_frame(e);
   ae_w8(st,0x163,0);ae_w8(st,0x164,0);ae_w8(st,0x2e6,1);ae_w8(st,0x2e5,1);

@@ -12,13 +12,29 @@
  * Kelvin mode6, ordinary preview controls. E7 flash uses a separate paired AUTO request. No arbitrary sensor profile
  * or applied-frame claim.
  */
-struct original_awb_engine {uintptr_t tuning,adapter,statistics,settings;int re16_controls, startup_no_iir, standalone_face, facemap;struct flash_reference *flash;};
+struct original_awb_engine {uintptr_t tuning,adapter,statistics,settings;int re16_controls, startup_no_iir, standalone_face, facemap, exposure_flag;struct flash_reference *flash;};
 typedef uintptr_t (*awb_f8)(uintptr_t,uintptr_t,uintptr_t,uintptr_t,uintptr_t,uintptr_t,uintptr_t,uintptr_t);
 /* Face weight maps, default on; "0" restores the earlier port behaviour. Read once per session. */
 static int original_facemap_enabled(void){
  char value[PROP_VALUE_MAX]={0};
  __system_property_get("persist.vendor.camera.talkman.re16.facemap",value);
  return !(value[0]=='0'&&!value[1]);
+}
+/* C25: Windows CStatistics::Set 0x4923f0 compares each frame's exposure with the previous one (0x492a50)
+ * and clears the change flag when nothing moved, so AWB skips more frames once AE settles. Without this
+ * the flag keeps its constructor value 1. Off by default. Read once per session. */
+static int original_exposure_flag_enabled(void){
+ char value[PROP_VALUE_MAX]={0};
+ return __system_property_get("persist.vendor.camera.talkman.re16.winawbskip",value)==1&&value[0]=='1';
+}
+static void original_awb_exposure_change(uintptr_t s,uint32_t us,uint32_t analog,uint32_t digital){
+ /* The new record starts 4 bytes in. Fields this port does not supply stay as they were. */
+ uint32_t next[12]={0};
+ memcpy(next+1,(const void *)(s+0x48),0x28);
+ next[1]=us;next[2]=analog;next[3]=digital;
+ FN(f4,0x492a50)(s,s+0x48,(uintptr_t)next,s+0x9c8);
+ uint32_t *steady=(uint32_t *)(s+0xa18);
+ *steady=*(uint8_t *)(s+0x9c8)?0:*steady+1;
 }
 static int original_awb_reset(struct original_awb_engine *e){
  /* Tuning can survive a failed construct without settings or statistics. */
@@ -31,6 +47,9 @@ static int original_awb_reset(struct original_awb_engine *e){
  /* The statistics object outlives the session: an empty ROI list frees its face state. */
  FN(f4,0x494d84)(e->statistics,0,0,e->settings+0x334);
  e->facemap=original_facemap_enabled();
+ e->exposure_flag=original_exposure_flag_enabled();
+ if(e->exposure_flag)*(uint32_t *)(e->statistics+0x48)=0; /* the first frame of a session is a change */
+ else *(uint8_t *)(e->statistics+0x9c8)=1;
  return e->adapter?0:1;
 }
 static int original_awb_construct(struct original_awb_engine *e){
@@ -46,7 +65,8 @@ static int original_awb_construct(struct original_awb_engine *e){
  e->tuning=t;e->adapter=FN(f6,0x497048)(t+0x9c,t+0x2f4,t+0x30c,t+0x4f8,t+0x500,(uintptr_t)cfg);
  e->statistics=FN(f0,0x490ab4)();e->settings=(uintptr_t)calloc(1,0x3ac);
  if(!e->adapter||!e->statistics||!e->settings)return 5;
- FN(f1,0x48c71c)(e->settings);e->facemap=original_facemap_enabled();return 0;
+ FN(f1,0x48c71c)(e->settings);e->facemap=original_facemap_enabled();
+ e->exposure_flag=original_exposure_flag_enabled();return 0;
 }
 static int original_awb_statistics(struct original_awb_engine *e,const struct talkman_awb_request *q){
  const struct talkman_awb_grid *g=&q->grid;
@@ -77,6 +97,7 @@ static int original_awb_statistics(struct original_awb_engine *e,const struct ta
  uintptr_t s=e->statistics;
  FN(f3,0x493368)(s,(uintptr_t)descriptor,0); /* void; r0 is scratch */
  if(FN(f3,0x493a2c)(s,(uintptr_t)descriptor,0)!=1)return 8;
+ if(e->exposure_flag)original_awb_exposure_change(s,q->exposure_us,q->analog_q8,q->digital_q8);
  *(uint32_t *)(s+0x48)=q->exposure_us;*(uint32_t *)(s+0x4c)=q->analog_q8;*(uint32_t *)(s+0x50)=q->digital_q8;
  return 0;
 }

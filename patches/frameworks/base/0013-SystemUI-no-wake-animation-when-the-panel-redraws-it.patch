@@ -1,0 +1,83 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: KrzysMak1 <181881039+KrzysMak1@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 16:15:37 +0100
+Subject: [PATCH] SystemUI: no wake animation when the panel redraws its clock
+
+With the kernel parameter mdss_dsi.lp_exit_order=3 (off by default) the panel leaves Glance by
+itself, so SystemUI skips its own transition. NOT 1:1 with Windows.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../src/com/android/systemui/doze/DozeUi.java | 39 ++++++++++++++++++-
+ 1 file changed, 37 insertions(+), 2 deletions(-)
+
+diff --git a/packages/SystemUI/src/com/android/systemui/doze/DozeUi.java b/packages/SystemUI/src/com/android/systemui/doze/DozeUi.java
+index e458b91..56c19f2 100644
+--- a/packages/SystemUI/src/com/android/systemui/doze/DozeUi.java
++++ b/packages/SystemUI/src/com/android/systemui/doze/DozeUi.java
+@@ -58,6 +58,7 @@ public class DozeUi implements DozeMachine.Part {
+     private final AlarmTimeout mGlanceSwitchOffTimeout;
+     private final AlarmTimeout mGlanceNightBoundaryAlarm;
+     private boolean mGlanceTimedOut = false;
++    private int mWakeAnimationGeneration;
+     private long mGlanceScheduledTimeoutMs = -1L;
+     private int mLastGlanceNightTint = TalkmanGlancePolicy.NIGHT_TINT_NONE;
+     private final boolean mCanAnimateTransition;
+@@ -178,7 +179,25 @@ public class DozeUi implements DozeMachine.Part {
+         updateAnimateWakeup(newState);
+     }
+ 
++    // NOT 1:1 with Windows. Use the same switch as the panel. The host
++    // stops accepting animation changes once wake starts, so sample at AOD
++    // entry. Missing or inaccessible sysfs leaves the usual decision intact.
++    private static final String LP_EXIT_ORDER = "/sys/module/mdss_dsi/parameters/lp_exit_order";
++
++    private static boolean waitsForFrame() {
++        try (java.io.BufferedReader reader = new java.io.BufferedReader(
++                new java.io.FileReader(LP_EXIT_ORDER))) {
++            return "3".equals(reader.readLine());
++        } catch (java.io.IOException | SecurityException ignored) {
++            return false;
++        }
++    }
++
++    // NOT 1:1 with Windows. Keep the last reading across proximity transitions.
++    private boolean mWaitForFrame;
++
+     private void updateAnimateWakeup(DozeMachine.State state) {
++        final int generation = ++mWakeAnimationGeneration;
+         switch (state) {
+             case DOZE_REQUEST_PULSE:
+             case DOZE_PULSING:
+@@ -187,10 +206,26 @@ public class DozeUi implements DozeMachine.Part {
+                 mHost.setAnimateWakeup(true);
+                 break;
+             case FINISH:
+-                // Keep current state.
++                mWaitForFrame = false;
+                 break;
+             default:
+-                mHost.setAnimateWakeup(mCanAnimateTransition && mDozeParameters.getAlwaysOn());
++                final boolean glance = (state.isAlwaysOn()
++                        || state == DozeMachine.State.DOZE_AOD_PAUSING
++                        || state == DozeMachine.State.DOZE_AOD_PAUSED)
++                        && TalkmanGlancePolicy.isEnabled();
++                final boolean animate = mCanAnimateTransition && mDozeParameters.getAlwaysOn();
++                mHost.setAnimateWakeup(animate && !(glance && mWaitForFrame));
++                if (glance) {
++                    com.android.internal.os.BackgroundThread.getHandler().post(() -> {
++                        boolean wait = waitsForFrame();
++                        mHandler.post(() -> {
++                            if (generation == mWakeAnimationGeneration && mWaitForFrame != wait) {
++                                mWaitForFrame = wait;
++                                mHost.setAnimateWakeup(animate && !wait);
++                            }
++                        });
++                    });
++                }
+                 break;
+         }
+     }
+-- 
+2.56.1
+

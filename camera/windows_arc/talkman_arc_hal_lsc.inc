@@ -8,6 +8,7 @@ static unsigned next_arc_frame;
 static struct arc_frame_v2 arc_frames_v2[ARC_FRAME_V2_SLOTS];
 static unsigned next_arc_frame_v2;
 static struct talkman_arc_hal_lsc hal_maps[8];
+static unsigned char dng_rggb[8];
 static unsigned next_hal_map;
 static void (*hal_lifecycle_cb)(const struct arc_lifecycle_msg *, pid_t, uid_t);
 static void (*hal_activity_cb)(uint32_t);
@@ -85,12 +86,31 @@ static void receive_hal_lsc(int fd)
                 if (hal_activity_cb)
                     hal_activity_cb(f2.camera);
             }
-        } else if (len == (ssize_t)talkman_arc_lsc_size(sample.camera) && talkman_arc_lsc_valid(&sample)) {
-            hal_maps[next_hal_map++ % (sizeof(hal_maps) / sizeof(hal_maps[0]))] = sample;
+        } else if ((len == (ssize_t)talkman_arc_lsc_size(sample.camera) ||
+                    len == (ssize_t)sizeof(sample)) && talkman_arc_lsc_valid(&sample)) {
+            unsigned slot = next_hal_map++ % (sizeof(hal_maps) / sizeof(hal_maps[0]));
+            hal_maps[slot] = sample;
+            dng_rggb[slot] = !sample.camera && len == (ssize_t)sizeof(sample);
             if (hal_activity_cb)
                 hal_activity_cb(sample.camera);
         }
     }
+}
+
+/* NOT 1:1 with Windows. Never use a nearest, live or ambiguous map. Keep
+ * the timestamp with the mesh so the writer can repeat the match. */
+static int find_dng_lsc(int packet)
+{
+    uint64_t ts;
+    const struct talkman_arc_hal_lsc *match = NULL;
+    if (pread(packet, &ts, sizeof(ts), 40) != sizeof(ts) || !ts)
+        return -1;
+    for (unsigned i = 0; i < sizeof(dng_rggb); ++i) {
+        if (hal_maps[i].camera || hal_maps[i].raw_ns != ts) continue;
+        if (match || !dng_rggb[i]) return -1;
+        match = &hal_maps[i];
+    }
+    return match ? mfd_with("dng-lsc", match, sizeof(*match)) : -1;
 }
 
 static int find_hal_lsc_for_camera(int packet, uint64_t *raw_ns, uint32_t camera)

@@ -83,3 +83,20 @@ vendor.talkman.thermal_win.probe              u:object_r:vendor_talkman_thermal_
 persist.vendor.sensors.talkman.idle           u:object_r:vendor_talkman_sensors_prop:s0 exact bool
 vendor.sensors.talkman.steps_total            u:object_r:vendor_talkman_steps_total_prop:s0 exact uint
 persist.vendor.sensors.talkman.win_als        u:object_r:vendor_talkman_sensors_prop:s0 exact string
+
+# Read by adbd, set by init.talkman*.rc (3.10 functionfs has no usable AIO).
+persist.adb.nonblocking_ffs                   u:object_r:vendor_talkman_adb_prop:s0 exact string
+ro.adb.nonblocking_ffs                        u:object_r:vendor_talkman_adb_prop:s0 exact string
+sys.talkman.rild_wait                         u:object_r:vendor_talkman_radio_state_prop:s0 exact string
+sys.talkman.usim_init                         u:object_r:vendor_talkman_radio_state_prop:s0 exact string
+ctl.talkman-uim-activate                      u:object_r:vendor_talkman_ctl_prop:s0 exact string
+ctl.start$talkman-uim-activate                u:object_r:vendor_talkman_ctl_prop:s0 exact string
+ctl.start$vendor.ril-daemon                   u:object_r:ctl_rildaemon_prop:s0 exact string
+# Services watched by triggers in init.talkman*.rc. vendor_init may not read the
+# platform type, and init then drops the whole action.
+init.svc.per_mgr                              u:object_r:vendor_talkman_svc_prop:s0 exact string
+init.svc.qmuxd                                u:object_r:vendor_talkman_svc_prop:s0 exact string
+init.svc.cnd                                  u:object_r:vendor_talkman_svc_prop:s0 exact string
+init.svc.talkman-icarosd                      u:object_r:vendor_talkman_svc_prop:s0 exact string
+init.svc.media                                u:object_r:vendor_talkman_svc_prop:s0 exact string
+init.svc.servicemanager                       u:object_r:vendor_talkman_svc_prop:s0 exact string

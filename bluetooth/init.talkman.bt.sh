@@ -1,4 +1,5 @@
 #!/vendor/bin/sh
+export PATH=/vendor/bin:$PATH
 #
 # Talkman QCA6174 (Rome UART) BD_ADDR leftover.
 # Leftover bullhead Broadcom stack is not this SoC: no BCM, no btnvtool,

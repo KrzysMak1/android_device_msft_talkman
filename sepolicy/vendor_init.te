@@ -44,3 +44,26 @@ allow vendor_init sysfs_livedisplay_tuneable:file { getattr setattr };
 allow vendor_init sysfs_mdss_hbm_allow:file w_file_perms;
 # init.talkman.rc: start marker of the optional Windows thermal limits.
 set_prop(vendor_init, vendor_talkman_thermal_prop)
+
+# Property triggers in init.talkman*.rc. Without read access they never fire.
+# persist.radio.* and persist.sys.usb.* are also set there.
+get_prop(vendor_init, apexd_prop)
+get_prop(vendor_init, qcom_ims_prop)
+set_prop(vendor_init, radio_prop)
+set_prop(vendor_init, system_prop)
+get_prop(vendor_init, wc_transport_prop)
+get_prop(vendor_init, vendor_talkman_svc_prop)
+set_prop(vendor_init, vendor_talkman_adb_prop)
+
+# mkdir, chown, chmod and copy in init.talkman*.rc.
+typeattribute vendor_init data_between_core_and_vendor_violators;
+allow vendor_init system_data_file:dir { search write add_name };
+allow vendor_init talkman_lumia_data_file:dir create_dir_perms;
+allow vendor_init talkman_lumia_data_file:file create_file_perms;
+allow vendor_init { audio_data_file camera_data_file cnd_data_file dhcp_data_file diag_logs nfc_data_file perfd_data_file radio_core_data_file ramdump_data_file wifi_data_file }:dir create_dir_perms;
+allow vendor_init radio_core_data_file:file create_file_perms;
+allow vendor_init perfd_data_file:file { getattr unlink };
+allow vendor_init nfc_device:chr_file { getattr setattr };
+allow vendor_init nfc_device:lnk_file { create read getattr setattr };
+allow vendor_init { sysfs_batteryinfo sysfs_leds }:lnk_file setattr;
+allow vendor_init time_data_file:dir getattr;
