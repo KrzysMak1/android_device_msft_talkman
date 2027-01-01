@@ -23,7 +23,9 @@ software features explicitly inactive. This is not a claim of Windows 1:1 IQ.
 
 ## In this tree
 
-The APK is byte for byte the one of the `lineage-19.1` device tree. It is
-installed with `TALKMAN_CAMERA_FAMILY=clark` only. On LineageOS 24 it has no
+This tree still declares the earlier 9668 APK from the LineageOS 19.1 port.
+The current `lineage-19.1` README declares 9678; that later artifact is not
+staged or qualified here. The existing packaging selects this declared APK
+with `TALKMAN_CAMERA_FAMILY=clark` only. On LineageOS 24 it has no
 native HAL1 (`Camera.openLegacy`): its Camera1 path uses `Camera.open`. It uses
 Camera2 by default (ARC on), as on 19.1.
