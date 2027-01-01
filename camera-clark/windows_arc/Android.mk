@@ -22,6 +22,9 @@ LOCAL_REQUIRED_MODULES += talkman-icaros-hdr-pair talkman-icaros-direct-analyzer
 ifneq ($(wildcard $(LOCAL_PATH)/rom/talkman-icaros-worker),)
 LOCAL_REQUIRED_MODULES += talkman-icaros-worker
 endif
+ifneq ($(wildcard $(LOCAL_PATH)/rom/talkman-icaros-llf),)
+LOCAL_REQUIRED_MODULES += talkman-icaros-llf
+endif
 include $(BUILD_EXECUTABLE)
 
 # E8: hardware JPEG encoder helper for the ARC render (protocol v8, opt-in
@@ -126,6 +129,21 @@ include $(CLEAR_VARS)
 LOCAL_MODULE := talkman-icaros-worker
 LOCAL_MODULE_CLASS := EXECUTABLES
 LOCAL_SRC_FILES := rom/talkman-icaros-worker
+LOCAL_VENDOR_MODULE := true
+LOCAL_MULTILIB := 32
+LOCAL_STRIP_MODULE := false
+LOCAL_CHECK_ELF_FILES := false
+include $(BUILD_PREBUILT)
+endif
+
+# LowLightFusion renderer (protocol v2 mode 9, talkman_icaros_llf.c). Like the worker it links
+# shaders translated from your own Icaros.dll, so it is not built here and not shipped. Without
+# rom/talkman-icaros-llf the service answers a night pair with an error, no fused photo.
+ifneq ($(wildcard $(LOCAL_PATH)/rom/talkman-icaros-llf),)
+include $(CLEAR_VARS)
+LOCAL_MODULE := talkman-icaros-llf
+LOCAL_MODULE_CLASS := EXECUTABLES
+LOCAL_SRC_FILES := rom/talkman-icaros-llf
 LOCAL_VENDOR_MODULE := true
 LOCAL_MULTILIB := 32
 LOCAL_STRIP_MODULE := false
