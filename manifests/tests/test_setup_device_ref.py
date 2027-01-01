@@ -8,7 +8,8 @@ import tempfile
 import unittest
 from xml.dom import minidom
 
-from test_setup_patch_status import PATCH_STUB, REPO_STUB, SETUP
+from test_setup_patch_status import (PATCH_STUB, REPO_STUB, SETUP,
+                                     fixture_env, stub_patch_source_guard)
 
 NAME = "KrzysMak1/android_device_msft_talkman"
 KERNEL_NAME = "KrzysMak1/android_kernel_mmo_msm8994"
@@ -28,19 +29,38 @@ class DeviceRefTests(unittest.TestCase):
             f = self.root / name
             f.write_text(script)
             f.chmod(0o755)
-        self.env = dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ["PATH"],
+        self.bootstrap = self.root / "bootstrap-default"
+        shutil.copytree(SETUP.parent, self.bootstrap)
+        stub_patch_source_guard(self.bootstrap)
+        self.env = dict(fixture_env(), PATH=str(self.root) + os.pathsep + os.environ["PATH"],
                         TALKMAN_TEST_DISPLAY_GIT="", TALKMAN_TEST_DEVICE_GIT="", TALKMAN_TEST_KERNEL_GIT="",
                         TALKMAN_NO_SYNC="1", PATCH_STUB=str(self.root / "patch-stub"),
-                        PATCH_OUT="patched-by-offline-stub", PATCH_ERR="", PATCH_RC="73")
+                        PATCH_OUT="patched-by-offline-stub", PATCH_ERR="", PATCH_RC="73",
+                        PATCH_SOURCE_STUB_FAIL="0")
 
     def run_setup(self, *args):
-        return subprocess.run([SETUP, self.top, *args], env=self.env, text=True,
+        return subprocess.run([self.bootstrap / "setup.sh", self.top, *args],
+                              env=self.env, text=True,
                               capture_output=True, timeout=15)
 
     def test_default_is_byte_identical(self):
         result = self.run_setup()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.manifest.read_bytes(), BASE_XML.read_bytes())
+        self.assertNotIn("patch-sources: orchestration stub", result.stdout)
+
+    def test_redirecting_environment_fails_before_repo_init(self):
+        for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_CONFIG_COUNT"):
+            with self.subTest(name=name):
+                self.env[name] = ""
+                try:
+                    result = self.run_setup()
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(name, result.stderr)
+                    self.assertNotIn("repo: orchestration init", result.stdout)
+                    self.assertFalse(self.top.exists())
+                finally:
+                    self.env.pop(name)
 
     def test_device_is_only_changed_node(self):
         result = self.run_setup("--latest", "--device-ref", BRANCH)
@@ -74,14 +94,15 @@ class DeviceRefTests(unittest.TestCase):
         data = tree.toxml(encoding="UTF-8")
         fixture.write_bytes(data)
         proc = subprocess.run([sys.executable, SETUP.with_name("device-ref.py"),
-                               "write", fixture, BRANCH], capture_output=True)
+                               "write", fixture, BRANCH], env=self.env, capture_output=True)
         self.assertNotEqual(proc.returncode, 0)
         self.assertEqual(fixture.read_bytes(), data)
 
     def donor(self, kind="device"):
         path = self.root / ("donor-" + kind)
         def git(*args):
-            return subprocess.check_output(["git", "-C", str(path), *args], text=True).strip()
+            return subprocess.check_output(["git", "-C", str(path), *args],
+                                           env=self.env, text=True).strip()
         path.mkdir()
         git("init", "-q", "-b", "lineage-24.0")
         git("config", "user.name", "test")
@@ -101,6 +122,11 @@ class DeviceRefTests(unittest.TestCase):
         self.assertEqual(r.returncode, 73, r.stderr)  # Deliberate stub exit.
         self.assertIn(f"Verified device/msft/talkman: {head}", r.stdout)
         self.assertIn("patched-by-offline-stub", r.stdout)
+        lines = r.stdout.splitlines()
+        self.assertLess(lines.index(f"Verified device/msft/talkman: {head} (refs/heads/{BRANCH})"),
+                        lines.index("patch-sources: orchestration stub"))
+        self.assertLess(lines.index("patch-sources: orchestration stub"),
+                        lines.index("patched-by-offline-stub"))
 
     def test_exact_commit_verified_before_patcher(self):
         _, head = self.donor()
@@ -119,6 +145,7 @@ class DeviceRefTests(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn(f"expected {head}", r.stderr)
         self.assertIn(f"checked out {base}", r.stderr)
+        self.assertNotIn("patch-sources: orchestration stub", r.stdout)
         self.assertNotIn("patched-by-offline-stub", r.stdout)
 
     def test_dirty_checkout_is_refused_without_removing_changes(self):
@@ -126,11 +153,11 @@ class DeviceRefTests(unittest.TestCase):
         device = self.top / "device/msft/talkman"
         device.parent.mkdir(parents=True)
         subprocess.run(["git", "clone", "-q", "--no-hardlinks", "-o", "gh",
-                        self.env["TALKMAN_TEST_DEVICE_GIT"], device], check=True)
+                        self.env["TALKMAN_TEST_DEVICE_GIT"], device], env=self.env, check=True)
         local_file = device / "uncommitted-test-data"
         local_file.write_text("unchanged")
         result = subprocess.run([sys.executable, SETUP.with_name("device-ref.py"), "verify",
-                                 self.top, head], capture_output=True, text=True)
+                                 self.top, head], env=self.env, capture_output=True, text=True)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("dirty", result.stderr)
         self.assertEqual(local_file.read_text(), "unchanged")
@@ -166,6 +193,42 @@ class DeviceRefTests(unittest.TestCase):
         entries = {p.getAttribute("name"): p.getAttribute("revision") for p in doc.getElementsByTagName("project")}
         self.assertEqual((entries[NAME], entries[KERNEL_NAME]), ("refs/heads/" + BRANCH, kernel))
 
+    def test_explicit_heads_reverified_after_all_local_stages(self):
+        _, device = self.donor()
+        _, kernel = self.donor("kernel")
+        self.env.update(TALKMAN_TEST_DEVICE_AT=device, TALKMAN_TEST_KERNEL_AT=kernel,
+                        PATCH_OUT="OK    fixture/0001.patch", PATCH_RC="0")
+        bootstrap = self.root / "bootstrap"
+        shutil.copytree(SETUP.parent, bootstrap)
+        stub_patch_source_guard(bootstrap)
+        # Keep this fixture offline: only verify the selected revision contract.
+        # The local patch stages have their own integration tests.
+        for helper in ("apply-vsync-poll.py", "apply-installd-copy-fallback.py",
+                       "apply-audio-gain-cal.py", "apply-audio-hwdep-close.py",
+                       "apply-audio-optional-hidl.py", "apply-rgb-static-trigger.py",
+                       "apply-optional-thermal-query.py", "apply-health-hidl21-stats.py"):
+            (bootstrap / helper).write_text("print('completed " + helper + "')\n")
+        # The exact vendor postimage check has its own fixture, not a local Git donor.
+        (bootstrap / "verify-kernel-gcc-restore.sh").write_text(
+            '#!/bin/bash\nset -eu\nprintf "%s\\n" "gcc-restore: orchestration stub"\n')
+        result = subprocess.run([bootstrap / "setup.sh", self.top,
+                                 "--device-ref", BRANCH, "--kernel-ref", kernel,
+                                 "--health-hidl21-stats"],
+                                env=self.env, text=True, capture_output=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = result.stdout.splitlines()
+        last_stage = lines.index("completed apply-health-hidl21-stats.py")
+        self.assertLess(lines.index("completed apply-optional-thermal-query.py"), last_stage)
+        guard = lines.index("patch-sources: orchestration stub")
+        self.assertLess(lines.index(f"Verified device/msft/talkman: {device} (refs/heads/{BRANCH})"),
+                        guard)
+        self.assertLess(guard, lines.index("OK    fixture/0001.patch"))
+        self.assertLess(guard, last_stage)
+        self.assertGreater(lines.index(f"Verified device/msft/talkman: {device} ({device})"),
+                           last_stage)
+        self.assertEqual(lines.count(f"Verified {KERNEL_PATH}: {kernel} ({kernel})"), 2)
+        self.assertEqual(lines[-1], f"Verified {KERNEL_PATH}: {kernel} ({kernel})")
+
     def test_kernel_named_tracking_head_is_verified(self):
         _, head = self.donor("kernel")
         self.env["TALKMAN_TEST_KERNEL_AT"] = head
@@ -194,7 +257,8 @@ class DeviceRefTests(unittest.TestCase):
         self.assertTrue((self.top / KERNEL_PATH / ".git").exists())
         dirty = self.top / KERNEL_PATH / "untracked"
         dirty.write_text("owner change")
-        subprocess.run(["git", "-C", self.top / KERNEL_PATH, "config", "status.showUntrackedFiles", "no"], check=True)
+        subprocess.run(["git", "-C", self.top / KERNEL_PATH, "config", "status.showUntrackedFiles", "no"],
+                       env=self.env, check=True)
         r = self.run_setup("--kernel-ref", head)
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("dirty", r.stderr)

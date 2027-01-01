@@ -24,7 +24,10 @@ does not matter. A sensor whose zone is missing is left out of the list.
 
 The CPU/GPU mapping is the `qcom,sensor-information` aliases of
 `msm8994.dtsi`. A °C zone that reads 1000 or more is taken as millidegrees;
-readings outside -50..150 °C are ignored (the last good value is kept).
+readings outside -50..150 °C are ignored (the last good value and severity
+are kept internally). The two current-temperature queries return the AIDL
+Temperature unavailable marker (NaN) when a current sample cannot be read;
+the status, threshold, callback and mitigation behavior is unchanged.
 
 ## Levels (°C)
 
@@ -50,8 +53,14 @@ The framework's overall thermal status and headroom come from `skin`
 A thread reads the sensors every 2 s while a callback is registered and
 calls `notifyThrottling` when a level changes. No cooling devices are
 reported and `forecastSkinTemperature` returns `EX_UNSUPPORTED_OPERATION`.
-`dumpsys android.hardware.thermal.IThermal/default` prints the current
-values.
+`dumpsys android.hardware.thermal.IThermal/default` prints the cached last-good
+values and status for diagnostics.
+
+Read-only reporting helper compile regression (no hardware):
+
+```sh
+c++ -std=c++17 -Wall -Wextra -Werror -fsyntax-only thermal-aidl/tests/current_temperature_test.cpp
+```
 
 ## Credits
 

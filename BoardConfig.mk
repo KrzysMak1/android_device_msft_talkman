@@ -173,6 +173,9 @@ HAVE_ADRENO_SOURCE:= false
 # msm8994 blobs only have mapper 2.0, so keep the legacy mappers.
 $(call soong_config_set_bool,libui,legacy_gralloc,true)
 
+# Keep optional hardware-properties queries independent of thermal service startup.
+$(call soong_config_set_bool,talkman,optional_thermal_query,true)
+
 # Dexpreopt (Enable dex-preoptimization to speed up first boot sequence)
 ifeq ($(HOST_OS),linux)
   ifneq ($(TARGET_BUILD_VARIANT),eng)
@@ -313,3 +316,32 @@ BOARD_NFC_HAL_SUFFIX := msm8992
 BOARD_NFC_DEVICE := "/dev/pn547"
 
 -include vendor/msft/talkman/BoardConfigVendor.mk
+
+# Opt-in kernel compilation only; the EXT4 product, fstabs and OTA stay unchanged.
+ifeq ($(strip $(TALKMAN_KERNEL_EROFS)),true)
+ifneq ($(filter-out ext4,$(strip $(TALKMAN_SYSTEM_FS) $(TALKMAN_DATA_FS))),)
+$(error EROFS kernel compile-only requires unchanged EXT4 image and fstab)
+endif
+ifneq ($(filter-out ext4,$(strip $(BOARD_SYSTEMIMAGE_FILE_SYSTEM_TYPE) $(BOARD_USERDATAIMAGE_FILE_SYSTEM_TYPE) $(BOARD_VENDORIMAGE_FILE_SYSTEM_TYPE) $(BOARD_CACHEIMAGE_FILE_SYSTEM_TYPE))),)
+$(error EROFS kernel compile-only requires unchanged EXT4 board filesystem types)
+endif
+ifneq ($(strip $(TARGET_USERIMAGES_USE_EXT4)),true)
+$(error EROFS kernel compile-only requires the regular EXT4 userimage default)
+endif
+ifneq ($(filter true,$(TARGET_USERIMAGES_USE_EXT2) $(TARGET_USERIMAGES_USE_EXT3) $(TARGET_USERIMAGES_USE_F2FS)),)
+$(error EROFS kernel compile-only cannot qualify non-EXT4 userimage selections)
+endif
+ifneq ($(filter true 1,$(strip $(TALKMAN_HILL_FLASH))),)
+$(error EROFS kernel compile-only requires Hill disabled)
+endif
+ifneq ($(filter TALKMAN_HILL_FLASH=1,$(TARGET_KERNEL_ADDITIONAL_FLAGS)),)
+$(error EROFS kernel compile-only requires Hill disabled)
+endif
+ifneq ($(strip $(KERNEL_CONFIG_OVERRIDE)),)
+$(error EROFS kernel compile-only cannot qualify an overridden kernel config)
+endif
+TARGET_KERNEL_CONFIG_EXT += $(DEVICE_PATH)/configs/erofs-compile.config
+ifneq ($(lastword $(strip $(TARGET_KERNEL_CONFIG_EXT))),$(DEVICE_PATH)/configs/erofs-compile.config)
+$(error EROFS kernel compile-only fragment must be last)
+endif
+endif

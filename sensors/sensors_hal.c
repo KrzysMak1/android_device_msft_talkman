@@ -388,6 +388,8 @@ static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_cv;
 static int g_cv_ready;
 static int g_opened;
+/* The singleton device address is reused after close. Protected by g_lock. */
+static uint64_t g_poll_session;
 
 static int open_buses(void);
 
@@ -1439,7 +1441,8 @@ static int activate(struct sensors_poll_device_t *dev, int handle, int enabled)
     if (enabled) {
         g_enabled |= (1 << handle);
         if (g_period_ns[handle] <= 0)
-            g_period_ns[handle] = 50000000;
+            g_period_ns[handle] = (handle == HANDLE_PRESS || handle == HANDLE_TEMP)
+                ? 200000000LL : 50000000LL;
         g_next_ns[handle] = now_ns();
         if (handle == HANDLE_MAG)
             i2c_write_reg(g_i2c4, AK_ADDR, AK_CNTL2, AK_CNTL2_CONT_20HZ);
@@ -1459,7 +1462,6 @@ static int activate(struct sensors_poll_device_t *dev, int handle, int enabled)
             g_have_hall_back = 0;
         if (handle == HANDLE_PRESS || handle == HANDLE_TEMP) {
             zpa_prepare();
-            g_period_ns[handle] = 200000000;
             g_zpa_busy = 0;
             g_zpa_saw_busy = 0;
         }
@@ -1521,10 +1523,14 @@ static int poll_events(struct sensors_poll_device_t *dev,
                        sensors_event_t *data, int count)
 {
     int copied = 0;
+    uint64_t session;
     (void)dev;
     if (count <= 0)
         return -EINVAL;
     pthread_mutex_lock(&g_lock);
+    session = g_poll_session;
+    if (!g_opened)
+        goto closed;
     while (g_qcount == 0) {
         struct timespec ts;
         int64_t now = now_ns();
@@ -1547,10 +1553,16 @@ static int poll_events(struct sensors_poll_device_t *dev,
         ts.tv_sec = wake / 1000000000LL;
         ts.tv_nsec = wake % 1000000000LL;
         pthread_cond_timedwait(&g_cv, &g_lock, &ts);
-        sample_locked();
+        if (!g_opened || session != g_poll_session)
+            goto closed;
+        /* Drain queued events before adding new software-polled samples. */
+        if (g_qcount == 0)
+            sample_locked();
         if (g_qcount == 0 && g_enabled == 0) {
             /* Nothing enabled: wait for activate instead of spinning. */
             pthread_cond_wait(&g_cv, &g_lock);
+            if (!g_opened || session != g_poll_session)
+                goto closed;
         }
     }
     while (copied < count && g_qcount > 0) {
@@ -1560,13 +1572,18 @@ static int poll_events(struct sensors_poll_device_t *dev,
     }
     pthread_mutex_unlock(&g_lock);
     return copied;
+
+closed:
+    pthread_mutex_unlock(&g_lock);
+    return -ENODEV;
 }
 
 static int batch(struct sensors_poll_device_1 *dev, int handle, int flags,
                  int64_t period_ns, int64_t max_latency_ns)
 {
     (void)flags;
-    (void)max_latency_ns;
+    if (max_latency_ns < 0)
+        return -EINVAL;
     return set_delay(&dev->v0, handle, period_ns);
 }
 
@@ -1580,6 +1597,10 @@ static int flush_sensor(struct sensors_poll_device_1 *dev, int handle)
     if ((g_enabled & (1 << handle)) == 0) {
         pthread_mutex_unlock(&g_lock);
         return -EINVAL;
+    }
+    if (g_qcount == QMAX) {
+        pthread_mutex_unlock(&g_lock);
+        return -ENOMEM;
     }
     enqueue_flush_locked(handle);
     pthread_mutex_unlock(&g_lock);
@@ -1612,7 +1633,9 @@ static int close_sensors(struct hw_device_t *dev)
         g_i2c7 = -1;
     }
     g_opened = 0;
-    pthread_cond_signal(&g_cv);
+    ++g_poll_session;
+    g_qhead = g_qcount = 0;
+    pthread_cond_broadcast(&g_cv);
     pthread_mutex_unlock(&g_lock);
     return 0;
 }
@@ -1625,6 +1648,11 @@ static int open_sensors(const struct hw_module_t *module, const char *id,
     int err;
     if (!id || strcmp(id, SENSORS_HARDWARE_POLL) != 0)
         return -EINVAL;
+    pthread_mutex_lock(&g_lock);
+    if (g_opened) {
+        pthread_mutex_unlock(&g_lock);
+        return -EBUSY;
+    }
     if (!g_cv_ready) {
         pthread_condattr_t attr;
         pthread_condattr_init(&attr);
@@ -1634,24 +1662,32 @@ static int open_sensors(const struct hw_module_t *module, const char *id,
         g_cv_ready = 1;
     }
     err = open_buses();
-    if (err != 0)
+    if (err != 0) {
+        pthread_mutex_unlock(&g_lock);
         return err;
+    }
     ak_init();
     apds_init();
     ensure_sensor_list();
-    memset(&g_device, 0, sizeof(g_device));
-    g_device.v0.common.tag = HARDWARE_DEVICE_TAG;
-    g_device.v0.common.version = SENSORS_DEVICE_API_VERSION_1_3;
-    g_device.v0.common.module = (struct hw_module_t *)module;
-    g_device.v0.common.close = close_sensors;
-    g_device.v0.activate = activate;
-    g_device.v0.setDelay = set_delay;
-    g_device.v0.poll = poll_events;
-    g_device.batch = batch;
-    g_device.flush = flush_sensor;
-    g_device.inject_sensor_data = inject_sensor_data;
+    /* Keep callback storage immutable across reopen. */
+    if (!g_device.v0.poll) {
+        memset(&g_device, 0, sizeof(g_device));
+        g_device.v0.common.tag = HARDWARE_DEVICE_TAG;
+        g_device.v0.common.version = SENSORS_DEVICE_API_VERSION_1_3;
+        g_device.v0.common.module = (struct hw_module_t *)module;
+        g_device.v0.common.close = close_sensors;
+        g_device.v0.activate = activate;
+        g_device.v0.setDelay = set_delay;
+        g_device.v0.poll = poll_events;
+        g_device.batch = batch;
+        g_device.flush = flush_sensor;
+        g_device.inject_sensor_data = inject_sensor_data;
+    }
+    /* A new HAL session must receive its own pressure/temperature batch. */
+    g_period_ns[HANDLE_PRESS] = g_period_ns[HANDLE_TEMP] = 0;
     g_opened = 1;
     *device = &g_device.v0.common;
+    pthread_mutex_unlock(&g_lock);
     ALOGI("opened sensors poll device");
     return 0;
 }
@@ -1660,8 +1696,10 @@ static int get_sensors_list(struct sensors_module_t *module,
                             struct sensor_t const **list)
 {
     (void)module;
+    pthread_mutex_lock(&g_lock);
     ensure_sensor_list();
     *list = g_list;
+    pthread_mutex_unlock(&g_lock);
     ALOGI("get_sensors_list n=%d imu=%d", g_list_n, g_imu_kind);
     return g_list_n;
 }

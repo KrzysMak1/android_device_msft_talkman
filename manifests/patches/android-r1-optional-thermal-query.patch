@@ -1,0 +1,46 @@
+diff --git a/services/core/jni/Android.bp b/services/core/jni/Android.bp
+index 91604bfc094ea1c0358aa9019fa77d44ea36b04f..846af2050f5a416d30c46c769868c0d0d71d3087 100644
+--- a/services/core/jni/Android.bp
++++ b/services/core/jni/Android.bp
+@@ -20,7 +20,10 @@
+ 
+         "-DEGL_EGLEXT_PROTOTYPES",
+         "-DGL_GLEXT_PROTOTYPES",
+-    ],
++    ] + select(soong_config_variable("talkman", "optional_thermal_query"), {
++        true: ["-DTALKMAN_OPTIONAL_THERMAL_QUERY"],
++        default: [],
++    }),
+ 
+     srcs: [
+         "BroadcastRadio/JavaRef.cpp",
+diff --git a/services/core/jni/com_android_server_HardwarePropertiesManagerService.cpp b/services/core/jni/com_android_server_HardwarePropertiesManagerService.cpp
+index e4d7fc189a93751dcaad3996b7c26123426d27d3..625ef5d12e83be37a54e382cd76c96df5d4a644a 100644
+--- a/services/core/jni/com_android_server_HardwarePropertiesManagerService.cpp
++++ b/services/core/jni/com_android_server_HardwarePropertiesManagerService.cpp
+@@ -100,7 +100,13 @@
+     }
+     const std::string thermalInstanceName = std::string(IThermal::descriptor) + "/default";
+     if (AServiceManager_isDeclared(thermalInstanceName.c_str())) {
++#ifdef TALKMAN_OPTIONAL_THERMAL_QUERY
++        // This optional information service must not wait for the already
++        // independently managed Talkman thermal HAL (including after death).
++        auto binder = AServiceManager_checkService(thermalInstanceName.c_str());
++#else
+         auto binder = AServiceManager_waitForService(thermalInstanceName.c_str());
++#endif
+         auto thermalAidlService = IThermal::fromBinder(ndk::SpAIBinder(binder));
+         if (thermalAidlService) {
+             gThermalAidlHal = thermalAidlService;
+@@ -121,7 +127,11 @@
+     }
+ 
+     ALOGI("Thermal AIDL service is not declared, trying HIDL");
++#ifdef TALKMAN_OPTIONAL_THERMAL_QUERY
++    gThermalHidlHal = hardware::thermal::V1_0::IThermal::tryGetService();
++#else
+     gThermalHidlHal = hardware::thermal::V1_0::IThermal::getService();
++#endif
+ 
+     if (gThermalHidlHal == nullptr) {
+         ALOGE("Unable to get Thermal service.");

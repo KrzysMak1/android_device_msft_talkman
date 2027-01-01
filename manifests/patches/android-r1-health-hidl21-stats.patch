@@ -1,0 +1,38 @@
+diff --git a/services/core/java/com/android/server/health/HealthServiceWrapperHidl.java b/services/core/java/com/android/server/health/HealthServiceWrapperHidl.java
+index 0301174..05e19c8 100644
+--- a/services/core/java/com/android/server/health/HealthServiceWrapperHidl.java
++++ b/services/core/java/com/android/server/health/HealthServiceWrapperHidl.java
+@@ -27,6 +27,7 @@
+ import android.hidl.manager.V1_0.IServiceNotification;
+ import android.os.BatteryManager;
+ import android.os.BatteryProperty;
++import android.os.DeadObjectException;
+ import android.os.HandlerThread;
+ import android.os.RemoteException;
+ import android.os.Trace;
+@@ -153,6 +154,25 @@
+     public HealthInfo getHealthInfo() throws RemoteException {
+         IHealth service = mLastService.get();
+         if (service == null) return null;
++        // Preserve the extended fields from the same health snapshot on 2.1 HALs.
++        android.hardware.health.V2_1.IHealth serviceV2_1 =
++                android.hardware.health.V2_1.IHealth.castFrom(service);
++        if (serviceV2_1 != null) {
++            final Mutable<HealthInfo> retV2_1 = new Mutable<>();
++            try {
++                serviceV2_1.getHealthInfo_2_1(
++                        (result, value) -> {
++                            if (result == Result.SUCCESS) {
++                                retV2_1.value = h2aTranslate(value);
++                            }
++                        });
++                if (retV2_1.value != null) return retV2_1.value;
++            } catch (DeadObjectException e) {
++                throw e;
++            } catch (RemoteException e) {
++                // The inherited 2.0 method may still be available on this binder.
++            }
++        }
+         final Mutable<HealthInfo> ret = new Mutable<>();
+         service.getHealthInfo(
+                 (result, value) -> {

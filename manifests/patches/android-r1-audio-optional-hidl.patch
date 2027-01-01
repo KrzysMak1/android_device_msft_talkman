@@ -1,0 +1,43 @@
+diff --git a/audio/common/all-versions/default/service/service.cpp b/audio/common/all-versions/default/service/service.cpp
+index 1557a9505d1ed7b2642dfa735e7460e67058113f..172a43b2dcda243cfc177d643af820a60e94c5f6 100644
+--- a/audio/common/all-versions/default/service/service.cpp
++++ b/audio/common/all-versions/default/service/service.cpp
+@@ -26,6 +26,8 @@
+ #include <dlfcn.h>
+ #include <hidl/HidlTransportSupport.h>
+ #include <hidl/LegacySupport.h>
++#include <hidl/ServiceManagement.h>
++#include <android/hidl/manager/1.0/IServiceManager.h>
+ #include <hwbinder/ProcessState.h>
+ 
+ using namespace android::hardware;
+@@ -38,8 +40,19 @@
+  *  If all fail, return false.
+  */
+ template <class Iter>
+-static bool registerPassthroughServiceImplementations(Iter first, Iter last) {
++static bool registerPassthroughServiceImplementations(Iter first, Iter last,
++                                                      bool declaredOnly = false) {
+     for (; first != last; ++first) {
++        if (declaredOnly) {
++            // Do not open an optional implementation with no declared transport:
++            // its initialization and teardown may disturb shared audio calibration.
++            using Transport = android::hidl::manager::V1_0::IServiceManager::Transport;
++            auto manager = defaultServiceManager();
++            if (!manager) continue;
++            auto transport = manager->getTransport(*first, "default");
++            if (!transport.isOk() || static_cast<Transport>(transport) == Transport::EMPTY)
++                continue;
++        }
+         if (registerPassthroughServiceImplementation(*first) == OK) {
+             return true;
+         }
+@@ -155,7 +168,7 @@
+     for (const auto& listIter : optionalInterfaces) {
+         auto iter = listIter.begin();
+         const std::string& interfaceFamilyName = *iter++;
+-        ALOGW_IF(!registerPassthroughServiceImplementations(iter, listIter.end()),
++        ALOGW_IF(!registerPassthroughServiceImplementations(iter, listIter.end(), true),
+                  "Could not register %s", interfaceFamilyName.c_str());
+     }
+ 

@@ -5,15 +5,15 @@ Both device builds install a pre-signed APK from this directory. They do
 repository. The current checked-in artifact is 9668. Updating the source
 alone will not update the application in the ROM.
 
-For the 9670 source review, start from the exact application PR source
-commit 61020c17404cedca87c82deade165eb0b0ffc662 in
+For the currently merged application source, the exact base is commit
+fb4141a0d5ca40843279e37d41dc19035cedfbbb in
 [talkman_camera_app](https://github.com/KrzysMak1/talkman_camera_app).
-If using the separately reviewed owner fixes, follow the owner patch
-reference in the [application review note](https://github.com/KrzysMak1/talkman_camera_app/pull/3);
-the reviewed composed source tree is
-bbaf635e324ece421e8cbf8ad2e70de5582778d8. Verify the actual source tree
-and applicable patch before the build. Do not copy any unrelated
-experimental renderer, tuning files or signing secrets.
+Its source manifest declares versionCode 9675. This includes the merged
+RAW ownership correction [PR 70](https://github.com/KrzysMak1/talkman_camera_app/pull/70);
+the source state is not a qualified signed APK. Historical 9670 and 9671
+review trees are not the current source base; do not reapply their patches
+blindly. Do not copy any unrelated experimental renderer, tuning files
+or signing secrets.
 
 On the owner machine, use JDK 17, Android SDK platform 36,
 build-tools 36.0.0, existing Gradle wrapper 8.13 and official
@@ -41,7 +41,8 @@ symlink aliases. For example, on a Linux build host:
 
     python3 tools/verify-lumia-camera-apk.py \
       --existing "$PWD/apps/lumiacamera/AparatLumia.apk" \
-      --candidate "/absolute/path/to/signed-9670.apk" \
+      --candidate "/absolute/path/to/signed-9675.apk" \
+      --candidate-manifest "/absolute/path/to/reviewed-app/app/src/main/AndroidManifest.xml" \
       --apksigner "$ANDROID_HOME/build-tools/36.0.0/apksigner" \
       --aapt2 "$ANDROID_HOME/build-tools/36.0.0/aapt2"
 
@@ -51,11 +52,14 @@ tools. The verifier uses their documented
 [apksigner verify](https://developer.android.com/tools/apksigner) and
 [AAPT2 dump badging](https://developer.android.com/tools/aapt2) operations.
 It checks the exact pinned original hash and README, both application
-IDs, old versionCode 9668 and candidate 9670, valid old numeric SDK
+IDs, old versionCode 9668 and the exact newer candidate versionCode declared
+in the explicitly supplied reviewed source manifest (bounded to 1 MiB and
+checked unchanged through verification), valid old numeric SDK
 metadata (minSdk at most 32) and candidate minSdk 24 / targetSdk 36,
 the same single signing certificate SHA-256, successful signature
 verification and hashes before and after the checks. Ambiguous signer,
-reported SDK-range/v3.1 rotation, warnings, malformed output, wrong file, changed artifact or
+reported SDK-range/v3.1 rotation, warnings, malformed output or manifest,
+wrong file, changed artifact or changed manifest, or
 failed command cause a nonzero result. It rejects a split or debuggable
 candidate rather than treating it as the intended standalone release.
 No SDK level overrides are passed to the signature verifier.
@@ -64,7 +68,8 @@ This is not a proof of which source tree was built, of the actual
 long versionCode including versionCodeMajor, hidden signing lineage, runtime behavior or
 Android 17/LineageOS 24 compatibility. AAPT2 badging reports ordinary
 versionCode only. Keep the actual source-patch/build log and inspect the
-candidate's source manifest separately. If upgrading an existing
+candidate's source and actual build provenance separately; the supplied XML
+version is not evidence that the APK was built from that source. If upgrading an existing
 installation, check its actual version too; do not downgrade. Do not
 trust tool output from a substitute or untrusted executable. The
 included tests use neutral parser/command fixtures, not a real signed
@@ -92,7 +97,14 @@ existing owner preflight are verified:
   AparatLumia artifact and phone behavior. A successful verifier run
   does not replace the full Gradle/ROM build or physical camera tests.
 
-The verifier expects original 9668 and the original README digest. Run
-it before staging; it is not a generic update verifier for arbitrary
-future versions. If another version is intentionally chosen, review
-the release-specific expectations and actual artifact evidence first.
+The verifier still expects original 9668 and the original README digest.
+Run it before staging. Supply the actual reviewed source manifest for
+the chosen candidate; do not substitute a manifest from another build or
+choose a version from the candidate APK. It accepts a plain positive
+numeric versionCode newer than 9668 and rejects versionCodeMajor in that
+source manifest; the original package, SDK and signer requirements are
+fixed. A historical 9670 candidate requires its actual reviewed 9670
+source manifest; a current 9675 candidate requires its actual reviewed
+9675 source manifest. For a different intentionally selected version,
+review the source and build expectations and actual artifact evidence
+first. Keep the manifest unchanged through the pre/post-build verification.

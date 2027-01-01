@@ -18,6 +18,7 @@
 #define LOG_TAG "android.hardware.thermal-service.cityman"
 
 #include "Thermal.h"
+#include "CurrentTemperature.h"
 
 #include <dirent.h>
 
@@ -194,9 +195,10 @@ TemperatureThreshold Thermal::thresholdFor(const SensorConfig& config) {
     return threshold;
 }
 
-Temperature Thermal::sampleLocked(Sensor& sensor) {
+Temperature Thermal::sampleLocked(Sensor& sensor, bool currentQuery) {
     float celsius;
-    if (readZoneCelsius(sensor.path, sensor.config.milliCelsius, &celsius)) {
+    const bool sampleAvailable = readZoneCelsius(sensor.path, sensor.config.milliCelsius, &celsius);
+    if (sampleAvailable) {
         sensor.value = celsius;
         ThrottlingSeverity severity = severityFor(sensor.config, celsius, sensor.severity);
         if (severity == ThrottlingSeverity::SHUTDOWN) {
@@ -221,7 +223,7 @@ Temperature Thermal::sampleLocked(Sensor& sensor) {
     Temperature temperature;
     temperature.type = sensor.config.type;
     temperature.name = sensor.config.name;
-    temperature.value = sensor.value;
+    temperature.value = reportedTemperature(sensor.value, sampleAvailable, currentQuery);
     temperature.throttlingStatus = sensor.severity;
     return temperature;
 }
@@ -241,7 +243,7 @@ ScopedAStatus Thermal::getCoolingDevicesWithType(CoolingType /* in_type */,
 ScopedAStatus Thermal::getTemperatures(std::vector<Temperature>* out_temperatures) {
     std::lock_guard<std::mutex> lock(sensors_mutex_);
     out_temperatures->clear();
-    for (auto& sensor : sensors_) out_temperatures->push_back(sampleLocked(sensor));
+    for (auto& sensor : sensors_) out_temperatures->push_back(sampleLocked(sensor, true));
     return ScopedAStatus::ok();
 }
 
@@ -250,7 +252,9 @@ ScopedAStatus Thermal::getTemperaturesWithType(TemperatureType in_type,
     std::lock_guard<std::mutex> lock(sensors_mutex_);
     out_temperatures->clear();
     for (auto& sensor : sensors_) {
-        if (sensor.config.type == in_type) out_temperatures->push_back(sampleLocked(sensor));
+        if (sensor.config.type == in_type) {
+            out_temperatures->push_back(sampleLocked(sensor, true));
+        }
     }
     return ScopedAStatus::ok();
 }

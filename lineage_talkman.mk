@@ -28,6 +28,12 @@ endif
 # Keep the device-specific color flags above the common Lineage product overlay.
 PRODUCT_PACKAGE_OVERLAYS += device/msft/talkman/overlay-color
 
+# Match the 19.1 hidden LiveDisplay option when no optional calibration HAL
+# is selected. Leave the stock feature visibility for the explicitly enabled HAL.
+ifneq ($(TALKMAN_LIVEDISPLAY),true)
+PRODUCT_PACKAGE_OVERLAYS += device/msft/talkman/overlay-livedisplay-disabled
+endif
+
 # Inherit the common Lineage phone configuration.
 $(call inherit-product, vendor/lineage/config/common_full_phone.mk)
 

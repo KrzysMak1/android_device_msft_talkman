@@ -13,7 +13,8 @@
 
 #pragma once
 
-#include <condition_variable>
+#include <pthread.h>
+
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -100,6 +101,24 @@ class SteadyClock : public Clock {
     int64_t nowMs() override;
 };
 
+// Timed waits on CLOCK_MONOTONIC. wait_for of std::condition_variable in the
+// Android libc++ waits on the wall clock, so setting the time back would delay
+// existing monotonic sequencer and callback deadlines.
+class MonotonicCondition {
+  public:
+    MonotonicCondition();
+    ~MonotonicCondition();
+    MonotonicCondition(const MonotonicCondition&) = delete;
+    MonotonicCondition& operator=(const MonotonicCondition&) = delete;
+
+    void wait(std::unique_lock<std::mutex>& lock);
+    void waitFor(std::unique_lock<std::mutex>& lock, int64_t ms);
+    void notifyAll();
+
+  private:
+    pthread_cond_t mCond;
+};
+
 class Core {
   public:
     using Callback = std::function<void()>;
@@ -115,8 +134,9 @@ class Core {
     bool usable() const { return mUsable; }
     bool hasAmplitude() const { return mHasAmplitude; }
 
-    // done is called once, when the vibration ends by itself. It is dropped if
-    // off() or a new request comes first. It runs without the core's lock.
+    // An accepted callback is completed once on natural completion, off(), or
+    // replacement after the request deadline. Active overlap is undefined by
+    // AIDL; service shutdown discards a pending callback. Invocation is unlocked.
     Result on(uint32_t timeoutMs, Callback done = nullptr);
     Result off();
     Result setAmplitude(int amplitude);  // 1..255
@@ -143,7 +163,8 @@ class Core {
     bool startPulseLocked(int64_t now, int ms, int amplitude);
     bool writeLevelLocked(int mv);
     bool writeEnableLocked(int ms);
-    void clearTimersLocked();
+    // Detach the old callback while clearing its timers; release/run it unlocked.
+    Callback clearTimersLocked();
 
     const std::shared_ptr<NodeIo> mIo;
     const std::shared_ptr<Clock> mClock;
@@ -156,7 +177,7 @@ class Core {
     int mHoldMv = 0;
 
     std::mutex mLock;
-    std::condition_variable mWake;
+    MonotonicCondition mWake;
     bool mStop = false;
 
     int mAmplitude = kFullAmplitude;  // set by setAmplitude()
