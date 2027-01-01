@@ -318,8 +318,12 @@ BOARD_NFC_DEVICE := "/dev/pn547"
 -include vendor/msft/talkman/BoardConfigVendor.mk
 
 # Opt-in kernel compilation only; the EXT4 product, fstabs and OTA stay unchanged.
+# What would make it unsafe is collected first, outside the option below.
+talkman_erofs_other_fs := $(filter-out ext4,$(strip $(TALKMAN_SYSTEM_FS) $(TALKMAN_DATA_FS)))
+talkman_erofs_hill := $(filter true 1,$(strip $(TALKMAN_HILL_FLASH))) \
+    $(filter TALKMAN_HILL_FLASH=1,$(TARGET_KERNEL_ADDITIONAL_FLAGS))
 ifeq ($(strip $(TALKMAN_KERNEL_EROFS)),true)
-ifneq ($(filter-out ext4,$(strip $(TALKMAN_SYSTEM_FS) $(TALKMAN_DATA_FS))),)
+ifneq ($(talkman_erofs_other_fs),)
 $(error EROFS kernel compile-only requires unchanged EXT4 image and fstab)
 endif
 ifneq ($(filter-out ext4,$(strip $(BOARD_SYSTEMIMAGE_FILE_SYSTEM_TYPE) $(BOARD_USERDATAIMAGE_FILE_SYSTEM_TYPE) $(BOARD_VENDORIMAGE_FILE_SYSTEM_TYPE) $(BOARD_CACHEIMAGE_FILE_SYSTEM_TYPE))),)
@@ -331,10 +335,7 @@ endif
 ifneq ($(filter true,$(TARGET_USERIMAGES_USE_EXT2) $(TARGET_USERIMAGES_USE_EXT3) $(TARGET_USERIMAGES_USE_F2FS)),)
 $(error EROFS kernel compile-only cannot qualify non-EXT4 userimage selections)
 endif
-ifneq ($(filter true 1,$(strip $(TALKMAN_HILL_FLASH))),)
-$(error EROFS kernel compile-only requires Hill disabled)
-endif
-ifneq ($(filter TALKMAN_HILL_FLASH=1,$(TARGET_KERNEL_ADDITIONAL_FLAGS)),)
+ifneq ($(strip $(talkman_erofs_hill)),)
 $(error EROFS kernel compile-only requires Hill disabled)
 endif
 ifneq ($(strip $(KERNEL_CONFIG_OVERRIDE)),)
