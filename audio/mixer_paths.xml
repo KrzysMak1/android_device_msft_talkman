@@ -2486,4 +2486,14 @@
     </path>
     <!--  voip loopback -->
 
+    <path name="unprocessed-mic">
+        <path name="dmic1" />
+    </path>
+    <path name="unprocessed-stereo-mic">
+        <path name="handset-stereo-dmic-ef" />
+    </path>
+    <path name="unprocessed-headset-mic">
+        <path name="headset-mic" />
+    </path>
+
 </mixer>
