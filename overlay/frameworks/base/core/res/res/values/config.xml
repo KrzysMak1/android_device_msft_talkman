@@ -69,12 +69,14 @@
          rather than the uevent framework. -->
     <bool name="config_useDevInputEventForAudioJack">true</bool>
 
-    <!-- Vibration patterns (ms). The ERM motor is not felt below roughly 40 ms
-         (an estimate). Played when the HAL cannot perform the effect. -->
+    <!-- Vibration patterns (ms), values of lineage-19.1. The HAL makes a pulse of
+         the touch patterns 20 ms long. They are the fallback for a haptic
+         effect that the HAL cannot perform. Not felt on a phone. -->
     <!-- Vibrator pattern for feedback about a long screen/key press -->
     <integer-array name="config_longPressVibePattern">
         <item>0</item>
-        <item>60</item>
+        <item>5</item>
+        <item>10</item>
     </integer-array>
 
     <!-- Make things go fast -->
@@ -83,7 +85,8 @@
     <!-- Vibrator pattern for feedback about touching a virtual key -->
     <integer-array name="config_virtualKeyVibePattern">
         <item>0</item>
-        <item>40</item>
+        <item>5</item>
+        <item>10</item>
     </integer-array>
 
     <!-- MMS user agent string -->
@@ -370,4 +373,25 @@
     <item name="config_highResTaskSnapshotScale" format="float" type="dimen">0.6</item>
     <item name="config_lowResTaskSnapshotScale" format="float" type="dimen">0.3</item>
     <bool name="config_use16BitTaskSnapshotPixelFormat">true</bool>
+
+    <!-- Notification vibration as on Windows 10 Mobile: the default toast script
+         (EventSounds "v0.2w0.3v0.2w0.1v0.2", seconds: v = on, w = wait). Android
+         has a second array for vibrate mode; Windows has only the one script. -->
+    <integer-array name="config_defaultNotificationVibePattern">
+        <item>0</item>
+        <item>200</item>
+        <item>300</item>
+        <item>200</item>
+        <item>100</item>
+        <item>200</item>
+    </integer-array>
+    <integer-array name="config_notificationFallbackVibePattern">
+        <item>0</item>
+        <item>200</item>
+        <item>300</item>
+        <item>200</item>
+        <item>100</item>
+        <item>200</item>
+    </integer-array>
+
 </resources>

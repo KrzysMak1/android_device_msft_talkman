@@ -71,7 +71,7 @@ can undo the 960 MHz step) or through the kernel's `msm_thermal` limit (which wi
 | `debug.sf.latch_unsignaled`, backpressure props | n/a | Bullhead-era composer settings; not carried to the Android 17 SurfaceFlinger. |
 | `ro.hwui.*` cache sizes | n/a | HWUI no longer reads them. |
 | Window blur off, Skia GL | already | `supports_background_blur=0`. |
-| Vibrator HIDL 1.0 (amplitude through `vtg_level`, click 20 ms) | ported, needs phone | Own AIDL service `android.hardware.vibrator-service.talkman` (`vibrator/`, interface version 2), with the control core of 19.1. See below. |
+| Vibrator HIDL 1.0 (amplitude through `vtg_level`, click 20 ms) | ported, needs phone | Own AIDL service `android.hardware.vibrator-service.talkman` (`vibrator/`, interface version 2), with the drive logic of 19.1. See below. |
 | Light HAL (backlight, RGB) | already | `android.hardware.light-service.lineage`. |
 | LiveDisplay RGB, Windows colour profile | ported, off, phone | See `display.md`. |
 | Bootlog black box on `/cache` (pstore, logcat) | open | 24 has its own, smaller `init.talkman.bootlog.sh` (off by default, `/data`; `TALKMAN_BOOTLOG=true` enables it from the first boot). The 19.1 one needs a new domain for `/cache` and pstore. |
@@ -84,26 +84,41 @@ can undo the 960 MHz step) or through the kernel's `msm_thermal` limit (which wi
 
 ## Vibration
 
-**Not built or booted. All levels, lengths and effects are estimates, not felt
-on a phone, and not 1:1 with Windows.** `vibrator/VibratorCore.*` is the same
-file as in the 19.1 tree.
+**Not built or booted. The levels were not felt on a phone, and this is NOT 1:1
+with Windows.** `vibrator/VibratorCore.*` has the drive logic of the 19.1 tree,
+plus the completion of callbacks that AIDL asks for.
 
-- Strength 1..255 is 1392..2300 mV in 116 mV steps; `vtg_max` (3596 mV) is never
-  used. A longer pulse starts with 50 ms at full level. An `on()` request is at
-  least 40 ms, at most 15 s. Completion callbacks come when the motor stops and
-  not after `off()` or a new request.
+- Levels follow the Windows driver of this phone. Full strength is 1972 mV (17
+  steps of 116 mV). Strength i of 255 is `i * 2300 / (255 * 116)` steps, rounded
+  down, at least one step. A lower `vtg_default` is a lower ceiling.
+- A start from rest runs at 3596 mV (or a lower `vtg_max`) for 20 ms, then the
+  level goes back. Without a readable `vtg_max` there is no such kick. The HAL
+  wants 100 ms of standstill before the next one (ours, not in Windows). A
+  running motor gets no kick. The level is also written back when the HAL starts.
+- Effect lengths (light, medium, strong, ms): click and double click 20/25/30
+  (100 ms pause in the double click), tick 10/15/20, texture tick 10/12/15, pop
+  15/20/25, heavy click 35/45/55, thud 60/80/100 at lower strength. Only the
+  medium click (25 ms) comes from Windows (navigation bar).
+- An `on()` request is at least 20 ms, at most 15 s.
+- An accepted callback is completed once: when the motor stops, on `off()`, or
+  when a new request replaces it after its requested time. A callback replaced
+  while its request still runs is dropped (AIDL leaves this undefined), and so
+  is one pending at service shutdown. Callbacks run without the core's lock.
 - Effects: click, double click, tick, texture tick, thud, pop, heavy click.
   Capabilities: callbacks and amplitude. No composition (`CAP_COMPOSE_EFFECTS`),
   because an ERM starts and stops too slowly for short, precisely spaced
   primitives; no PWLE, external control or always-on.
 - Version 2 of the interface is used because every framework matrix from level 7
   on lists it, and the newer versions add nothing an ERM can do.
-- Read-only-at-start properties: `ro.vendor.talkman.vib.hold_mv` (1392,
-  116–2204), `kick_ms` (50, 0–200), `min_pulse_ms` (40, 0–100),
-  `effect_scale_pct` (100, 50–200) and `legacy` (`true`: the old 19.1 behaviour).
-- The new behaviour is on by default, because the owner asked for vibration to
-  be fixed.
-- Tune by touch with `tools/haptics/`.
+- Properties, read when the HAL starts: `ro.vendor.talkman.vib.kick_ms` (20,
+  0–30, 0: no kick), `min_pulse_ms` (20, 0–100), `effect_scale_pct` (100,
+  50–200), `legacy` (`true`: the old 19.1 behaviour) and
+  `persist.vendor.vibrator.talkman.safebrake` (off; `1` or `true` keeps the
+  motor brake off the 3596 mV level, NOT 1:1 with Windows).
+- The notification pattern is the default toast of Windows 10 Mobile
+  (0, 200, 300, 200, 100, 200 ms); the long press and virtual key patterns are
+  the 19.1 values (0, 5, 10).
+- Check the effects by touch with `tools/haptics/`.
 
 To check on the phone: `dumpsys vibrator_manager` (version, capabilities,
 effects), `avc:` lines for `hal_vibrator_default`, that `vtg_level` is owned by

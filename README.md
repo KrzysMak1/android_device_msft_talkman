@@ -67,7 +67,7 @@ Each document lists what was moved, what was left out and what to test on the ph
 |---|---|---|
 | First build and first boot | not done; blockers and a checklist are listed | [`docs/port/platform.md`](docs/port/platform.md) |
 | Power, touch boost, thermal limits | in source | [`docs/port/hardware.md`](docs/port/hardware.md) |
-| Vibrator (amplitude, effects) | in source; values estimated, not felt on a phone | [`docs/port/hardware.md`](docs/port/hardware.md) |
+| Vibrator (amplitude, effects) | in source; levels from the Windows driver as in 19.1, most effect lengths estimated, not felt on a phone | [`docs/port/hardware.md`](docs/port/hardware.md) |
 | Dumpstate | open | [`docs/port/platform.md`](docs/port/platform.md) |
 | Telephony, data, audio routes, Wi-Fi, GPS | in source; calls, Lumia audio calibration and the second SIM slot are open | [`docs/port/connectivity.md`](docs/port/connectivity.md) |
 | Step counter, gyroscope | in source, step counter off by default | [`docs/port/step-counter.md`](docs/port/step-counter.md) |

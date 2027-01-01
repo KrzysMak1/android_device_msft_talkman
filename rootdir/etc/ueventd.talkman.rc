@@ -103,6 +103,9 @@
 # sensor HUB
 /dev/spich                0640   system     system
 
-# Vibrator HAL (vibrator/): pulse length and level of qpnp-haptic.
+# Vibrator HAL (vibrator/): pulse length, level and level limits of qpnp-haptic.
 /sys/class/timed_output/vibrator     enable          0660    system    system
 /sys/class/timed_output/vibrator     vtg_level       0660    system    system
+/sys/class/timed_output/vibrator     vtg_min         0444    system    system
+/sys/class/timed_output/vibrator     vtg_max         0444    system    system
+/sys/class/timed_output/vibrator     vtg_default     0444    system    system

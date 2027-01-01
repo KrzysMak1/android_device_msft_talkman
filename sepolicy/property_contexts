@@ -20,3 +20,4 @@ vendor.sensors.talkman.steps_total    u:object_r:vendor_talkman_steps_total_prop
 
 # Vibrator tuning (vibrator/)
 ro.vendor.talkman.vib.             u:object_r:vendor_talkman_vibrator_prop:s0 prefix string
+persist.vendor.vibrator.talkman.   u:object_r:vendor_talkman_vibrator_prop:s0 prefix string

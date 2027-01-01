@@ -16,12 +16,12 @@ build() { # name, extra flags
 
 build asan -fsanitize=address,undefined -fno-sanitize-recover=all
 "$out/asan"
-# The weak-amplitude test has to fail with the mapping of the old HAL.
-if "$out/asan" --legacy weakAmplitude >/dev/null 2>&1; then
-    echo "weakAmplitude passed with the old mapping" >&2
+# The Windows drive test has to fail with the mapping of the old HAL.
+if "$out/asan" --legacy windowsDrive >/dev/null 2>&1; then
+    echo "windowsDrive passed with the old mapping" >&2
     exit 1
 fi
-echo "weakAmplitude fails with the old mapping, as it should"
+echo "windowsDrive fails with the old mapping, as it should"
 if [ "${TSAN:-1}" = 1 ]; then
     build tsan -fsanitize=thread
     "$out/tsan"
