@@ -207,8 +207,12 @@ from the app work from the next build on.
 
 Release steps, after the zip and `SHA256SUMS` are attached to the release:
 
+> `tools/updater-json.py` in this branch now accepts only `talkman` packages and
+> needs `--repo`. For a cityman zip take the script from before that change:
+> `git show 8a14fb01:tools/updater-json.py > /tmp/updater-json.py`.
+
 ```bash
-tools/updater-json.py lineage-24.0-<date>-UNOFFICIAL-cityman.zip \
+python3 /tmp/updater-json.py lineage-24.0-<date>-UNOFFICIAL-cityman.zip \
     --tag lineage-24.0-<date>-cityman -o a17.json
 git switch ota            # orphan branch that holds only the lists
 cp /path/to/a17.json . && git commit -am "ota: <date>" && git push
