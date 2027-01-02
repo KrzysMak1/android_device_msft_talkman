@@ -1,0 +1,3 @@
+# Optional owner-only current AE, CAF and SOF review
+
+Private repository `talkman-private`, branch `experiment/camera-parallel-current-review`, commit `a02924b7aff05b7279226f556a4e30b5ad3dbefd`, directory `camera-parallel-review/round8/README.md`. Exact staged source increments for current and separately composed historical 24 routes. Selected source/host suites 115/115 current19, 85/85 current24 and 149/149 historical24. Exact owner-local build and capture acceptance also documented privately. No protected implementation or derived payload included here. No full ROM, physical ACK, native renderer or measured optical-parity test. The owner performs the full build.
