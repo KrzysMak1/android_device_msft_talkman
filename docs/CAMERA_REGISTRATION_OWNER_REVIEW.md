@@ -1,0 +1,3 @@
+# Optional owner-only current LSC registration review
+
+Private repository `talkman-private`, branch `experiment/camera-parallel-current-review`, commit `c7fc22f1d35c0bb34d88c2f59f65b75c401bf286`, directory `camera-parallel-review/round7/README.md`. Exact staged LSC/AWB registration identity increment for both current and separately composed historical 24 routes. Selected source/host suites 100/100 current19, 70/70 current24 and 134/134 historical24. No protected implementation or derived payload included here. No native renderer, physical, full ROM or measured optical-parity test. The owner performs the full build.
